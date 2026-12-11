@@ -11,6 +11,9 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::model::Pattern;
 
+pub const SCOPE_LEN: usize = 128;
+const MAX_CHANNEL_METERS: usize = 32;
+
 /// Live lock-free telemetry read by the UI thread at 60 FPS.
 pub struct AudioTelemetry {
     playhead_step_bits: AtomicU32,
@@ -18,6 +21,9 @@ pub struct AudioTelemetry {
     peak_left_bits: AtomicU32,
     peak_right_bits: AtomicU32,
     sample_rate: AtomicU32,
+    scope_samples: [AtomicU32; SCOPE_LEN],
+    scope_cursor: AtomicU32,
+    channel_peaks: [AtomicU32; MAX_CHANNEL_METERS],
 }
 
 impl AudioTelemetry {
@@ -28,6 +34,9 @@ impl AudioTelemetry {
             peak_left_bits: AtomicU32::new(0.0_f32.to_bits()),
             peak_right_bits: AtomicU32::new(0.0_f32.to_bits()),
             sample_rate: AtomicU32::new(sample_rate),
+            scope_samples: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            scope_cursor: AtomicU32::new(0),
+            channel_peaks: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
         }
     }
 
@@ -48,6 +57,19 @@ impl AudioTelemetry {
 
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate.load(Ordering::Relaxed)
+    }
+
+    pub fn channel_peak(&self, channel_id: u32) -> f32 {
+        let slot = (channel_id as usize) % MAX_CHANNEL_METERS;
+        f32::from_bits(self.channel_peaks[slot].load(Ordering::Relaxed))
+    }
+
+    pub fn read_scope(&self, out: &mut [f32; SCOPE_LEN]) {
+        let cursor = self.scope_cursor.load(Ordering::Relaxed) as usize;
+        for (i, dst) in out.iter_mut().enumerate() {
+            let idx = (cursor + i) % SCOPE_LEN;
+            *dst = f32::from_bits(self.scope_samples[idx].load(Ordering::Relaxed));
+        }
     }
 }
 
@@ -400,6 +422,9 @@ impl AudioState {
             );
 
             if !audible {
+                let slot = (ch.channel_id as usize) % MAX_CHANNEL_METERS;
+                self.telemetry.channel_peaks[slot]
+                    .store(0.0_f32.to_bits(), Ordering::Relaxed);
                 continue;
             }
 
@@ -407,15 +432,24 @@ impl AudioState {
             let pan_l = ((1.0 - ch.pan) * 0.5).sqrt() * ch.volume;
             let pan_r = ((1.0 + ch.pan) * 0.5).sqrt() * ch.volume;
 
+            let mut ch_peak = 0.0_f32;
             for i in 0..frames {
-                self.mix_left[i] += self.ch_left[i] * pan_l;
-                self.mix_right[i] += self.ch_right[i] * pan_r;
+                let sl = self.ch_left[i] * pan_l;
+                let sr = self.ch_right[i] * pan_r;
+                self.mix_left[i] += sl;
+                self.mix_right[i] += sr;
+                ch_peak = ch_peak.max(sl.abs()).max(sr.abs());
             }
+            let slot = (ch.channel_id as usize) % MAX_CHANNEL_METERS;
+            self.telemetry.channel_peaks[slot]
+                .store(ch_peak.to_bits(), Ordering::Relaxed);
         }
 
-        // Mix metronome + master gain + soft clip + peak telemetry
+        // Mix metronome + master gain + soft clip + peak & scope telemetry
         let mut peak_l = 0.0_f32;
         let mut peak_r = 0.0_f32;
+        let mut cursor = self.telemetry.scope_cursor.load(Ordering::Relaxed) as usize;
+        // Downsample by 8x so 128 points show ~23ms (~1-2 low-bass cycles) clearly
         for i in 0..frames {
             let click = self.metronome.next_sample(self.sample_rate);
             let l = soft_limit((self.mix_left[i] + click) * self.master_volume);
@@ -424,7 +458,17 @@ impl AudioState {
             self.mix_right[i] = r;
             peak_l = peak_l.max(l.abs());
             peak_r = peak_r.max(r.abs());
+
+            if i % 8 == 0 {
+                let mono = (l + r) * 0.5;
+                self.telemetry.scope_samples[cursor % SCOPE_LEN]
+                    .store(mono.to_bits(), Ordering::Relaxed);
+                cursor = (cursor + 1) % SCOPE_LEN;
+            }
         }
+        self.telemetry
+            .scope_cursor
+            .store(cursor as u32, Ordering::Relaxed);
 
         self.telemetry
             .peak_left_bits

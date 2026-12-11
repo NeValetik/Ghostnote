@@ -1,88 +1,94 @@
-//! Modern studio-grade dark theme for Depeche Studio.
-//! Deep graphite surfaces, crisp hairline borders, restrained high-contrast accents.
+//! Flat neutral studio gray palette & sharp architectural styling
+//! inspired by Ableton Live's docked layout and FL Studio's tactile step readability.
 
 use egui::{Color32, CornerRadius, Stroke, Style, Visuals};
 
-pub const BG_CANVAS: Color32 = Color32::from_rgb(18, 20, 24);
-pub const BG_SURFACE: Color32 = Color32::from_rgb(25, 28, 34);
-pub const BG_ELEVATED: Color32 = Color32::from_rgb(33, 37, 45);
-pub const BG_HOVER: Color32 = Color32::from_rgb(42, 47, 57);
-pub const BG_WELL: Color32 = Color32::from_rgb(14, 16, 19);
+// Pure neutral studio grays (zero blue/purple AI tint)
+pub const GROUT: Color32 = Color32::from_rgb(15, 15, 15);
+pub const BG_WELL: Color32 = Color32::from_rgb(23, 23, 23);
+pub const BG_PANEL: Color32 = Color32::from_rgb(38, 38, 38);
+pub const BG_HEADER: Color32 = Color32::from_rgb(47, 47, 47);
+pub const BG_CONTROL: Color32 = Color32::from_rgb(56, 56, 56);
+pub const BG_HOVER: Color32 = Color32::from_rgb(68, 68, 68);
 
-pub const BORDER_HAIRLINE: Color32 = Color32::from_rgb(41, 46, 56);
-pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(52, 58, 70);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(74, 82, 98);
+pub const BORDER_DARK: Color32 = Color32::from_rgb(20, 20, 20);
+pub const BORDER_MID: Color32 = Color32::from_rgb(62, 62, 62);
+pub const BORDER_LIGHT: Color32 = Color32::from_rgb(88, 88, 88);
 
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(232, 236, 242);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(154, 162, 176);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(102, 110, 124);
+// Typography & signature cream white matching `image.png`
+pub const CREAM: Color32 = Color32::from_rgb(244, 240, 232);
+pub const TEXT_MAIN: Color32 = Color32::from_rgb(226, 224, 220);
+pub const TEXT_SUB: Color32 = Color32::from_rgb(162, 160, 156);
+pub const TEXT_DIM: Color32 = Color32::from_rgb(112, 110, 106);
 
-pub const ACCENT_CORAL: Color32 = Color32::from_rgb(232, 106, 74);
-pub const ACCENT_MINT: Color32 = Color32::from_rgb(76, 195, 138);
-pub const ACCENT_AMBER: Color32 = Color32::from_rgb(228, 168, 68);
-pub const ACCENT_SKY: Color32 = Color32::from_rgb(92, 164, 224);
-pub const ACCENT_MUTE: Color32 = Color32::from_rgb(214, 78, 78);
+// Functional hardware accents
+pub const AMBER: Color32 = Color32::from_rgb(242, 162, 44);
+pub const PLAY_GREEN: Color32 = Color32::from_rgb(102, 204, 88);
+pub const MUTE_RED: Color32 = Color32::from_rgb(214, 78, 68);
+pub const CYAN_ACCENT: Color32 = Color32::from_rgb(94, 184, 212);
 
-pub const STEP_GROUP_A: Color32 = Color32::from_rgb(34, 38, 46);
-pub const STEP_GROUP_B: Color32 = Color32::from_rgb(44, 42, 46);
+// FL-inspired 4-beat step button two-tone groups (distinct zinc & warm taupe)
+pub const STEP_GROUP_A: Color32 = Color32::from_rgb(68, 71, 74);
+pub const STEP_GROUP_B: Color32 = Color32::from_rgb(81, 72, 69);
 
+// Ableton clip-style flat earthy channel colors
 pub const CHANNEL_PALETTE: [[u8; 3]; 8] = [
-    [224, 98, 76],  // coral red
-    [228, 164, 68], // warm amber
-    [76, 184, 152], // studio teal
-    [186, 118, 172], // muted plum
-    [92, 160, 222], // sky steel
-    [138, 186, 86], // fresh moss
-    [214, 128, 78], // burnt sienna
-    [126, 140, 212], // periwinkle slate
+    [224, 106, 78], // terracotta
+    [232, 166, 62], // amber ochre
+    [104, 184, 146], // studio sage
+    [186, 124, 158], // dusty rose
+    [98, 168, 212], // slate cyan
+    [158, 188, 84], // moss green
+    [214, 134, 82], // copper
+    [148, 142, 198], // muted lavender
 ];
 
 pub fn apply_studio_theme(ctx: &egui::Context) {
     let mut style = Style::default();
     let mut v = Visuals::dark();
 
-    v.panel_fill = BG_CANVAS;
-    v.window_fill = BG_SURFACE;
+    v.panel_fill = BG_PANEL;
+    v.window_fill = BG_HEADER;
     v.extreme_bg_color = BG_WELL;
-    v.faint_bg_color = BG_ELEVATED;
+    v.faint_bg_color = BG_CONTROL;
     v.code_bg_color = BG_WELL;
 
-    v.window_stroke = Stroke::new(1.0_f32, BORDER_HAIRLINE);
-    v.window_corner_radius = CornerRadius::same(6);
-    v.menu_corner_radius = CornerRadius::same(6);
+    v.window_stroke = Stroke::new(1.0_f32, BORDER_DARK);
+    v.window_corner_radius = CornerRadius::same(2);
+    v.menu_corner_radius = CornerRadius::same(2);
 
-    v.widgets.noninteractive.bg_fill = BG_SURFACE;
-    v.widgets.noninteractive.weak_bg_fill = BG_SURFACE;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_HAIRLINE);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    v.widgets.noninteractive.corner_radius = CornerRadius::same(4);
+    v.widgets.noninteractive.bg_fill = BG_PANEL;
+    v.widgets.noninteractive.weak_bg_fill = BG_PANEL;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_DARK);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_MAIN);
+    v.widgets.noninteractive.corner_radius = CornerRadius::same(2);
 
-    v.widgets.inactive.bg_fill = BG_ELEVATED;
-    v.widgets.inactive.weak_bg_fill = BG_ELEVATED;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_HAIRLINE);
-    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    v.widgets.inactive.corner_radius = CornerRadius::same(4);
+    v.widgets.inactive.bg_fill = BG_CONTROL;
+    v.widgets.inactive.weak_bg_fill = BG_CONTROL;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_DARK);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_MAIN);
+    v.widgets.inactive.corner_radius = CornerRadius::same(2);
 
     v.widgets.hovered.bg_fill = BG_HOVER;
     v.widgets.hovered.weak_bg_fill = BG_HOVER;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BORDER_STRONG);
-    v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-    v.widgets.hovered.corner_radius = CornerRadius::same(4);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BORDER_LIGHT);
+    v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, CREAM);
+    v.widgets.hovered.corner_radius = CornerRadius::same(2);
 
-    v.widgets.active.bg_fill = Color32::from_rgb(50, 56, 68);
-    v.widgets.active.weak_bg_fill = Color32::from_rgb(50, 56, 68);
-    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT_CORAL);
-    v.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-    v.widgets.active.corner_radius = CornerRadius::same(4);
+    v.widgets.active.bg_fill = AMBER;
+    v.widgets.active.weak_bg_fill = AMBER;
+    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, BORDER_DARK);
+    v.widgets.active.fg_stroke = Stroke::new(1.0_f32, GROUT);
+    v.widgets.active.corner_radius = CornerRadius::same(2);
 
-    v.selection.bg_fill = Color32::from_rgba_unmultiplied(232, 106, 74, 55);
-    v.selection.stroke = Stroke::new(1.0_f32, ACCENT_CORAL);
+    v.selection.bg_fill = Color32::from_rgba_unmultiplied(242, 162, 44, 70);
+    v.selection.stroke = Stroke::new(1.0_f32, AMBER);
 
     style.visuals = v;
-    style.spacing.item_spacing = egui::vec2(7.0, 6.0);
-    style.spacing.button_padding = egui::vec2(9.0, 4.0);
-    style.spacing.scroll.bar_width = 6.0;
-    style.spacing.scroll.floating = true;
+    style.spacing.item_spacing = egui::vec2(4.0, 4.0);
+    style.spacing.button_padding = egui::vec2(7.0, 3.0);
+    style.spacing.scroll.bar_width = 7.0;
+    style.spacing.scroll.floating = false;
 
     ctx.set_style(style);
 }

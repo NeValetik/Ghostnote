@@ -1,5 +1,5 @@
-//! Custom-painted modern DAW widgets: rotary knobs, vector transport buttons,
-//! segmented stereo VU meter, and tactile pills.
+//! Ableton + FL inspired flat studio widgets: precision macro dials, rectangular
+//! value boxes, sharp hardware toggles, channel signal meters, and live oscilloscope.
 
 use std::f32::consts::PI;
 
@@ -7,9 +7,9 @@ use egui::{Color32, CornerRadius, Pos2, Rect, Response, Sense, Stroke, StrokeKin
 
 use crate::theme;
 
-/// Tactile circular rotary knob with value arc, pointer tick, vertical drag,
-/// and double-click reset to `default_val`.
-pub fn rotary_knob(
+/// Ableton-style precision vector macro dial (clean arc + minimal radial needle,
+/// Shift for fine adjustment, double-click to reset).
+pub fn macro_knob(
     ui: &mut Ui,
     value: &mut f32,
     min: f32,
@@ -20,19 +20,20 @@ pub fn rotary_knob(
     bipolar: bool,
     tooltip: &str,
 ) -> Response {
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(diameter, diameter), Sense::click_and_drag());
+    let (rect, mut resp) =
+        ui.allocate_exact_size(vec2(diameter, diameter), Sense::click_and_drag());
 
     if resp.double_clicked() {
         *value = default_val.clamp(min, max);
         resp.mark_changed();
     } else if resp.dragged() {
-        let delta_y = -resp.drag_delta().y;
+        let delta = -resp.drag_delta().y + resp.drag_delta().x * 0.35;
         let speed = if ui.input(|i| i.modifiers.shift) {
-            0.0015
+            0.0012
         } else {
-            0.006
+            0.0055
         };
-        let norm = ((*value - min) / (max - min).max(1e-6) + delta_y * speed).clamp(0.0, 1.0);
+        let norm = ((*value - min) / (max - min).max(1e-6) + delta * speed).clamp(0.0, 1.0);
         let new_val = min + norm * (max - min);
         if (new_val - *value).abs() > 1e-5 {
             *value = new_val;
@@ -40,26 +41,34 @@ pub fn rotary_knob(
         }
     }
 
-    let painter = ui.painter();
+    let p = ui.painter();
     let center = rect.center();
-    let r = diameter * 0.5;
-    let track_r = r - 2.0;
-    let body_r = (r - 5.0).max(4.0);
+    let r = (diameter * 0.5) - 2.0;
 
-    // Angle sweep: 135 deg (bottom-left) clockwise to 405 deg (bottom-right) = 270 deg
     let start_angle = 0.75 * PI;
     let sweep = 1.5 * PI;
     let norm = ((*value - min) / (max - min).max(1e-6)).clamp(0.0, 1.0);
     let val_angle = start_angle + norm * sweep;
 
-    // Background arc track
-    draw_arc(
-        painter,
+    // Subtle dark circular well inside the arc
+    p.circle_filled(
         center,
-        track_r,
+        (r - 2.0).max(2.0),
+        if resp.dragged() || resp.hovered() {
+            Color32::from_rgb(31, 31, 31)
+        } else {
+            theme::BG_WELL
+        },
+    );
+
+    // Full 270° background ring
+    draw_arc(
+        p,
+        center,
+        r,
         start_angle,
         start_angle + sweep,
-        Stroke::new(2.2_f32, theme::BG_WELL),
+        Stroke::new(2.2_f32, Color32::from_rgb(18, 18, 18)),
     );
 
     // Active value arc
@@ -73,42 +82,27 @@ pub fn rotary_knob(
     } else {
         (start_angle, val_angle)
     };
-    if (arc_b - arc_a).abs() > 0.02 {
-        draw_arc(painter, center, track_r, arc_a, arc_b, Stroke::new(2.4_f32, accent));
+    if (arc_b - arc_a).abs() > 0.015 {
+        draw_arc(p, center, r, arc_a, arc_b, Stroke::new(2.4_f32, accent));
     }
 
-    // Knob cap body
-    let body_fill = if resp.dragged() {
-        Color32::from_rgb(54, 60, 72)
-    } else if resp.hovered() {
-        Color32::from_rgb(46, 52, 63)
-    } else {
-        Color32::from_rgb(38, 43, 52)
-    };
-    painter.circle_filled(center, body_r, body_fill);
-    painter.circle_stroke(
-        center,
-        body_r,
+    // Crisp radial indicator needle from center to arc
+    let tip = pos2(
+        center.x + val_angle.cos() * (r - 1.0),
+        center.y + val_angle.sin() * (r - 1.0),
+    );
+    p.line_segment(
+        [center, tip],
         Stroke::new(
-            1.0_f32,
-            if resp.hovered() || resp.dragged() {
-                theme::BORDER_STRONG
+            1.5_f32,
+            if resp.dragged() {
+                theme::CREAM
             } else {
-                theme::BORDER_SUBTLE
+                theme::TEXT_MAIN
             },
         ),
     );
-
-    // Pointer indicator line
-    let p_inner = pos2(
-        center.x + val_angle.cos() * (body_r * 0.25),
-        center.y + val_angle.sin() * (body_r * 0.25),
-    );
-    let p_outer = pos2(
-        center.x + val_angle.cos() * (body_r * 0.85),
-        center.y + val_angle.sin() * (body_r * 0.85),
-    );
-    painter.line_segment([p_inner, p_outer], Stroke::new(1.8_f32, Color32::WHITE));
+    p.circle_filled(center, 1.6, theme::TEXT_SUB);
 
     resp.on_hover_text(tooltip)
 }
@@ -121,7 +115,7 @@ fn draw_arc(
     end_angle: f32,
     stroke: Stroke,
 ) {
-    let steps = 20;
+    let steps = 22;
     let mut pts = Vec::with_capacity(steps + 1);
     for i in 0..=steps {
         let t = i as f32 / steps as f32;
@@ -131,151 +125,77 @@ fn draw_arc(
     painter.add(egui::Shape::line(pts, stroke));
 }
 
-#[derive(Clone, Copy)]
-pub enum TransportIcon {
-    Play,
-    Pause,
-    Stop,
-    Metronome,
-}
-
-/// Crisp custom-drawn vector icon button for the Transport Bar.
-pub fn transport_icon_button(
+/// Ableton-style sharp rectangular draggable numeric box (e.g. `122.0 BPM`, `0%`).
+pub fn value_box(
     ui: &mut Ui,
-    icon: TransportIcon,
-    active: bool,
-    active_color: Color32,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+    default_val: f32,
+    speed: f32,
+    formatted: &str,
     size: egui::Vec2,
     tooltip: &str,
 ) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let painter = ui.painter();
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
 
-    let fill = if active {
-        active_color
+    if resp.double_clicked() {
+        *value = default_val.clamp(min, max);
+        resp.mark_changed();
+    } else if resp.dragged() {
+        let mult = if ui.input(|i| i.modifiers.shift) {
+            0.15
+        } else {
+            1.0
+        };
+        let delta = (-resp.drag_delta().y + resp.drag_delta().x * 0.5) * speed * mult;
+        let new_val = (*value + delta).clamp(min, max);
+        if (new_val - *value).abs() > 1e-5 {
+            *value = new_val;
+            resp.mark_changed();
+        }
+    }
+
+    let p = ui.painter();
+    let fill = if resp.dragged() {
+        Color32::from_rgb(32, 32, 32)
     } else if resp.hovered() {
-        theme::BG_HOVER
+        Color32::from_rgb(28, 28, 28)
     } else {
-        theme::BG_ELEVATED
+        theme::BG_WELL
     };
-    let border = if active {
-        active_color
+    let border = if resp.dragged() {
+        theme::AMBER
     } else if resp.hovered() {
-        theme::BORDER_STRONG
+        theme::BORDER_LIGHT
     } else {
-        theme::BORDER_HAIRLINE
+        theme::BORDER_DARK
     };
-    painter.rect(
+
+    p.rect(
         rect,
-        CornerRadius::same(5),
+        CornerRadius::same(2),
         fill,
         Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
-
-    let fg = if active {
-        Color32::from_rgb(16, 18, 22)
-    } else if resp.hovered() {
-        Color32::WHITE
-    } else {
-        theme::TEXT_PRIMARY
-    };
-
-    let c = rect.center();
-    match icon {
-        TransportIcon::Play => {
-            let pts = vec![
-                pos2(c.x - 4.0, c.y - 5.5),
-                pos2(c.x + 6.0, c.y),
-                pos2(c.x - 4.0, c.y + 5.5),
-            ];
-            painter.add(egui::Shape::convex_polygon(pts, fg, Stroke::NONE));
-        }
-        TransportIcon::Pause => {
-            painter.rect_filled(
-                Rect::from_center_size(pos2(c.x - 3.2, c.y), vec2(3.2, 10.5)),
-                CornerRadius::same(1),
-                fg,
-            );
-            painter.rect_filled(
-                Rect::from_center_size(pos2(c.x + 3.2, c.y), vec2(3.2, 10.5)),
-                CornerRadius::same(1),
-                fg,
-            );
-        }
-        TransportIcon::Stop => {
-            painter.rect_filled(
-                Rect::from_center_size(c, vec2(9.5, 9.5)),
-                CornerRadius::same(1),
-                fg,
-            );
-        }
-        TransportIcon::Metronome => {
-            // Minimal geometric metronome trapezoid + pendulum
-            let pts = vec![
-                pos2(c.x - 2.5, c.y - 5.5),
-                pos2(c.x + 2.5, c.y - 5.5),
-                pos2(c.x + 5.5, c.y + 5.5),
-                pos2(c.x - 5.5, c.y + 5.5),
-            ];
-            painter.add(egui::Shape::closed_line(pts, Stroke::new(1.4_f32, fg)));
-            painter.line_segment(
-                [pos2(c.x, c.y + 3.5), pos2(c.x + 4.5, c.y - 4.5)],
-                Stroke::new(1.5_f32, fg),
-            );
-        }
-    }
+    p.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        formatted,
+        egui::FontId::monospace(11.5),
+        if resp.dragged() {
+            theme::AMBER
+        } else {
+            theme::CREAM
+        },
+    );
 
     resp.on_hover_text(tooltip)
 }
 
-/// Recessed segmented stereo LED VU meter.
-pub fn segmented_vu_meter(ui: &mut Ui, peak_l: f32, peak_r: f32, width: f32, height: f32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let p = ui.painter();
-
-    p.rect(
-        rect,
-        CornerRadius::same(4),
-        theme::BG_WELL,
-        Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
-        StrokeKind::Inside,
-    );
-
-    let segments = 18usize;
-    let pad = 3.0;
-    let inner_w = rect.width() - pad * 2.0;
-    let seg_gap = 1.5;
-    let seg_w = (inner_w - seg_gap * (segments - 1) as f32) / segments as f32;
-    let row_h = ((rect.height() - pad * 2.0 - 2.0) * 0.5).max(3.0);
-
-    for (row, &level) in [peak_l, peak_r].iter().enumerate() {
-        let y = rect.top() + pad + row as f32 * (row_h + 2.0);
-        let lit_count = (level.clamp(0.0, 1.0) * segments as f32).ceil() as usize;
-
-        for s in 0..segments {
-            let x = rect.left() + pad + s as f32 * (seg_w + seg_gap);
-            let seg_rect = Rect::from_min_size(pos2(x, y), vec2(seg_w, row_h));
-            let frac = s as f32 / segments as f32;
-            let base_col = if frac > 0.85 {
-                theme::ACCENT_MUTE
-            } else if frac > 0.65 {
-                theme::ACCENT_AMBER
-            } else {
-                theme::ACCENT_MINT
-            };
-            let col = if s < lit_count {
-                base_col
-            } else {
-                Color32::from_rgb(28, 31, 38)
-            };
-            p.rect_filled(seg_rect, CornerRadius::same(1), col);
-        }
-    }
-}
-
-/// Sleek small pill toggle button (for Mute, Solo, Snap, Pattern selector).
-pub fn pill_button(
+/// Sharp flat rectangular toggle/action button matching Ableton Live's toolbar & track buttons.
+pub fn flat_button(
     ui: &mut Ui,
     label: &str,
     active: bool,
@@ -291,18 +211,19 @@ pub fn pill_button(
     } else if resp.hovered() {
         theme::BG_HOVER
     } else {
-        theme::BG_ELEVATED
+        theme::BG_CONTROL
     };
     let border = if active {
-        active_bg
+        theme::BORDER_DARK
     } else if resp.hovered() {
-        theme::BORDER_STRONG
+        theme::BORDER_LIGHT
     } else {
-        theme::BORDER_HAIRLINE
+        theme::BORDER_DARK
     };
+
     p.rect(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(2),
         fill,
         Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
@@ -315,10 +236,194 @@ pub fn pill_button(
         if active {
             active_fg
         } else if resp.hovered() {
-            Color32::WHITE
+            theme::CREAM
         } else {
-            theme::TEXT_SECONDARY
+            theme::TEXT_MAIN
         },
     );
     resp
+}
+
+#[derive(Clone, Copy)]
+pub enum TransportGlyph {
+    Play,
+    Stop,
+    Metronome,
+}
+
+/// Crisp geometric transport button (Play triangle, Stop square, Loop arrows, Metronome dots).
+pub fn transport_button(
+    ui: &mut Ui,
+    glyph: TransportGlyph,
+    active: bool,
+    active_bg: Color32,
+    size: egui::Vec2,
+    tooltip: &str,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let p = ui.painter();
+
+    let fill = if active {
+        active_bg
+    } else if resp.hovered() {
+        theme::BG_HOVER
+    } else {
+        theme::BG_CONTROL
+    };
+
+    p.rect(
+        rect,
+        CornerRadius::same(2),
+        fill,
+        Stroke::new(1.0_f32, theme::BORDER_DARK),
+        StrokeKind::Inside,
+    );
+
+    let fg = if active {
+        theme::GROUT
+    } else if resp.hovered() {
+        theme::CREAM
+    } else {
+        theme::TEXT_MAIN
+    };
+
+    let c = rect.center();
+    match glyph {
+        TransportGlyph::Play => {
+            let pts = vec![
+                pos2(c.x - 3.8, c.y - 5.0),
+                pos2(c.x + 5.5, c.y),
+                pos2(c.x - 3.8, c.y + 5.0),
+            ];
+            p.add(egui::Shape::convex_polygon(pts, fg, Stroke::NONE));
+        }
+        TransportGlyph::Stop => {
+            p.rect_filled(
+                Rect::from_center_size(c, vec2(8.5, 8.5)),
+                CornerRadius::ZERO,
+                fg,
+            );
+        }
+        TransportGlyph::Metronome => {
+            // Ableton-style two-dot metronome indicator: [ ● ○ ]
+            p.circle_filled(pos2(c.x - 3.8, c.y), 2.5, fg);
+            p.circle_stroke(pos2(c.x + 3.8, c.y), 2.3, Stroke::new(1.3_f32, fg));
+        }
+    }
+
+    resp.on_hover_text(tooltip)
+}
+
+/// Vertical mini signal meter placed on each Channel Rack row.
+pub fn channel_signal_meter(ui: &mut Ui, level: f32, height: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(5.0, height), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(1), theme::BG_WELL);
+
+    let clamped = level.clamp(0.0, 1.0);
+    if clamped > 0.01 {
+        let fill_h = (rect.height() - 2.0) * clamped;
+        let fill_rect = Rect::from_min_size(
+            pos2(rect.left() + 1.0, rect.bottom() - 1.0 - fill_h),
+            vec2(rect.width() - 2.0, fill_h),
+        );
+        let col = if clamped > 0.9 {
+            theme::MUTE_RED
+        } else if clamped > 0.7 {
+            theme::AMBER
+        } else {
+            theme::PLAY_GREEN
+        };
+        p.rect_filled(fill_rect, CornerRadius::ZERO, col);
+    }
+}
+
+/// Clean dual-bar stereo master meter.
+pub fn master_meter(ui: &mut Ui, peak_l: f32, peak_r: f32, width: f32, height: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let p = ui.painter();
+
+    p.rect(
+        rect,
+        CornerRadius::same(2),
+        theme::BG_WELL,
+        Stroke::new(1.0_f32, theme::BORDER_DARK),
+        StrokeKind::Inside,
+    );
+
+    let bar_h = ((rect.height() - 5.0) * 0.5).max(3.0);
+    let inner_w = rect.width() - 4.0;
+
+    for (idx, &lvl) in [peak_l, peak_r].iter().enumerate() {
+        let y = rect.top() + 2.0 + idx as f32 * (bar_h + 1.0);
+        let clamped = lvl.clamp(0.0, 1.0);
+
+        // Green nominal zone (0..72%)
+        let green_w = inner_w * clamped.min(0.72);
+        if green_w > 0.5 {
+            p.rect_filled(
+                Rect::from_min_size(pos2(rect.left() + 2.0, y), vec2(green_w, bar_h)),
+                CornerRadius::ZERO,
+                theme::PLAY_GREEN,
+            );
+        }
+        // Amber hot zone (72..92%)
+        if clamped > 0.72 {
+            let amb_w = inner_w * (clamped.min(0.92) - 0.72);
+            p.rect_filled(
+                Rect::from_min_size(
+                    pos2(rect.left() + 2.0 + inner_w * 0.72, y),
+                    vec2(amb_w, bar_h),
+                ),
+                CornerRadius::ZERO,
+                theme::AMBER,
+            );
+        }
+        // Red clip zone (92..100%)
+        if clamped > 0.92 {
+            let red_w = inner_w * (clamped - 0.92);
+            p.rect_filled(
+                Rect::from_min_size(
+                    pos2(rect.left() + 2.0 + inner_w * 0.92, y),
+                    vec2(red_w, bar_h),
+                ),
+                CornerRadius::ZERO,
+                theme::MUTE_RED,
+            );
+        }
+    }
+}
+
+/// Live monochrome cream audio waveform oscilloscope for the bottom Device Chain bar.
+pub fn waveform_scope(ui: &mut Ui, samples: &[f32], size: egui::Vec2) {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter();
+
+    p.rect(
+        rect,
+        CornerRadius::same(2),
+        theme::BG_WELL,
+        Stroke::new(1.0_f32, theme::BORDER_DARK),
+        StrokeKind::Inside,
+    );
+
+    let mid_y = rect.center().y;
+    p.line_segment(
+        [pos2(rect.left() + 2.0, mid_y), pos2(rect.right() - 2.0, mid_y)],
+        Stroke::new(1.0_f32, Color32::from_rgb(35, 35, 35)),
+    );
+
+    if samples.len() < 2 {
+        return;
+    }
+
+    let usable_w = rect.width() - 6.0;
+    let amp_h = (rect.height() * 0.44).max(4.0);
+    let mut pts = Vec::with_capacity(samples.len());
+    for (i, &s) in samples.iter().enumerate() {
+        let x = rect.left() + 3.0 + (i as f32 / (samples.len() - 1) as f32) * usable_w;
+        let y = mid_y - s.clamp(-1.0, 1.0) * amp_h;
+        pts.push(pos2(x, y));
+    }
+    p.add(egui::Shape::line(pts, Stroke::new(1.3_f32, theme::CREAM)));
 }

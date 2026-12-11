@@ -15,3 +15,4 @@ egui.workspace = true
 env_logger.workspace = true
 log.workspace = true
 rfd.workspace = true
+image.workspace = true
