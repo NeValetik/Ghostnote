@@ -1,0 +1,12 @@
+[package]
+name = "dspf-fm-bell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Example external DSPF dynamic plugin: 2-operator FM Bell synthesizer"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+dspf-api.workspace = true
