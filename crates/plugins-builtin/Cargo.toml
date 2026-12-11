@@ -1,0 +1,10 @@
+[package]
+name = "plugins-builtin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Built-in DSPF instruments for Depeche Studio"
+
+[dependencies]
+dspf-api.workspace = true
+dspf-host.workspace = true
