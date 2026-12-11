@@ -1,0 +1,12 @@
+[package]
+name = "dspf-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Plugin host and dynamic library loader for DSPF plugins"
+
+[dependencies]
+dspf-api.workspace = true
+libloading.workspace = true
+thiserror.workspace = true
+log.workspace = true

@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/dspf-api",
+    "crates/dspf-host",
+    "crates/plugins-builtin",
+    "crates/engine",
+    "crates/app",
+    "crates/example-plugin",
+]
+default-members = ["crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+authors = ["Depeche Studio Contributors"]
+
+[workspace.dependencies]
+cpal = "0.15"
+eframe = "0.31"
+egui = "0.31"
+libloading = "0.8"
+rtrb = "0.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+log = "0.4"
+env_logger = "0.11"
+rfd = "0.15"
+
+dspf-api = { path = "crates/dspf-api" }
+dspf-host = { path = "crates/dspf-host" }
+plugins-builtin = { path = "crates/plugins-builtin" }
+engine = { path = "crates/engine" }
