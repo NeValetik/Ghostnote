@@ -64,7 +64,7 @@ impl DepecheApp {
         let project = Project::starter();
         let selected_channel_id = project.channels.first().map(|c| c.id).unwrap_or(1);
 
-        let mut engine = AudioEngine::start(
+        let engine = AudioEngine::start(
             project.active_pattern().clone(),
             project.bpm,
             project.master_volume,
@@ -214,7 +214,7 @@ impl DepecheApp {
                 ChannelRackAction::SelectChannel(id) => {
                     self.selected_channel_id = id;
                 }
-                ChannelRackAction::ToggleStep { .. } => {
+                ChannelRackAction::ToggleStep => {
                     pattern_dirty = true;
                 }
                 ChannelRackAction::UpdateMix {
@@ -297,7 +297,7 @@ impl DepecheApp {
                 egui::Frame::new()
                     .fill(theme::BG_PANEL)
                     .inner_margin(egui::Margin::symmetric(12, 8))
-                    .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE)),
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
@@ -524,7 +524,7 @@ impl DepecheApp {
                 egui::Frame::new()
                     .fill(theme::BG_PANEL)
                     .inner_margin(egui::Margin::same(12))
-                    .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE)),
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
             )
             .show(ctx, |ui| {
                 ui.label(
@@ -710,7 +710,7 @@ impl eframe::App for DepecheApp {
                 egui::Frame::new()
                     .fill(theme::BG_WELL)
                     .inner_margin(egui::Margin::symmetric(12, 3))
-                    .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE)),
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {

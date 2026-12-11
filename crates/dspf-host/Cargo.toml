@@ -9,4 +9,3 @@ description = "Plugin host and dynamic library loader for DSPF plugins"
 dspf-api.workspace = true
 libloading.workspace = true
 thiserror.workspace = true
-log.workspace = true

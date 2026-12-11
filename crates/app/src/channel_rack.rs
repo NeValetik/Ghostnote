@@ -7,11 +7,7 @@ use crate::theme;
 
 pub enum ChannelRackAction {
     SelectChannel(u32),
-    ToggleStep {
-        channel_id: u32,
-        step: usize,
-        active: bool,
-    },
+    ToggleStep,
     UpdateMix {
         channel_id: u32,
         volume: f32,
@@ -222,9 +218,9 @@ pub fn show_channel_rack(
                         theme::BG_RAISED
                     };
                     let stroke = if is_selected {
-                        Stroke::new(1.0, ch_color)
+                        Stroke::new(1.0_f32, ch_color)
                     } else {
-                        Stroke::new(1.0, theme::BORDER_SUBTLE)
+                        Stroke::new(1.0_f32, theme::BORDER_SUBTLE)
                     };
                     ui.painter()
                         .rect(name_rect, CornerRadius::same(2), bg, stroke, StrokeKind::Inside);
@@ -309,9 +305,9 @@ pub fn show_channel_rack(
 
                         // Playhead highlight outline
                         let border = if current_step == Some(s) {
-                            Stroke::new(1.5, theme::ACCENT_AMBER)
+                            Stroke::new(1.5_f32, theme::ACCENT_AMBER)
                         } else {
-                            Stroke::new(1.0, theme::BORDER_SUBTLE)
+                            Stroke::new(1.0_f32, theme::BORDER_SUBTLE)
                         };
                         painter.rect_stroke(
                             pad,
@@ -325,18 +321,10 @@ pub fn show_channel_rack(
                             if pad.contains(pointer_pos) {
                                 if grid_resp.clicked() {
                                     cell.active = !cell.active;
-                                    actions.push(ChannelRackAction::ToggleStep {
-                                        channel_id: ch.id,
-                                        step: s,
-                                        active: cell.active,
-                                    });
+                                    actions.push(ChannelRackAction::ToggleStep);
                                 } else if grid_resp.secondary_clicked() && cell.active {
                                     cell.active = false;
-                                    actions.push(ChannelRackAction::ToggleStep {
-                                        channel_id: ch.id,
-                                        step: s,
-                                        active: false,
-                                    });
+                                    actions.push(ChannelRackAction::ToggleStep);
                                 }
                             }
                         }
@@ -370,7 +358,7 @@ pub fn show_channel_rack(
                     .size(10.5)
                     .color(theme::TEXT_MUTED),
             );
-            for (id, name, is_ext) in available_plugins.iter().filter(|(_, _, e)| !*e) {
+            for (id, name, _) in available_plugins.iter().filter(|(_, _, e)| !*e) {
                 if ui.button(name).clicked() {
                     actions.push(ChannelRackAction::AddChannel(id.clone()));
                     ui.close_menu();

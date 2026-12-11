@@ -43,35 +43,35 @@ pub fn apply_studio_theme(ctx: &egui::Context) {
     v.faint_bg_color = BG_RAISED;
     v.code_bg_color = BG_WELL;
 
-    v.window_stroke = Stroke::new(1.0, BORDER_SUBTLE);
+    v.window_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
     v.window_corner_radius = CornerRadius::same(3);
 
     v.widgets.noninteractive.bg_fill = BG_PANEL;
     v.widgets.noninteractive.weak_bg_fill = BG_PANEL;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER_SUBTLE);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
     v.widgets.noninteractive.corner_radius = CornerRadius::same(2);
 
     v.widgets.inactive.bg_fill = BG_RAISED;
     v.widgets.inactive.weak_bg_fill = BG_RAISED;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_SUBTLE);
-    v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
     v.widgets.inactive.corner_radius = CornerRadius::same(2);
 
     v.widgets.hovered.bg_fill = Color32::from_rgb(52, 56, 63);
     v.widgets.hovered.weak_bg_fill = Color32::from_rgb(52, 56, 63);
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
-    v.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BORDER_STRONG);
+    v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
     v.widgets.hovered.corner_radius = CornerRadius::same(2);
 
     v.widgets.active.bg_fill = Color32::from_rgb(62, 67, 76);
     v.widgets.active.weak_bg_fill = Color32::from_rgb(62, 67, 76);
-    v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT_AMBER);
-    v.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT_AMBER);
+    v.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
     v.widgets.active.corner_radius = CornerRadius::same(2);
 
     v.selection.bg_fill = Color32::from_rgba_unmultiplied(217, 155, 56, 70);
-    v.selection.stroke = Stroke::new(1.0, ACCENT_AMBER);
+    v.selection.stroke = Stroke::new(1.0_f32, ACCENT_AMBER);
 
     style.visuals = v;
     style.spacing.item_spacing = egui::vec2(6.0, 5.0);

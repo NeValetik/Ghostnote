@@ -33,7 +33,7 @@ pub use sdk::{DspfPlugin, ParamSpec, PluginMetadata, midi_to_hz};
 #[macro_export]
 macro_rules! export_dspf_plugin {
     (
-        $plugin_ty:ty,
+        $plugin_ty:ident,
         id: $id:expr,
         name: $name:expr,
         vendor: $vendor:expr,
@@ -45,6 +45,7 @@ macro_rules! export_dspf_plugin {
             use std::ffi::CString;
             use std::panic::{AssertUnwindSafe, catch_unwind};
             use std::sync::OnceLock;
+            #[allow(unused_imports)]
             use $crate::ffi::{
                 DSPF_ABI_VERSION, DspfCategory, DspfEvent, DspfHandle, DspfHostInfo,
                 DspfParamInfoC, DspfPluginDescriptor,

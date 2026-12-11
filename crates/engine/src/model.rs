@@ -363,3 +363,18 @@ impl Project {
         serde_json::from_str(data)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starter_project_json_round_trip() {
+        let proj = Project::starter();
+        let json = proj.to_json().expect("serialize starter project");
+        let parsed = Project::from_json(&json).expect("deserialize starter project");
+        assert_eq!(parsed.channels.len(), proj.channels.len());
+        assert_eq!(parsed.patterns.len(), proj.patterns.len());
+        assert_eq!(parsed.bpm, proj.bpm);
+    }
+}

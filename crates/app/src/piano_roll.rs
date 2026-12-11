@@ -202,7 +202,7 @@ impl PianoRollState {
                     painter.rect_filled(key_rect, CornerRadius::ZERO, key_fill);
                     painter.line_segment(
                         [pos2(key_rect.left(), key_rect.bottom()), pos2(key_rect.right(), key_rect.bottom())],
-                        Stroke::new(0.5, Color32::from_rgb(40, 42, 46)),
+                        Stroke::new(0.5_f32, Color32::from_rgb(40, 42, 46)),
                     );
 
                     // Label C notes
@@ -238,7 +238,7 @@ impl PianoRollState {
                     };
                     painter.line_segment(
                         [pos2(grid_rect.left(), y + ROW_HEIGHT), pos2(grid_rect.right(), y + ROW_HEIGHT)],
-                        Stroke::new(1.0, line_color),
+                        Stroke::new(1.0_f32, line_color),
                     );
                 }
 
@@ -262,11 +262,11 @@ impl PianoRollState {
                 for s in 0..=num_steps {
                     let x = grid_rect.left() + s as f32 * step_width;
                     let stroke = if s % 16 == 0 {
-                        Stroke::new(1.2, theme::BORDER_STRONG)
+                        Stroke::new(1.2_f32, theme::BORDER_STRONG)
                     } else if s % 4 == 0 {
-                        Stroke::new(1.0, Color32::from_rgb(58, 62, 70))
+                        Stroke::new(1.0_f32, Color32::from_rgb(58, 62, 70))
                     } else {
-                        Stroke::new(0.7, Color32::from_rgb(37, 40, 46))
+                        Stroke::new(0.7_f32, Color32::from_rgb(37, 40, 46))
                     };
                     painter.line_segment(
                         [pos2(x, grid_rect.top()), pos2(x, grid_rect.bottom())],
@@ -423,7 +423,7 @@ impl PianoRollState {
                     painter.rect_stroke(
                         rect,
                         CornerRadius::same(2),
-                        Stroke::new(1.0, Color32::from_rgb(18, 20, 22)),
+                        Stroke::new(1.0_f32, Color32::from_rgb(18, 20, 22)),
                         StrokeKind::Inside,
                     );
 
@@ -434,7 +434,7 @@ impl PianoRollState {
                                 pos2(rect.right() - 4.0, rect.top() + 3.0),
                                 pos2(rect.right() - 4.0, rect.bottom() - 3.0),
                             ],
-                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 0, 0, 90)),
+                            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, 90)),
                         );
                     }
                     // Note name inside wide notes
@@ -454,7 +454,7 @@ impl PianoRollState {
                     let px = grid_rect.left() + (playhead_step % num_steps as f32) * step_width;
                     painter.line_segment(
                         [pos2(px, grid_rect.top()), pos2(px, grid_rect.bottom())],
-                        Stroke::new(1.5, theme::ACCENT_AMBER),
+                        Stroke::new(1.5_f32, theme::ACCENT_AMBER),
                     );
                 }
             });
@@ -481,7 +481,7 @@ impl PianoRollState {
             painter.rect_stroke(
                 vel_rect,
                 CornerRadius::same(2),
-                Stroke::new(1.0, theme::BORDER_SUBTLE),
+                Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
                 StrokeKind::Inside,
             );
 
@@ -490,7 +490,7 @@ impl PianoRollState {
                 let x = vel_rect.left() + s as f32 * step_width;
                 painter.line_segment(
                     [pos2(x, vel_rect.top()), pos2(x, vel_rect.bottom())],
-                    Stroke::new(0.8, Color32::from_rgb(38, 41, 47)),
+                    Stroke::new(0.8_f32, Color32::from_rgb(38, 41, 47)),
                 );
             }
 
@@ -525,7 +525,7 @@ impl PianoRollState {
                 let top_y = vel_rect.bottom() - 3.0 - h;
                 painter.line_segment(
                     [pos2(x, vel_rect.bottom() - 3.0), pos2(x, top_y)],
-                    Stroke::new(3.0, ch_color),
+                    Stroke::new(3.0_f32, ch_color),
                 );
                 painter.circle_filled(pos2(x, top_y), 3.0, Color32::WHITE);
             }
