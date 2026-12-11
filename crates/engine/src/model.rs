@@ -1,0 +1,365 @@
+//! Serializable DAW project, channel, pattern, step sequencer, and piano roll models.
+
+use serde::{Deserialize, Serialize};
+
+/// A single step button in the Channel Rack step sequencer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StepCell {
+    pub active: bool,
+    pub velocity: f32,
+    pub note: u8,
+}
+
+impl Default for StepCell {
+    fn default() -> Self {
+        Self {
+            active: false,
+            velocity: 0.85,
+            note: 60, // C4
+        }
+    }
+}
+
+/// A note placed in the Piano Roll.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PianoNote {
+    pub id: u64,
+    /// MIDI pitch 0..=127 (C4 = 60).
+    pub pitch: u8,
+    /// Start position in 16th-note steps (0.0 .. pattern.steps).
+    pub start_step: f32,
+    /// Duration in 16th-note steps.
+    pub duration_steps: f32,
+    /// Normalized velocity 0.05..=1.0.
+    pub velocity: f32,
+}
+
+/// Sequence data for one channel within a pattern.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChannelPattern {
+    pub channel_id: u32,
+    pub steps: Vec<StepCell>,
+    pub notes: Vec<PianoNote>,
+}
+
+impl ChannelPattern {
+    pub fn new(channel_id: u32, num_steps: usize) -> Self {
+        Self {
+            channel_id,
+            steps: vec![StepCell::default(); num_steps],
+            notes: Vec::new(),
+        }
+    }
+
+    pub fn resize_steps(&mut self, num_steps: usize) {
+        self.steps.resize(num_steps, StepCell::default());
+    }
+}
+
+/// A named pattern containing step & piano roll data for all channels.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Pattern {
+    pub name: String,
+    /// Number of 16th-note steps in the loop (typically 16 or 32).
+    pub num_steps: usize,
+    pub tracks: Vec<ChannelPattern>,
+}
+
+impl Pattern {
+    pub fn new(name: impl Into<String>, num_steps: usize, channel_ids: &[u32]) -> Self {
+        let tracks = channel_ids
+            .iter()
+            .map(|&id| ChannelPattern::new(id, num_steps))
+            .collect();
+        Self {
+            name: name.into(),
+            num_steps,
+            tracks,
+        }
+    }
+
+    pub fn track(&self, channel_id: u32) -> Option<&ChannelPattern> {
+        self.tracks.iter().find(|t| t.channel_id == channel_id)
+    }
+
+    pub fn track_mut(&mut self, channel_id: u32) -> Option<&mut ChannelPattern> {
+        self.tracks.iter_mut().find(|t| t.channel_id == channel_id)
+    }
+
+    pub fn ensure_track(&mut self, channel_id: u32) -> &mut ChannelPattern {
+        if let Some(pos) = self.tracks.iter().position(|t| t.channel_id == channel_id) {
+            return &mut self.tracks[pos];
+        }
+        self.tracks
+            .push(ChannelPattern::new(channel_id, self.num_steps));
+        self.tracks.last_mut().unwrap()
+    }
+
+    pub fn set_num_steps(&mut self, num_steps: usize) {
+        self.num_steps = num_steps.clamp(4, 64);
+        for track in &mut self.tracks {
+            track.resize_steps(self.num_steps);
+        }
+    }
+}
+
+/// An instrument channel in the Channel Rack.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Channel {
+    pub id: u32,
+    pub name: String,
+    pub plugin_id: String,
+    pub color: [u8; 3],
+    pub volume: f32,
+    pub pan: f32,
+    pub muted: bool,
+    pub solo: bool,
+    pub param_values: Vec<(u32, f32)>,
+}
+
+impl Channel {
+    pub fn set_param_value(&mut self, param_id: u32, value: f32) {
+        if let Some(entry) = self.param_values.iter_mut().find(|(id, _)| *id == param_id) {
+            entry.1 = value;
+        } else {
+            self.param_values.push((param_id, value));
+        }
+    }
+
+    pub fn get_param_value(&self, param_id: u32) -> Option<f32> {
+        self.param_values
+            .iter()
+            .find(|(id, _)| *id == param_id)
+            .map(|(_, v)| *v)
+    }
+}
+
+/// Root project document (`.dsp` JSON file).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Project {
+    pub name: String,
+    pub bpm: f32,
+    pub swing: f32,
+    pub master_volume: f32,
+    pub metronome: bool,
+    pub channels: Vec<Channel>,
+    pub patterns: Vec<Pattern>,
+    pub active_pattern: usize,
+    pub next_channel_id: u32,
+    pub next_note_id: u64,
+}
+
+impl Project {
+    /// Creates a starter project with a classic 4-on-the-floor / synth-pop groove
+    /// so the user can press Space and hear sound immediately.
+    pub fn starter() -> Self {
+        let channels = vec![
+            Channel {
+                id: 1,
+                name: "Kick".into(),
+                plugin_id: "org.depeche.kick".into(),
+                color: [198, 93, 71], // muted terracotta
+                volume: 0.95,
+                pan: 0.0,
+                muted: false,
+                solo: false,
+                param_values: vec![(0, 48.0), (1, 175.0), (2, 260.0), (3, 28.0)],
+            },
+            Channel {
+                id: 2,
+                name: "Snare".into(),
+                plugin_id: "org.depeche.snare".into(),
+                color: [204, 152, 68], // warm ochre
+                volume: 0.82,
+                pan: 0.0,
+                muted: false,
+                solo: false,
+                param_values: vec![(0, 185.0), (1, 75.0), (2, 165.0), (3, 22.0)],
+            },
+            Channel {
+                id: 3,
+                name: "Closed Hat".into(),
+                plugin_id: "org.depeche.hihat".into(),
+                color: [122, 162, 142], // muted sage
+                volume: 0.72,
+                pan: -0.18,
+                muted: false,
+                solo: false,
+                param_values: vec![(0, 48.0), (1, 72.0), (2, 48.0)],
+            },
+            Channel {
+                id: 4,
+                name: "Clap".into(),
+                plugin_id: "org.depeche.clap".into(),
+                color: [176, 126, 152], // dusty mauve
+                volume: 0.72,
+                pan: 0.16,
+                muted: false,
+                solo: false,
+                param_values: vec![(0, 175.0), (1, 10.0), (2, 58.0)],
+            },
+            Channel {
+                id: 5,
+                name: "Bass Synth".into(),
+                plugin_id: "org.depeche.sub-synth".into(),
+                color: [98, 144, 186], // steel blue
+                volume: 0.78,
+                pan: 0.0,
+                muted: false,
+                solo: false,
+                param_values: vec![
+                    (0, 0.0),    // Saw
+                    (1, 1100.0), // Cutoff
+                    (2, 34.0),   // Resonance
+                    (3, 6.0),    // Detune
+                    (4, 4.0),    // Attack
+                    (5, 190.0),  // Decay
+                    (6, 45.0),   // Sustain
+                    (7, 110.0),  // Release
+                ],
+            },
+            Channel {
+                id: 6,
+                name: "Lead Synth".into(),
+                plugin_id: "org.depeche.sub-synth".into(),
+                color: [145, 168, 92], // olive green
+                volume: 0.65,
+                pan: 0.12,
+                muted: false,
+                solo: false,
+                param_values: vec![
+                    (0, 1.0),    // Square
+                    (1, 3600.0), // Cutoff
+                    (2, 18.0),   // Resonance
+                    (3, 10.0),   // Detune
+                    (4, 12.0),   // Attack
+                    (5, 240.0),  // Decay
+                    (6, 55.0),   // Sustain
+                    (7, 260.0),  // Release
+                ],
+            },
+        ];
+
+        let ids: Vec<u32> = channels.iter().map(|c| c.id).collect();
+        let mut pat1 = Pattern::new("Pattern 1", 16, &ids);
+
+        // Kick: 4-on-the-floor
+        if let Some(t) = pat1.track_mut(1) {
+            for s in [0, 4, 8, 12] {
+                t.steps[s].active = true;
+            }
+        }
+        // Snare: beats 2 and 4
+        if let Some(t) = pat1.track_mut(2) {
+            for s in [4, 12] {
+                t.steps[s].active = true;
+            }
+        }
+        // Hi-Hat: offbeat 8ths + ghost 16ths
+        if let Some(t) = pat1.track_mut(3) {
+            for s in [0, 2, 4, 6, 8, 10, 12, 14, 15] {
+                t.steps[s].active = true;
+                t.steps[s].velocity = if s % 4 == 2 { 0.95 } else { 0.55 };
+            }
+        }
+        // Clap: layered on beat 4
+        if let Some(t) = pat1.track_mut(4) {
+            t.steps[12].active = true;
+            t.steps[12].velocity = 0.8;
+        }
+
+        // Bassline in Piano Roll (A minor synth-pop pulse)
+        let mut next_note_id = 1u64;
+        if let Some(t) = pat1.track_mut(5) {
+            let bass_notes = [
+                (45u8, 0.0f32, 1.5f32, 0.90f32), // A2
+                (45, 2.0, 1.0, 0.78),
+                (48, 4.0, 1.5, 0.85),            // C3
+                (45, 6.0, 1.5, 0.82),            // A2
+                (41, 8.0, 1.5, 0.90),            // F2
+                (41, 10.0, 1.0, 0.75),
+                (43, 12.0, 1.5, 0.88),           // G2
+                (45, 14.0, 1.5, 0.82),           // A2
+            ];
+            for (pitch, start, dur, vel) in bass_notes {
+                t.notes.push(PianoNote {
+                    id: next_note_id,
+                    pitch,
+                    start_step: start,
+                    duration_steps: dur,
+                    velocity: vel,
+                });
+                next_note_id += 1;
+            }
+        }
+
+        // Sparse lead melody in Piano Roll
+        if let Some(t) = pat1.track_mut(6) {
+            let lead_notes = [
+                (69u8, 0.0f32, 2.0f32, 0.75f32), // A4
+                (72, 3.0, 1.5, 0.72),            // C5
+                (76, 6.0, 2.0, 0.80),            // E5
+                (74, 10.0, 2.0, 0.74),           // D5
+                (72, 13.0, 2.5, 0.78),           // C5
+            ];
+            for (pitch, start, dur, vel) in lead_notes {
+                t.notes.push(PianoNote {
+                    id: next_note_id,
+                    pitch,
+                    start_step: start,
+                    duration_steps: dur,
+                    velocity: vel,
+                });
+                next_note_id += 1;
+            }
+        }
+
+        let pat2 = Pattern::new("Pattern 2", 16, &ids);
+        let pat3 = Pattern::new("Pattern 3", 16, &ids);
+        let pat4 = Pattern::new("Pattern 4", 16, &ids);
+
+        Self {
+            name: "Untitled Beat".into(),
+            bpm: 122.0,
+            swing: 0.0,
+            master_volume: 0.85,
+            metronome: false,
+            channels,
+            patterns: vec![pat1, pat2, pat3, pat4],
+            active_pattern: 0,
+            next_channel_id: 7,
+            next_note_id,
+        }
+    }
+
+    pub fn active_pattern(&self) -> &Pattern {
+        &self.patterns[self.active_pattern.min(self.patterns.len().saturating_sub(1))]
+    }
+
+    pub fn active_pattern_mut(&mut self) -> &mut Pattern {
+        let idx = self
+            .active_pattern
+            .min(self.patterns.len().saturating_sub(1));
+        &mut self.patterns[idx]
+    }
+
+    pub fn alloc_note_id(&mut self) -> u64 {
+        let id = self.next_note_id;
+        self.next_note_id += 1;
+        id
+    }
+
+    pub fn alloc_channel_id(&mut self) -> u32 {
+        let id = self.next_channel_id;
+        self.next_channel_id += 1;
+        id
+    }
+
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(self)
+    }
+
+    pub fn from_json(data: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(data)
+    }
+}

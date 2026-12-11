@@ -1,0 +1,662 @@
+//! Real-time CPAL audio engine and sample-accurate pattern sequencer.
+
+use std::f32::consts::TAU;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use dspf_api::{DspfEvent, DspfHostInfo};
+use dspf_host::PluginInstance;
+use rtrb::{Consumer, Producer, RingBuffer};
+
+use crate::model::Pattern;
+
+/// Live lock-free telemetry read by the UI thread at 60 FPS.
+pub struct AudioTelemetry {
+    playhead_step_bits: AtomicU32,
+    is_playing: AtomicBool,
+    peak_left_bits: AtomicU32,
+    peak_right_bits: AtomicU32,
+    sample_rate: AtomicU32,
+}
+
+impl AudioTelemetry {
+    pub fn new(sample_rate: u32) -> Self {
+        Self {
+            playhead_step_bits: AtomicU32::new(0.0_f32.to_bits()),
+            is_playing: AtomicBool::new(false),
+            peak_left_bits: AtomicU32::new(0.0_f32.to_bits()),
+            peak_right_bits: AtomicU32::new(0.0_f32.to_bits()),
+            sample_rate: AtomicU32::new(sample_rate),
+        }
+    }
+
+    pub fn playhead_step(&self) -> f32 {
+        f32::from_bits(self.playhead_step_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.is_playing.load(Ordering::Relaxed)
+    }
+
+    pub fn peaks(&self) -> (f32, f32) {
+        (
+            f32::from_bits(self.peak_left_bits.load(Ordering::Relaxed)),
+            f32::from_bits(self.peak_right_bits.load(Ordering::Relaxed)),
+        )
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate.load(Ordering::Relaxed)
+    }
+}
+
+/// Initialization payload for adding a channel to the audio thread.
+pub struct AudioChannelInit {
+    pub channel_id: u32,
+    pub plugin: Box<dyn PluginInstance>,
+    pub volume: f32,
+    pub pan: f32,
+    pub muted: bool,
+    pub solo: bool,
+}
+
+/// Commands sent from the UI thread to the audio thread over a lock-free ring buffer.
+pub enum EngineCommand {
+    SetPlaying(bool),
+    Stop,
+    SetBpm(f32),
+    SetSwing(f32),
+    SetMasterVolume(f32),
+    SetMetronome(bool),
+    UpdatePattern(Pattern),
+    AddChannel(AudioChannelInit),
+    RemoveChannel(u32),
+    ReplaceAllChannels(Vec<AudioChannelInit>),
+    SetChannelMix {
+        channel_id: u32,
+        volume: f32,
+        pan: f32,
+        muted: bool,
+        solo: bool,
+    },
+    SetChannelParam {
+        channel_id: u32,
+        param_id: u32,
+        value: f32,
+    },
+    PreviewNoteOn {
+        channel_id: u32,
+        note: u8,
+        velocity: f32,
+    },
+    PreviewNoteOff {
+        channel_id: u32,
+        note: u8,
+    },
+}
+
+struct AudioChannel {
+    channel_id: u32,
+    plugin: Box<dyn PluginInstance>,
+    volume: f32,
+    pan: f32,
+    muted: bool,
+    solo: bool,
+    events: Vec<DspfEvent>,
+    pending_preview: Vec<DspfEvent>,
+}
+
+struct MetronomeClick {
+    active: bool,
+    phase: f32,
+    freq: f32,
+    env: f32,
+}
+
+impl MetronomeClick {
+    fn new() -> Self {
+        Self {
+            active: false,
+            phase: 0.0,
+            freq: 1000.0,
+            env: 0.0,
+        }
+    }
+
+    fn trigger(&mut self, accent: bool) {
+        self.active = true;
+        self.phase = 0.0;
+        self.freq = if accent { 1500.0 } else { 1000.0 };
+        self.env = if accent { 0.35 } else { 0.22 };
+    }
+
+    #[inline]
+    fn next_sample(&mut self, sample_rate: f32) -> f32 {
+        if !self.active {
+            return 0.0;
+        }
+        self.phase = (self.phase + TAU * self.freq / sample_rate) % TAU;
+        let out = self.phase.sin() * self.env;
+        self.env *= (-1.0 / (sample_rate * 0.015)).exp();
+        if self.env < 0.001 {
+            self.active = false;
+        }
+        out
+    }
+}
+
+struct AudioState {
+    sample_rate: f32,
+    bpm: f32,
+    swing: f32,
+    master_volume: f32,
+    metronome_enabled: bool,
+    metronome: MetronomeClick,
+    is_playing: bool,
+    playhead_step: f64,
+    pattern: Pattern,
+    channels: Vec<AudioChannel>,
+    commands: Consumer<EngineCommand>,
+    telemetry: Arc<AudioTelemetry>,
+    ch_left: Vec<f32>,
+    ch_right: Vec<f32>,
+    mix_left: Vec<f32>,
+    mix_right: Vec<f32>,
+}
+
+impl AudioState {
+    fn drain_commands(&mut self) {
+        while let Ok(cmd) = self.commands.pop() {
+            match cmd {
+                EngineCommand::SetPlaying(playing) => {
+                    if !playing && self.is_playing {
+                        for ch in &mut self.channels {
+                            ch.pending_preview.push(DspfEvent::all_notes_off(0));
+                        }
+                    }
+                    self.is_playing = playing;
+                    self.telemetry.is_playing.store(playing, Ordering::Relaxed);
+                }
+                EngineCommand::Stop => {
+                    self.is_playing = false;
+                    self.playhead_step = 0.0;
+                    self.telemetry.is_playing.store(false, Ordering::Relaxed);
+                    self.telemetry
+                        .playhead_step_bits
+                        .store(0.0_f32.to_bits(), Ordering::Relaxed);
+                    for ch in &mut self.channels {
+                        ch.pending_preview.push(DspfEvent::all_notes_off(0));
+                    }
+                }
+                EngineCommand::SetBpm(bpm) => self.bpm = bpm.clamp(40.0, 260.0),
+                EngineCommand::SetSwing(swing) => self.swing = swing.clamp(0.0, 0.45),
+                EngineCommand::SetMasterVolume(vol) => self.master_volume = vol.clamp(0.0, 1.5),
+                EngineCommand::SetMetronome(enabled) => self.metronome_enabled = enabled,
+                EngineCommand::UpdatePattern(pat) => {
+                    if self.playhead_step >= pat.num_steps as f64 {
+                        self.playhead_step %= pat.num_steps.max(1) as f64;
+                    }
+                    self.pattern = pat;
+                }
+                EngineCommand::AddChannel(init) => {
+                    self.channels.push(AudioChannel {
+                        channel_id: init.channel_id,
+                        plugin: init.plugin,
+                        volume: init.volume,
+                        pan: init.pan,
+                        muted: init.muted,
+                        solo: init.solo,
+                        events: Vec::with_capacity(64),
+                        pending_preview: Vec::with_capacity(16),
+                    });
+                }
+                EngineCommand::RemoveChannel(id) => {
+                    self.channels.retain(|c| c.channel_id != id);
+                }
+                EngineCommand::ReplaceAllChannels(list) => {
+                    self.channels.clear();
+                    for init in list {
+                        self.channels.push(AudioChannel {
+                            channel_id: init.channel_id,
+                            plugin: init.plugin,
+                            volume: init.volume,
+                            pan: init.pan,
+                            muted: init.muted,
+                            solo: init.solo,
+                            events: Vec::with_capacity(64),
+                            pending_preview: Vec::with_capacity(16),
+                        });
+                    }
+                }
+                EngineCommand::SetChannelMix {
+                    channel_id,
+                    volume,
+                    pan,
+                    muted,
+                    solo,
+                } => {
+                    if let Some(ch) = self.channels.iter_mut().find(|c| c.channel_id == channel_id)
+                    {
+                        ch.volume = volume.clamp(0.0, 1.5);
+                        ch.pan = pan.clamp(-1.0, 1.0);
+                        ch.muted = muted;
+                        ch.solo = solo;
+                    }
+                }
+                EngineCommand::SetChannelParam {
+                    channel_id,
+                    param_id,
+                    value,
+                } => {
+                    if let Some(ch) = self.channels.iter_mut().find(|c| c.channel_id == channel_id)
+                    {
+                        ch.plugin.set_param(param_id, value);
+                    }
+                }
+                EngineCommand::PreviewNoteOn {
+                    channel_id,
+                    note,
+                    velocity,
+                } => {
+                    if let Some(ch) = self.channels.iter_mut().find(|c| c.channel_id == channel_id)
+                    {
+                        ch.pending_preview
+                            .push(DspfEvent::note_on(0, note, velocity));
+                    }
+                }
+                EngineCommand::PreviewNoteOff { channel_id, note } => {
+                    if let Some(ch) = self.channels.iter_mut().find(|c| c.channel_id == channel_id)
+                    {
+                        ch.pending_preview.push(DspfEvent::note_off(0, note));
+                    }
+                }
+            }
+        }
+    }
+
+    fn render_block(&mut self, frames: usize) {
+        self.drain_commands();
+
+        if self.mix_left.len() < frames {
+            self.mix_left.resize(frames, 0.0);
+            self.mix_right.resize(frames, 0.0);
+            self.ch_left.resize(frames, 0.0);
+            self.ch_right.resize(frames, 0.0);
+        }
+
+        self.mix_left[..frames].fill(0.0);
+        self.mix_right[..frames].fill(0.0);
+
+        for ch in &mut self.channels {
+            ch.events.clear();
+            ch.events.append(&mut ch.pending_preview);
+        }
+
+        let num_steps = self.pattern.num_steps.max(1) as f64;
+        let steps_per_sample = (self.bpm as f64 / 60.0) * 4.0 / self.sample_rate as f64;
+
+        if self.is_playing {
+            let block_start = self.playhead_step;
+            let block_len = steps_per_sample * frames as f64;
+            let block_end = block_start + block_len;
+
+            // Schedule events for each channel across [block_start, block_end)
+            for ch in &mut self.channels {
+                if let Some(track) = self.pattern.track(ch.channel_id) {
+                    // 1. Step Sequencer cells
+                    for (idx, cell) in track.steps.iter().enumerate() {
+                        if !cell.active {
+                            continue;
+                        }
+                        let swing_offset = if idx % 2 == 1 {
+                            self.swing as f64 * 0.5
+                        } else {
+                            0.0
+                        };
+                        let on_pos = (idx as f64 + swing_offset) % num_steps;
+                        let off_pos = (on_pos + 0.8) % num_steps;
+
+                        if let Some(offset) =
+                            event_sample_offset(on_pos, block_start, block_end, num_steps, steps_per_sample, frames)
+                        {
+                            ch.events
+                                .push(DspfEvent::note_on(offset, cell.note, cell.velocity));
+                        }
+                        if let Some(offset) =
+                            event_sample_offset(off_pos, block_start, block_end, num_steps, steps_per_sample, frames)
+                        {
+                            ch.events.push(DspfEvent::note_off(offset, cell.note));
+                        }
+                    }
+
+                    // 2. Piano Roll notes
+                    for note in &track.notes {
+                        let start = (note.start_step as f64).rem_euclid(num_steps);
+                        let end = (start + (note.duration_steps.max(0.1) as f64)).rem_euclid(num_steps);
+
+                        if let Some(offset) =
+                            event_sample_offset(start, block_start, block_end, num_steps, steps_per_sample, frames)
+                        {
+                            ch.events
+                                .push(DspfEvent::note_on(offset, note.pitch, note.velocity));
+                        }
+                        if let Some(offset) =
+                            event_sample_offset(end, block_start, block_end, num_steps, steps_per_sample, frames)
+                        {
+                            ch.events.push(DspfEvent::note_off(offset, note.pitch));
+                        }
+                    }
+                }
+
+                ch.events.sort_by_key(|e| e.sample_offset);
+            }
+
+            // Metronome on quarter notes (steps 0, 4, 8, 12, ...)
+            if self.metronome_enabled {
+                let mut beat_step = 0usize;
+                while beat_step < self.pattern.num_steps {
+                    if let Some(offset) = event_sample_offset(
+                        beat_step as f64,
+                        block_start,
+                        block_end,
+                        num_steps,
+                        steps_per_sample,
+                        frames,
+                    ) {
+                        let accent = beat_step % 16 == 0;
+                        // Trigger metronome at exact offset by rendering below
+                        // For simplicity, trigger at block start if offset < frames
+                        let _ = offset;
+                        self.metronome.trigger(accent);
+                    }
+                    beat_step += 4;
+                }
+            }
+
+            self.playhead_step = block_end.rem_euclid(num_steps);
+            self.telemetry
+                .playhead_step_bits
+                .store((self.playhead_step as f32).to_bits(), Ordering::Relaxed);
+        }
+
+        let any_solo = self.channels.iter().any(|c| c.solo);
+        let host_info = DspfHostInfo {
+            sample_rate: self.sample_rate,
+            bpm: self.bpm,
+            is_playing: self.is_playing,
+        };
+
+        for ch in &mut self.channels {
+            let audible = if any_solo { ch.solo } else { !ch.muted };
+
+            self.ch_left[..frames].fill(0.0);
+            self.ch_right[..frames].fill(0.0);
+            ch.plugin.process(
+                &mut self.ch_left[..frames],
+                &mut self.ch_right[..frames],
+                &ch.events,
+                &host_info,
+            );
+
+            if !audible {
+                continue;
+            }
+
+            // Equal-power-ish pan law
+            let pan_l = ((1.0 - ch.pan) * 0.5).sqrt() * ch.volume;
+            let pan_r = ((1.0 + ch.pan) * 0.5).sqrt() * ch.volume;
+
+            for i in 0..frames {
+                self.mix_left[i] += self.ch_left[i] * pan_l;
+                self.mix_right[i] += self.ch_right[i] * pan_r;
+            }
+        }
+
+        // Mix metronome + master gain + soft clip + peak telemetry
+        let mut peak_l = 0.0_f32;
+        let mut peak_r = 0.0_f32;
+        for i in 0..frames {
+            let click = self.metronome.next_sample(self.sample_rate);
+            let l = soft_limit((self.mix_left[i] + click) * self.master_volume);
+            let r = soft_limit((self.mix_right[i] + click) * self.master_volume);
+            self.mix_left[i] = l;
+            self.mix_right[i] = r;
+            peak_l = peak_l.max(l.abs());
+            peak_r = peak_r.max(r.abs());
+        }
+
+        self.telemetry
+            .peak_left_bits
+            .store(peak_l.to_bits(), Ordering::Relaxed);
+        self.telemetry
+            .peak_right_bits
+            .store(peak_r.to_bits(), Ordering::Relaxed);
+    }
+}
+
+#[inline]
+fn soft_limit(x: f32) -> f32 {
+    if x.abs() <= 0.9 {
+        x
+    } else {
+        x.signum() * (0.9 + 0.1 * ((x.abs() - 0.9) * 10.0).tanh())
+    }
+}
+
+/// Computes the sample offset within `[0, frames)` if `target_step` falls in `[block_start, block_end)`
+/// (accounting for loop wrap-around at `num_steps`).
+#[inline]
+fn event_sample_offset(
+    target_step: f64,
+    block_start: f64,
+    block_end: f64,
+    num_steps: f64,
+    steps_per_sample: f64,
+    frames: usize,
+) -> Option<u32> {
+    if steps_per_sample <= 0.0 {
+        return None;
+    }
+    // Check both current loop iteration and wrapped iteration
+    for candidate in [target_step, target_step + num_steps] {
+        if candidate >= block_start && candidate < block_end {
+            let delta_steps = candidate - block_start;
+            let offset = (delta_steps / steps_per_sample).floor() as usize;
+            return Some(offset.min(frames.saturating_sub(1)) as u32);
+        }
+    }
+    None
+}
+
+/// Handle to the running real-time audio engine owned by the UI application.
+pub struct AudioEngine {
+    _stream: Option<cpal::Stream>,
+    producer: Producer<EngineCommand>,
+    telemetry: Arc<AudioTelemetry>,
+    pub device_name: String,
+    pub sample_rate: f32,
+}
+
+impl AudioEngine {
+    /// Start the real-time CPAL audio output stream.
+    /// Falls back cleanly to a silent offline handle if no output device is available.
+    pub fn start(initial_pattern: Pattern, bpm: f32, master_volume: f32) -> Self {
+        let (producer, consumer) = RingBuffer::<EngineCommand>::new(512);
+
+        let host = cpal::default_host();
+        let Some(device) = host.default_output_device() else {
+            log::warn!("No default audio output device found; running in silent mode.");
+            let telemetry = Arc::new(AudioTelemetry::new(44100));
+            return Self {
+                _stream: None,
+                producer,
+                telemetry,
+                device_name: "No Audio Device".into(),
+                sample_rate: 44100.0,
+            };
+        };
+
+        let device_name = device.name().unwrap_or_else(|_| "Default Output".into());
+        let supported = match device.default_output_config() {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                log::error!("Failed to query default output config: {err}");
+                let telemetry = Arc::new(AudioTelemetry::new(44100));
+                return Self {
+                    _stream: None,
+                    producer,
+                    telemetry,
+                    device_name: format!("{device_name} (unavailable)"),
+                    sample_rate: 44100.0,
+                };
+            }
+        };
+
+        let sample_rate = supported.sample_rate().0 as f32;
+        let channels = supported.channels() as usize;
+        let telemetry = Arc::new(AudioTelemetry::new(supported.sample_rate().0));
+
+        let mut state = AudioState {
+            sample_rate,
+            bpm,
+            swing: 0.0,
+            master_volume,
+            metronome_enabled: false,
+            metronome: MetronomeClick::new(),
+            is_playing: false,
+            playhead_step: 0.0,
+            pattern: initial_pattern,
+            channels: Vec::new(),
+            commands: consumer,
+            telemetry: Arc::clone(&telemetry),
+            ch_left: vec![0.0; 2048],
+            ch_right: vec![0.0; 2048],
+            mix_left: vec![0.0; 2048],
+            mix_right: vec![0.0; 2048],
+        };
+
+        let config: cpal::StreamConfig = supported.clone().into();
+        let err_fn = |err| log::error!("Audio stream error: {err}");
+
+        let stream_res = match supported.sample_format() {
+            cpal::SampleFormat::F32 => device.build_output_stream(
+                &config,
+                move |data: &mut [f32], _| {
+                    let frames = data.len() / channels.max(1);
+                    state.render_block(frames);
+                    write_interleaved_f32(data, channels, &state.mix_left[..frames], &state.mix_right[..frames]);
+                },
+                err_fn,
+                None,
+            ),
+            cpal::SampleFormat::I16 => device.build_output_stream(
+                &config,
+                move |data: &mut [i16], _| {
+                    let frames = data.len() / channels.max(1);
+                    state.render_block(frames);
+                    for i in 0..frames {
+                        let l = (state.mix_left[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                        let r = (state.mix_right[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                        if channels == 1 {
+                            data[i] = ((l as i32 + r as i32) / 2) as i16;
+                        } else {
+                            let base = i * channels;
+                            data[base] = l;
+                            data[base + 1] = r;
+                            for c in 2..channels {
+                                data[base + c] = 0;
+                            }
+                        }
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            cpal::SampleFormat::U16 => device.build_output_stream(
+                &config,
+                move |data: &mut [u16], _| {
+                    let frames = data.len() / channels.max(1);
+                    state.render_block(frames);
+                    for i in 0..frames {
+                        let l = ((state.mix_left[i].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
+                        let r = ((state.mix_right[i].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
+                        if channels == 1 {
+                            data[i] = ((l as u32 + r as u32) / 2) as u16;
+                        } else {
+                            let base = i * channels;
+                            data[base] = l;
+                            data[base + 1] = r;
+                            for c in 2..channels {
+                                data[base + c] = u16::MAX / 2;
+                            }
+                        }
+                    }
+                },
+                err_fn,
+                None,
+            ),
+            other => {
+                log::error!("Unsupported sample format: {other:?}");
+                return Self {
+                    _stream: None,
+                    producer,
+                    telemetry,
+                    device_name: format!("{device_name} (unsupported format)"),
+                    sample_rate,
+                };
+            }
+        };
+
+        let stream = match stream_res {
+            Ok(s) => {
+                if let Err(err) = s.play() {
+                    log::error!("Failed to start audio stream: {err}");
+                    None
+                } else {
+                    Some(s)
+                }
+            }
+            Err(err) => {
+                log::error!("Failed to build audio stream: {err}");
+                None
+            }
+        };
+
+        Self {
+            _stream: stream,
+            producer,
+            telemetry,
+            device_name,
+            sample_rate,
+        }
+    }
+
+    pub fn send(&mut self, cmd: EngineCommand) {
+        if self.producer.push(cmd).is_err() {
+            log::warn!("Audio command ring buffer full; dropped command");
+        }
+    }
+
+    pub fn telemetry(&self) -> &AudioTelemetry {
+        &self.telemetry
+    }
+}
+
+fn write_interleaved_f32(out: &mut [f32], channels: usize, left: &[f32], right: &[f32]) {
+    let frames = left.len().min(right.len());
+    if channels == 1 {
+        for i in 0..frames {
+            out[i] = (left[i] + right[i]) * 0.5;
+        }
+    } else {
+        for i in 0..frames {
+            let base = i * channels;
+            out[base] = left[i];
+            out[base + 1] = right[i];
+            for c in 2..channels {
+                out[base + c] = 0.0;
+            }
+        }
+    }
+}
