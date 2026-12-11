@@ -4,17 +4,19 @@
 mod channel_rack;
 mod piano_roll;
 mod theme;
+mod widgets;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use dspf_host::{ParamInfo, PluginRegistry};
 use eframe::egui;
-use egui::{Color32, CornerRadius, Rect, Sense, Stroke, pos2, vec2};
+use egui::{Color32, CornerRadius, Sense, Stroke, StrokeKind, vec2};
 use engine::{AudioChannelInit, AudioEngine, Channel, EngineCommand, Project};
 
 use channel_rack::{ChannelRackAction, show_channel_rack};
 use piano_roll::{PianoRollAction, PianoRollState};
+use widgets::TransportIcon;
 
 fn main() -> eframe::Result {
     env_logger::init();
@@ -22,8 +24,8 @@ fn main() -> eframe::Result {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Depeche Studio")
-            .with_inner_size([1320.0, 820.0])
-            .with_min_inner_size([960.0, 620.0]),
+            .with_inner_size([1360.0, 860.0])
+            .with_min_inner_size([1020.0, 660.0]),
         ..Default::default()
     };
 
@@ -43,7 +45,6 @@ struct DepecheApp {
     engine: AudioEngine,
     selected_channel_id: u32,
     piano_roll: PianoRollState,
-    /// Cached parameter schemas per plugin ID for the Inspector panel.
     param_cache: HashMap<String, Vec<ParamInfo>>,
     plugins_dir: PathBuf,
     status_message: String,
@@ -62,7 +63,14 @@ impl DepecheApp {
         let external_loaded = scan_results.iter().filter(|r| r.is_ok()).count();
 
         let project = Project::starter();
-        let selected_channel_id = project.channels.first().map(|c| c.id).unwrap_or(1);
+        // Select Bass Synth by default so Piano Roll immediately shows a musical pattern
+        let selected_channel_id = project
+            .channels
+            .iter()
+            .find(|c| c.name.contains("Bass"))
+            .or_else(|| project.channels.first())
+            .map(|c| c.id)
+            .unwrap_or(1);
 
         let engine = AudioEngine::start(
             project.active_pattern().clone(),
@@ -79,7 +87,7 @@ impl DepecheApp {
             param_cache: HashMap::new(),
             plugins_dir,
             status_message: if external_loaded > 0 {
-                format!("Loaded {external_loaded} external DSPF plugin(s)")
+                format!("Loaded {external_loaded} external DSPF plugin(s) — press Space to play")
             } else {
                 "Ready — press Space to play".into()
             },
@@ -99,11 +107,9 @@ impl DepecheApp {
         let sr = self.engine.sample_rate;
         match self.registry.instantiate(&ch.plugin_id, sr) {
             Ok(mut inst) => {
-                // Cache parameter schema
                 let params = inst.params().to_vec();
                 self.param_cache.insert(ch.plugin_id.clone(), params);
 
-                // Apply saved parameter values
                 for &(pid, val) in &ch.param_values {
                     inst.set_param(pid, val);
                 }
@@ -156,16 +162,10 @@ impl DepecheApp {
         {
             match self.project.to_json() {
                 Ok(json) => match std::fs::write(&path, json) {
-                    Ok(_) => {
-                        self.status_message = format!("Saved {}", path.display());
-                    }
-                    Err(err) => {
-                        self.status_message = format!("Save failed: {err}");
-                    }
+                    Ok(_) => self.status_message = format!("Saved {}", path.display()),
+                    Err(err) => self.status_message = format!("Save failed: {err}"),
                 },
-                Err(err) => {
-                    self.status_message = format!("Serialize failed: {err}");
-                }
+                Err(err) => self.status_message = format!("Serialize failed: {err}"),
             }
         }
     }
@@ -196,13 +196,9 @@ impl DepecheApp {
                         self.sync_all_channels_to_engine();
                         self.status_message = format!("Opened {}", path.display());
                     }
-                    Err(err) => {
-                        self.status_message = format!("Invalid project file: {err}");
-                    }
+                    Err(err) => self.status_message = format!("Invalid project file: {err}"),
                 },
-                Err(err) => {
-                    self.status_message = format!("Read failed: {err}");
-                }
+                Err(err) => self.status_message = format!("Read failed: {err}"),
             }
         }
     }
@@ -215,6 +211,10 @@ impl DepecheApp {
                     self.selected_channel_id = id;
                 }
                 ChannelRackAction::ToggleStep => {
+                    pattern_dirty = true;
+                }
+                ChannelRackAction::SetPatternSteps(len) => {
+                    self.project.active_pattern_mut().set_num_steps(len);
                     pattern_dirty = true;
                 }
                 ChannelRackAction::UpdateMix {
@@ -260,7 +260,7 @@ impl DepecheApp {
                         .unwrap_or_else(|| "Instrument".into());
                     let id = self.project.alloc_channel_id();
                     let color = theme::CHANNEL_PALETTE
-                        [(self.project.channels.len()) % theme::CHANNEL_PALETTE.len()];
+                        [self.project.channels.len() % theme::CHANNEL_PALETTE.len()];
                     let ch = Channel {
                         id,
                         name: plugin_name,
@@ -292,175 +292,197 @@ impl DepecheApp {
 
     fn show_transport_bar(&mut self, ctx: &egui::Context, playhead_step: f32, is_playing: bool) {
         egui::TopBottomPanel::top("transport_bar")
-            .exact_height(46.0)
+            .exact_height(54.0)
             .frame(
                 egui::Frame::new()
-                    .fill(theme::BG_PANEL)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
+                    .fill(theme::BG_SURFACE)
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER_HAIRLINE)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    // Brand
+                    // Brand mark
+                    let (mark_rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                    ui.painter()
+                        .circle_filled(mark_rect.center(), 4.5, theme::ACCENT_CORAL);
                     ui.label(
-                        egui::RichText::new("DEPECHE STUDIO")
-                            .monospace()
-                            .size(13.0)
+                        egui::RichText::new("DEPECHE")
+                            .size(13.5)
                             .strong()
                             .color(theme::TEXT_PRIMARY),
                     );
-
-                    ui.separator();
-
-                    // Play / Pause
-                    let play_btn = egui::Button::new(
-                        egui::RichText::new(if is_playing { "PAUSE" } else { "PLAY" })
-                            .monospace()
-                            .size(11.5)
-                            .strong()
-                            .color(if is_playing {
-                                Color32::BLACK
-                            } else {
-                                theme::TEXT_PRIMARY
-                            }),
-                    )
-                    .min_size(vec2(58.0, 26.0))
-                    .fill(if is_playing {
-                        theme::ACCENT_PLAY
-                    } else {
-                        theme::BG_RAISED
-                    });
-                    if ui.add(play_btn).on_hover_text("Play / Pause (Space)").clicked() {
-                        self.engine.send(EngineCommand::SetPlaying(!is_playing));
-                    }
-
-                    // Stop
-                    let stop_btn = egui::Button::new(
-                        egui::RichText::new("STOP")
-                            .monospace()
-                            .size(11.5)
-                            .strong(),
-                    )
-                    .min_size(vec2(50.0, 26.0));
-                    if ui.add(stop_btn).on_hover_text("Stop and return to step 1").clicked() {
-                        self.engine.send(EngineCommand::Stop);
-                    }
-
-                    ui.separator();
-
-                    // BPM
-                    ui.label(egui::RichText::new("BPM").size(11.0).color(theme::TEXT_MUTED));
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut self.project.bpm)
-                                .range(40.0..=240.0)
-                                .speed(0.5)
-                                .fixed_decimals(1),
-                        )
-                        .changed()
-                    {
-                        self.engine.send(EngineCommand::SetBpm(self.project.bpm));
-                    }
-
-                    // Swing
-                    ui.label(egui::RichText::new("SWING").size(11.0).color(theme::TEXT_MUTED));
-                    let mut swing_pct = self.project.swing * 100.0;
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut swing_pct)
-                                .range(0.0..=45.0)
-                                .speed(0.5)
-                                .fixed_decimals(0)
-                                .suffix("%"),
-                        )
-                        .changed()
-                    {
-                        self.project.swing = swing_pct / 100.0;
-                        self.engine.send(EngineCommand::SetSwing(self.project.swing));
-                    }
-
-                    // Metronome
-                    let metro_btn = egui::Button::new(
-                        egui::RichText::new("CLICK").monospace().size(10.5).color(
-                            if self.project.metronome {
-                                Color32::BLACK
-                            } else {
-                                theme::TEXT_MUTED
-                            },
-                        ),
-                    )
-                    .fill(if self.project.metronome {
-                        theme::ACCENT_AMBER
-                    } else {
-                        theme::BG_RAISED
-                    });
-                    if ui.add(metro_btn).on_hover_text("Toggle Metronome").clicked() {
-                        self.project.metronome = !self.project.metronome;
-                        self.engine
-                            .send(EngineCommand::SetMetronome(self.project.metronome));
-                    }
-
-                    // Position LED readout
-                    let step_int = playhead_step.floor() as usize;
-                    let bar = step_int / 16 + 1;
-                    let beat = (step_int % 16) / 4 + 1;
-                    let sixteenth = (step_int % 4) + 1;
-                    let (led_rect, _) = ui.allocate_exact_size(vec2(64.0, 24.0), Sense::hover());
-                    ui.painter()
-                        .rect_filled(led_rect, CornerRadius::same(2), theme::BG_WELL);
-                    ui.painter().text(
-                        led_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        format!("{bar:02}:{beat}:{sixteenth}"),
-                        egui::FontId::monospace(12.0),
-                        theme::ACCENT_AMBER,
+                    ui.label(
+                        egui::RichText::new("STUDIO")
+                            .size(13.5)
+                            .color(theme::TEXT_DIM),
                     );
 
-                    ui.separator();
+                    ui.add_space(12.0);
 
-                    // Pattern selector
-                    ui.label(egui::RichText::new("PAT").size(11.0).color(theme::TEXT_MUTED));
-                    for idx in 0..self.project.patterns.len() {
-                        let active = self.project.active_pattern == idx;
-                        let btn = egui::Button::new(
-                            egui::RichText::new(format!("{}", idx + 1))
-                                .monospace()
-                                .size(11.0)
-                                .color(if active {
-                                    Color32::BLACK
+                    // Transport Controls Module
+                    egui::Frame::new()
+                        .fill(theme::BG_WELL)
+                        .corner_radius(CornerRadius::same(6))
+                        .stroke(Stroke::new(1.0_f32, theme::BORDER_HAIRLINE))
+                        .inner_margin(egui::Margin::symmetric(4, 3))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if widgets::transport_icon_button(
+                                ui,
+                                if is_playing {
+                                    TransportIcon::Pause
                                 } else {
-                                    theme::TEXT_PRIMARY
-                                }),
-                        )
-                        .min_size(vec2(24.0, 24.0))
-                        .fill(if active {
-                            theme::ACCENT_AMBER
-                        } else {
-                            theme::BG_RAISED
+                                    TransportIcon::Play
+                                },
+                                is_playing,
+                                theme::ACCENT_MINT,
+                                vec2(32.0, 26.0),
+                                "Play / Pause (Space)",
+                            )
+                            .clicked()
+                            {
+                                self.engine.send(EngineCommand::SetPlaying(!is_playing));
+                            }
+
+                            if widgets::transport_icon_button(
+                                ui,
+                                TransportIcon::Stop,
+                                false,
+                                theme::ACCENT_CORAL,
+                                vec2(30.0, 26.0),
+                                "Stop and rewind to bar 1",
+                            )
+                            .clicked()
+                            {
+                                self.engine.send(EngineCommand::Stop);
+                            }
+
+                            if widgets::transport_icon_button(
+                                ui,
+                                TransportIcon::Metronome,
+                                self.project.metronome,
+                                theme::ACCENT_AMBER,
+                                vec2(30.0, 26.0),
+                                "Toggle Metronome Click",
+                            )
+                            .clicked()
+                            {
+                                self.project.metronome = !self.project.metronome;
+                                self.engine
+                                    .send(EngineCommand::SetMetronome(self.project.metronome));
+                            }
                         });
-                        if ui.add(btn).clicked() && !active {
-                            self.project.active_pattern = idx;
-                            self.engine.send(EngineCommand::UpdatePattern(
-                                self.project.active_pattern().clone(),
-                            ));
-                        }
-                    }
 
-                    // Pattern length (16 / 32 steps)
-                    let cur_steps = self.project.active_pattern().num_steps;
-                    let next_steps = if cur_steps == 16 { 32 } else { 16 };
-                    if ui
-                        .button(format!("{cur_steps} steps"))
-                        .on_hover_text("Toggle between 16-step (1 bar) and 32-step (2 bars) pattern")
-                        .clicked()
-                    {
-                        self.project.active_pattern_mut().set_num_steps(next_steps);
-                        self.engine.send(EngineCommand::UpdatePattern(
-                            self.project.active_pattern().clone(),
-                        ));
-                    }
+                    ui.add_space(6.0);
 
-                    // Right-aligned Master Meter + File menu
+                    // Digital LCD Readout Module (Position + BPM + Swing)
+                    egui::Frame::new()
+                        .fill(theme::BG_WELL)
+                        .corner_radius(CornerRadius::same(6))
+                        .stroke(Stroke::new(1.0_f32, theme::BORDER_HAIRLINE))
+                        .inner_margin(egui::Margin::symmetric(10, 4))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+
+                            let step_int = playhead_step.floor() as usize;
+                            let bar = step_int / 16 + 1;
+                            let beat = (step_int % 16) / 4 + 1;
+                            let sixteenth = (step_int % 4) + 1;
+
+                            ui.label(
+                                egui::RichText::new(format!("{bar:02}:{beat}:{sixteenth}"))
+                                    .monospace()
+                                    .size(14.5)
+                                    .strong()
+                                    .color(theme::ACCENT_CORAL),
+                            );
+
+                            ui.label(egui::RichText::new("|").color(theme::BORDER_SUBTLE));
+
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.label(
+                                    egui::RichText::new("BPM")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(theme::TEXT_DIM),
+                                );
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut self.project.bpm)
+                                            .range(40.0..=240.0)
+                                            .speed(0.4)
+                                            .fixed_decimals(1),
+                                    )
+                                    .changed()
+                                {
+                                    self.engine.send(EngineCommand::SetBpm(self.project.bpm));
+                                }
+                            });
+
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.label(
+                                    egui::RichText::new("SWING")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(theme::TEXT_DIM),
+                                );
+                                let mut swing_pct = self.project.swing * 100.0;
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut swing_pct)
+                                            .range(0.0..=45.0)
+                                            .speed(0.5)
+                                            .fixed_decimals(0)
+                                            .suffix("%"),
+                                    )
+                                    .changed()
+                                {
+                                    self.project.swing = swing_pct / 100.0;
+                                    self.engine.send(EngineCommand::SetSwing(self.project.swing));
+                                }
+                            });
+                        });
+
+                    ui.add_space(6.0);
+
+                    // Pattern Selector Capsule
+                    egui::Frame::new()
+                        .fill(theme::BG_WELL)
+                        .corner_radius(CornerRadius::same(6))
+                        .stroke(Stroke::new(1.0_f32, theme::BORDER_HAIRLINE))
+                        .inner_margin(egui::Margin::symmetric(6, 3))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.label(
+                                egui::RichText::new("PAT")
+                                    .size(10.0)
+                                    .strong()
+                                    .color(theme::TEXT_DIM),
+                            );
+                            for idx in 0..self.project.patterns.len() {
+                                let active = self.project.active_pattern == idx;
+                                if widgets::pill_button(
+                                    ui,
+                                    &format!("{}", idx + 1),
+                                    active,
+                                    theme::ACCENT_CORAL,
+                                    Color32::from_rgb(16, 18, 22),
+                                    vec2(24.0, 24.0),
+                                )
+                                .clicked()
+                                    && !active
+                                {
+                                    self.project.active_pattern = idx;
+                                    self.engine.send(EngineCommand::UpdatePattern(
+                                        self.project.active_pattern().clone(),
+                                    ));
+                                }
+                            }
+                        });
+
+                    // Right-aligned Master Output + File buttons
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Open").clicked() {
                             self.load_project_dialog();
@@ -468,49 +490,44 @@ impl DepecheApp {
                         if ui.button("Save").clicked() {
                             self.save_project_dialog();
                         }
-                        ui.separator();
 
-                        // Master stereo meter
-                        let (meter_rect, _) =
-                            ui.allocate_exact_size(vec2(76.0, 18.0), Sense::hover());
-                        let p = ui.painter();
-                        p.rect_filled(meter_rect, CornerRadius::same(2), theme::BG_WELL);
-                        let half_h = (meter_rect.height() - 5.0) * 0.5;
-                        for (row, lvl) in [self.peak_l_smooth, self.peak_r_smooth].iter().enumerate() {
-                            let y = meter_rect.top() + 2.0 + row as f32 * (half_h + 1.0);
-                            let w = (meter_rect.width() - 4.0) * lvl.clamp(0.0, 1.0);
-                            let col = if *lvl > 0.92 {
-                                theme::ACCENT_MUTE
-                            } else if *lvl > 0.72 {
-                                theme::ACCENT_AMBER
-                            } else {
-                                theme::ACCENT_PLAY
-                            };
-                            p.rect_filled(
-                                Rect::from_min_size(pos2(meter_rect.left() + 2.0, y), vec2(w, half_h)),
-                                CornerRadius::same(1),
-                                col,
-                            );
-                        }
+                        ui.add_space(8.0);
 
-                        // Master Volume
-                        let mut master_pct = self.project.master_volume * 100.0;
-                        if ui
-                            .add(
-                                egui::DragValue::new(&mut master_pct)
-                                    .range(0.0..=120.0)
-                                    .speed(0.8)
-                                    .fixed_decimals(0)
-                                    .suffix("%"),
-                            )
-                            .on_hover_text("Master Volume")
-                            .changed()
+                        widgets::segmented_vu_meter(
+                            ui,
+                            self.peak_l_smooth,
+                            self.peak_r_smooth,
+                            104.0,
+                            24.0,
+                        );
+
+                        let master_tip = format!(
+                            "Master Volume: {:.0}% (double-click to reset)",
+                            self.project.master_volume * 100.0
+                        );
+                        if widgets::rotary_knob(
+                            ui,
+                            &mut self.project.master_volume,
+                            0.0,
+                            1.25,
+                            0.85,
+                            28.0,
+                            theme::ACCENT_MINT,
+                            false,
+                            &master_tip,
+                        )
+                        .changed()
                         {
-                            self.project.master_volume = master_pct / 100.0;
                             self.engine
                                 .send(EngineCommand::SetMasterVolume(self.project.master_volume));
                         }
-                        ui.label(egui::RichText::new("OUT").size(10.5).color(theme::TEXT_MUTED));
+
+                        ui.label(
+                            egui::RichText::new("MASTER")
+                                .size(10.0)
+                                .strong()
+                                .color(theme::TEXT_DIM),
+                        );
                     });
                 });
             });
@@ -518,22 +535,22 @@ impl DepecheApp {
 
     fn show_inspector_panel(&mut self, ctx: &egui::Context) {
         egui::SidePanel::right("plugin_inspector")
-            .exact_width(250.0)
+            .exact_width(276.0)
             .resizable(false)
             .frame(
                 egui::Frame::new()
-                    .fill(theme::BG_PANEL)
+                    .fill(theme::BG_SURFACE)
                     .inner_margin(egui::Margin::same(12))
-                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER_HAIRLINE)),
             )
             .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new("PLUGIN INSPECTOR")
-                        .size(11.5)
+                    egui::RichText::new("INSTRUMENT RACK")
+                        .size(11.0)
                         .strong()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_SECONDARY),
                 );
-                ui.add_space(6.0);
+                ui.add_space(8.0);
 
                 let selected_idx = self
                     .project
@@ -545,134 +562,223 @@ impl DepecheApp {
                     let ch = &mut self.project.channels[idx];
                     let ch_id = ch.id;
                     let plugin_id = ch.plugin_id.clone();
+                    let ch_color = Color32::from_rgb(ch.color[0], ch.color[1], ch.color[2]);
 
-                    // Editable channel name
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Name").size(11.0).color(theme::TEXT_MUTED));
-                        ui.text_edit_singleline(&mut ch.name);
-                    });
+                    // Plugin Identity Card
+                    egui::Frame::new()
+                        .fill(theme::BG_ELEVATED)
+                        .corner_radius(CornerRadius::same(6))
+                        .stroke(Stroke::new(1.0_f32, theme::BORDER_HAIRLINE))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let (dot, _) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::hover());
+                                ui.painter().circle_filled(dot.center(), 4.5, ch_color);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut ch.name)
+                                        .desired_width(140.0)
+                                        .frame(false),
+                                );
+                            });
 
-                    // Pan slider
-                    let mut pan = ch.pan;
-                    if ui
-                        .add(egui::Slider::new(&mut pan, -1.0..=1.0).text("Pan"))
-                        .changed()
-                    {
-                        ch.pan = pan;
-                        self.engine.send(EngineCommand::SetChannelMix {
-                            channel_id: ch_id,
-                            volume: ch.volume,
-                            pan: ch.pan,
-                            muted: ch.muted,
-                            solo: ch.solo,
-                        });
-                    }
+                            ui.add_space(4.0);
 
-                    ui.separator();
-
-                    // Plugin metadata card
-                    if let Some(reg) = self.registry.find(&plugin_id) {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(&reg.metadata.name)
-                                    .size(13.0)
-                                    .strong()
-                                    .color(theme::TEXT_PRIMARY),
-                            );
-                            let badge = if reg.is_external { "DSPF EXT" } else { "BUILT-IN" };
-                            ui.label(
-                                egui::RichText::new(badge)
-                                    .monospace()
-                                    .size(9.5)
-                                    .color(if reg.is_external {
-                                        theme::ACCENT_AMBER
-                                    } else {
-                                        theme::TEXT_MUTED
-                                    }),
-                            );
-                        });
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{}  v{}",
-                                reg.metadata.vendor, reg.metadata.version
-                            ))
-                            .size(10.5)
-                            .color(theme::TEXT_MUTED),
-                        );
-                        ui.label(
-                            egui::RichText::new(&reg.metadata.id)
-                                .monospace()
-                                .size(9.5)
-                                .color(theme::TEXT_MUTED),
-                        );
-                    }
-
-                    ui.add_space(8.0);
-
-                    // Plugin parameters
-                    if let Some(params) = self.param_cache.get(&plugin_id).cloned() {
-                        egui::ScrollArea::vertical()
-                            .id_salt("inspector_params")
-                            .max_height(360.0)
-                            .show(ui, |ui| {
-                                for p in &params {
-                                    let mut val = ch
-                                        .get_param_value(p.id)
-                                        .unwrap_or(p.default_value);
+                            if let Some(reg) = self.registry.find(&plugin_id) {
+                                ui.horizontal(|ui| {
                                     ui.label(
-                                        egui::RichText::new(if p.unit.is_empty() {
-                                            p.name.clone()
-                                        } else {
-                                            format!("{} ({})", p.name, p.unit)
-                                        })
-                                        .size(11.0)
-                                        .color(theme::TEXT_MUTED),
+                                        egui::RichText::new(&reg.metadata.name)
+                                            .size(12.0)
+                                            .strong()
+                                            .color(theme::TEXT_PRIMARY),
                                     );
-                                    if ui
-                                        .add(
-                                            egui::Slider::new(&mut val, p.min..=p.max)
-                                                .show_value(true),
-                                        )
-                                        .changed()
-                                    {
-                                        ch.set_param_value(p.id, val);
-                                        self.engine.send(EngineCommand::SetChannelParam {
-                                            channel_id: ch_id,
-                                            param_id: p.id,
-                                            value: val,
-                                        });
-                                    }
-                                }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let (tag_text, tag_col) = if reg.is_external {
+                                                ("DSPF EXT", theme::ACCENT_AMBER)
+                                            } else {
+                                                ("BUILT-IN", theme::TEXT_DIM)
+                                            };
+                                            let (r, _) = ui.allocate_exact_size(
+                                                vec2(56.0, 16.0),
+                                                Sense::hover(),
+                                            );
+                                            ui.painter().rect(
+                                                r,
+                                                CornerRadius::same(3),
+                                                theme::BG_WELL,
+                                                Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
+                                                StrokeKind::Inside,
+                                            );
+                                            ui.painter().text(
+                                                r.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                tag_text,
+                                                egui::FontId::monospace(8.5),
+                                                tag_col,
+                                            );
+                                        },
+                                    );
+                                });
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{}  ·  v{}",
+                                        reg.metadata.vendor, reg.metadata.version
+                                    ))
+                                    .size(10.5)
+                                    .color(theme::TEXT_DIM),
+                                );
+                            }
+                        });
+
+                    ui.add_space(10.0);
+
+                    // 2-Column Rotary Knob Rack for Plugin Parameters
+                    if let Some(params) = self.param_cache.get(&plugin_id).cloned() {
+                        ui.label(
+                            egui::RichText::new("PARAMETERS")
+                                .size(10.0)
+                                .strong()
+                                .color(theme::TEXT_DIM),
+                        );
+                        ui.add_space(4.0);
+
+                        egui::ScrollArea::vertical()
+                            .id_salt("inspector_params_rack")
+                            .max_height((ui.available_height() - 125.0).max(160.0))
+                            .show(ui, |ui| {
+                                egui::Grid::new("param_knob_grid")
+                                    .num_columns(2)
+                                    .spacing(vec2(8.0, 8.0))
+                                    .show(ui, |ui| {
+                                        for (i, p) in params.iter().enumerate() {
+                                            let mut val =
+                                                ch.get_param_value(p.id).unwrap_or(p.default_value);
+
+                                            egui::Frame::new()
+                                                .fill(theme::BG_WELL)
+                                                .corner_radius(CornerRadius::same(6))
+                                                .stroke(Stroke::new(1.0_f32, theme::BORDER_HAIRLINE))
+                                                .inner_margin(egui::Margin::symmetric(8, 7))
+                                                .show(ui, |ui| {
+                                                    ui.set_width(104.0);
+                                                    ui.vertical_centered(|ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(&p.name)
+                                                                .size(10.5)
+                                                                .color(theme::TEXT_SECONDARY),
+                                                        );
+                                                        ui.add_space(3.0);
+                                                        let param_tip = format!(
+                                                            "{}: {:.1} {} (drag vertically, double-click to reset)",
+                                                            p.name, val, p.unit
+                                                        );
+                                                        if widgets::rotary_knob(
+                                                            ui,
+                                                            &mut val,
+                                                            p.min,
+                                                            p.max,
+                                                            p.default_value,
+                                                            38.0,
+                                                            ch_color,
+                                                            false,
+                                                            &param_tip,
+                                                        )
+                                                        .changed()
+                                                        {
+                                                            ch.set_param_value(p.id, val);
+                                                            self.engine.send(
+                                                                EngineCommand::SetChannelParam {
+                                                                    channel_id: ch_id,
+                                                                    param_id: p.id,
+                                                                    value: val,
+                                                                },
+                                                            );
+                                                        }
+                                                        ui.add_space(2.0);
+                                                        let formatted = if (p.max - p.min) <= 10.0 {
+                                                            format!("{val:.1} {}", p.unit)
+                                                        } else {
+                                                            format!("{val:.0} {}", p.unit)
+                                                        };
+                                                        ui.label(
+                                                            egui::RichText::new(formatted.trim())
+                                                                .monospace()
+                                                                .size(10.0)
+                                                                .color(theme::TEXT_PRIMARY),
+                                                        );
+                                                    });
+                                                });
+
+                                            if i % 2 == 1 {
+                                                ui.end_row();
+                                            }
+                                        }
+                                    });
                             });
                     }
                 }
 
-                // Bottom DSPF plugin host section
+                // Bottom DSPF Host Info Card
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Audio: {} ({} Hz)",
-                            self.engine.device_name,
-                            self.engine.telemetry().sample_rate()
-                        ))
-                        .size(10.0)
-                        .color(theme::TEXT_MUTED),
-                    );
-                    ui.add_space(4.0);
-                    if ui.button("Rescan plugins/ Folder").clicked() {
-                        self.rescan_plugins();
-                    }
-                    let ext_count = self.registry.list().iter().filter(|p| p.is_external).count();
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "DSPF Host ABI v{}  |  {} external plugin(s)",
-                            dspf_api::DSPF_ABI_VERSION,
-                            ext_count
-                        ))
-                        .size(10.5)
-                        .color(theme::TEXT_MUTED),
-                    );
-                    ui.separator();
+                    egui::Frame::new()
+                        .fill(theme::BG_WELL)
+                        .corner_radius(CornerRadius::same(6))
+                        .stroke(Stroke::new(1.0_f32, theme::BORDER_HAIRLINE))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let ext_count =
+                                self.registry.list().iter().filter(|p| p.is_external).count();
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "DSPF HOST v{}",
+                                        dspf_api::DSPF_ABI_VERSION
+                                    ))
+                                    .monospace()
+                                    .size(10.0)
+                                    .strong()
+                                    .color(theme::TEXT_SECONDARY),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!("{ext_count} external"))
+                                                .monospace()
+                                                .size(10.0)
+                                                .color(if ext_count > 0 {
+                                                    theme::ACCENT_MINT
+                                                } else {
+                                                    theme::TEXT_DIM
+                                                }),
+                                        );
+                                    },
+                                );
+                            });
+
+                            ui.add_space(3.0);
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} · {} Hz",
+                                    self.engine.device_name,
+                                    self.engine.telemetry().sample_rate()
+                                ))
+                                .size(10.0)
+                                .color(theme::TEXT_DIM),
+                            );
+                            ui.add_space(6.0);
+                            if ui
+                                .add_sized(
+                                    vec2(ui.available_width(), 24.0),
+                                    egui::Button::new("Rescan plugins/ Folder"),
+                                )
+                                .clicked()
+                            {
+                                self.rescan_plugins();
+                            }
+                        });
                 });
             });
     }
@@ -684,18 +790,13 @@ impl eframe::App for DepecheApp {
         let playhead_step = self.engine.telemetry().playhead_step();
         let (peak_l, peak_r) = self.engine.telemetry().peaks();
 
-        // Smooth meter decay
         self.peak_l_smooth = peak_l.max(self.peak_l_smooth * 0.86);
         self.peak_r_smooth = peak_r.max(self.peak_r_smooth * 0.86);
 
-        // Spacebar Play/Pause shortcut (when not editing a text field)
-        if !ctx.wants_keyboard_input()
-            && ctx.input(|i| i.key_pressed(egui::Key::Space))
-        {
+        if !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
             self.engine.send(EngineCommand::SetPlaying(!is_playing));
         }
 
-        // Request continuous repaints while playing or meters active
         if is_playing || self.peak_l_smooth > 0.005 || self.peak_r_smooth > 0.005 {
             ctx.request_repaint();
         }
@@ -703,39 +804,39 @@ impl eframe::App for DepecheApp {
         self.show_transport_bar(ctx, playhead_step, is_playing);
         self.show_inspector_panel(ctx);
 
-        // Bottom status bar
+        // Minimal Status Bar
         egui::TopBottomPanel::bottom("status_bar")
-            .exact_height(22.0)
+            .exact_height(24.0)
             .frame(
                 egui::Frame::new()
                     .fill(theme::BG_WELL)
-                    .inner_margin(egui::Margin::symmetric(12, 3))
-                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
+                    .inner_margin(egui::Margin::symmetric(14, 4))
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER_HAIRLINE)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(&self.status_message)
                             .size(10.5)
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_SECONDARY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            egui::RichText::new(format!("Plugins dir: {}", self.plugins_dir.display()))
+                            egui::RichText::new(format!("plugins: {}", self.plugins_dir.display()))
                                 .monospace()
                                 .size(10.0)
-                                .color(theme::TEXT_MUTED),
+                                .color(theme::TEXT_DIM),
                         );
                     });
                 });
             });
 
-        // Main central workspace: Channel Rack (top) + Piano Roll (bottom)
+        // Central Workspace: Channel Rack Card (top) + Piano Roll Card (bottom)
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
-                    .fill(theme::BG_MAIN)
-                    .inner_margin(egui::Margin::same(12)),
+                    .fill(theme::BG_CANVAS)
+                    .inner_margin(egui::Margin::same(10)),
             )
             .show(ctx, |ui| {
                 let available_plugins: Vec<(String, String, bool)> = self
@@ -761,11 +862,8 @@ impl eframe::App for DepecheApp {
                 );
                 self.handle_channel_rack_actions(rack_actions);
 
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(6.0);
+                ui.add_space(10.0);
 
-                // Piano Roll for the selected channel
                 if let Some(selected_ch) = self
                     .project
                     .channels
