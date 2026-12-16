@@ -685,6 +685,10 @@ impl AudioEngine {
     pub fn telemetry(&self) -> &AudioTelemetry {
         &self.telemetry
     }
+
+    pub fn telemetry_arc(&self) -> Arc<AudioTelemetry> {
+        Arc::clone(&self.telemetry)
+    }
 }
 
 fn write_interleaved_f32(out: &mut [f32], channels: usize, left: &[f32], right: &[f32]) {
