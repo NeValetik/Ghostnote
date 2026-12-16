@@ -1,22 +1,39 @@
 //! Built-in DSPF instrument catalog for Depeche Studio.
 
 pub mod drums;
+pub mod effects;
+pub mod equalizer;
 pub mod sampler;
 pub mod sub_synth;
 
 pub use drums::{ClapSynth, HiHatSynth, KickSynth, SnareSynth};
+pub use effects::{
+    ChorusFx, CompressorFx, DelayFx, Eq3Fx, LimiterFx, MasterToneFx, ReverbFx, SaturatorFx,
+};
+pub use equalizer::{DEPECHE_EQ_ID, DepecheEqualizer};
 pub use sampler::{SAMPLER_ID, SampleData, SamplerInstance, decode_file, sampler_params};
 pub use sub_synth::SubSynth;
 
 use dspf_host::PluginRegistry;
 
-/// Register all built-in Depeche Studio instruments into a `PluginRegistry`.
+/// Register all built-in Depeche Studio instruments and effects into a `PluginRegistry`.
 pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register_builtin::<KickSynth>();
     registry.register_builtin::<SnareSynth>();
     registry.register_builtin::<HiHatSynth>();
     registry.register_builtin::<ClapSynth>();
     registry.register_builtin::<SubSynth>();
+
+    // Mixing & mastering effects
+    registry.register_builtin::<DepecheEqualizer>();
+    registry.register_builtin::<Eq3Fx>();
+    registry.register_builtin::<CompressorFx>();
+    registry.register_builtin::<ReverbFx>();
+    registry.register_builtin::<DelayFx>();
+    registry.register_builtin::<SaturatorFx>();
+    registry.register_builtin::<ChorusFx>();
+    registry.register_builtin::<LimiterFx>();
+    registry.register_builtin::<MasterToneFx>();
 }
 
 #[cfg(test)]
@@ -37,6 +54,9 @@ mod tests {
         let events = [DspfEvent::note_on(0, 60, 0.9)];
 
         for entry in registry.list() {
+            if entry.metadata.category == dspf_api::DspfCategory::Effect {
+                continue;
+            }
             let mut inst = registry
                 .instantiate(&entry.metadata.id, 44100.0)
                 .expect("instantiate builtin");
@@ -54,6 +74,48 @@ mod tests {
                 entry.metadata.id
             );
         }
+    }
+
+    #[test]
+    fn all_builtin_effects_process_stereo_signal() {
+        let mut registry = PluginRegistry::new();
+        register_builtins(&mut registry);
+
+        let sr = 44100.0_f32;
+        let host = DspfHostInfo {
+            sample_rate: sr,
+            bpm: 120.0,
+            is_playing: true,
+        };
+        let mut count = 0usize;
+        for entry in registry.list() {
+            if entry.metadata.category != dspf_api::DspfCategory::Effect {
+                continue;
+            }
+            count += 1;
+            let mut inst = registry
+                .instantiate(&entry.metadata.id, sr)
+                .expect("instantiate builtin effect");
+            let mut left: Vec<f32> = (0..1024)
+                .map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / sr).sin() * 0.5)
+                .collect();
+            let mut right = left.clone();
+            inst.process(&mut left, &mut right, &[], &host);
+
+            let peak = left
+                .iter()
+                .chain(right.iter())
+                .fold(0.0_f32, |acc, &s| {
+                    assert!(s.is_finite(), "effect {} produced non-finite sample", entry.metadata.id);
+                    acc.max(s.abs())
+                });
+            assert!(
+                peak > 0.05,
+                "builtin effect {} produced silence (peak={peak})",
+                entry.metadata.id
+            );
+        }
+        assert_eq!(count, 9, "expected 9 built-in mixing/mastering effects");
     }
 
     #[test]
