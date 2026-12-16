@@ -3300,3 +3300,8 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
   color: var(--text-sub);
   word-break: break-all;
 }
+
+.context-menu button:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}

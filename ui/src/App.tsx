@@ -381,6 +381,18 @@ export const App: React.FC = () => {
     })();
   };
 
+  const handleDuplicateChannels = async (channelIds: number[]): Promise<number[]> => {
+    const before = new Set(project?.channels.map((c) => c.id));
+    try {
+      const proj = await dawBridge.duplicateChannels(channelIds);
+      setProject(proj);
+      return proj.channels.filter((c) => !before.has(c.id)).map((c) => c.id);
+    } catch (err) {
+      setHintText(String(err));
+      return [];
+    }
+  };
+
   const handleSetChannelMix = (
     channelId: number,
     volume: number,
@@ -691,6 +703,7 @@ export const App: React.FC = () => {
                     onOpenPluginEditor={handleOpenPluginEditor}
                     onRemoveChannel={handleRemoveChannel}
                     onRemoveChannels={handleRemoveChannels}
+                    onDuplicateChannels={handleDuplicateChannels}
                     onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
                     onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
                     onSetPatternSteps={handleSetPatternSteps}
@@ -763,6 +776,7 @@ export const App: React.FC = () => {
                 onOpenPluginEditor={handleOpenPluginEditor}
                 onRemoveChannel={handleRemoveChannel}
                 onRemoveChannels={handleRemoveChannels}
+                onDuplicateChannels={handleDuplicateChannels}
                 onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
                 onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
                 onSetPatternSteps={handleSetPatternSteps}

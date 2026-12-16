@@ -988,6 +988,30 @@ export const dawBridge = {
     return structuredClone(mockProject);
   },
 
+  /** Copies channels (sound, mix, routing, steps and notes); each copy follows its source. */
+  async duplicateChannels(channelIds: number[]): Promise<Project> {
+    if (isTauri) return invoke<Project>("duplicate_channels", { channelIds });
+    for (const srcId of channelIds) {
+      const idx = mockProject.channels.findIndex((c) => c.id === srcId);
+      if (idx < 0) continue;
+      const src = mockProject.channels[idx];
+      const id = mockProject.next_channel_id++;
+      const base = src.name.replace(/ \d+$/, "");
+      let n = 2;
+      while (mockProject.channels.some((c) => c.name === `${base} ${n}`)) n++;
+      mockProject.channels.splice(idx + 1, 0, { ...structuredClone(src), id, name: `${base} ${n}` });
+      for (const pat of mockProject.patterns) {
+        const tr = pat.tracks.find((t) => t.channel_id === srcId);
+        const copy = tr
+          ? { ...structuredClone(tr), channel_id: id }
+          : { channel_id: id, steps: Array.from({ length: pat.num_steps }, () => ({ active: false, velocity: 0.8, note: 60 })), notes: [] };
+        copy.notes = copy.notes.map((note) => ({ ...note, id: mockProject.next_note_id++ }));
+        pat.tracks.push(copy);
+      }
+    }
+    return structuredClone(mockProject);
+  },
+
   async removeChannel(channelId: number): Promise<Project> {
     if (isTauri) return invoke<Project>("remove_channel", { channelId });
     mockProject.channels = mockProject.channels.filter((c) => c.id !== channelId);

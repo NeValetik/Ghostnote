@@ -37,6 +37,8 @@ interface ChannelRackProps {
   onAddSampleChannel: (path: string, name?: string) => void;
   onRemoveChannel: (channelId: number) => void;
   onRemoveChannels: (channelIds: number[]) => void;
+  /** Duplicates channels; resolves to the new channels' ids. */
+  onDuplicateChannels: (channelIds: number[]) => Promise<number[]>;
   onFillSteps: (channelId: number, everyN: number) => void;
   onClearChannelSteps: (channelId: number) => void;
   onSetPatternSteps: (numSteps: number) => void;
@@ -209,6 +211,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onAddSampleChannel,
   onRemoveChannel,
   onRemoveChannels,
+  onDuplicateChannels,
   onFillSteps,
   onClearChannelSteps,
   onSetPatternSteps,
@@ -226,6 +229,30 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   markedRef.current = marked;
   const channelsRef = useRef(channels);
   channelsRef.current = channels;
+  // Channels copied with Ctrl+C, pasted (duplicated) with Ctrl+V.
+  const clipboardRef = useRef<number[]>([]);
+
+  /** The highlighted channels, or the selected one when none are highlighted. */
+  const targets = () => (markedRef.current.size > 0 ? [...markedRef.current] : [selectedChannelId]);
+  const plural = (n: number) => `${n} channel${n === 1 ? "" : "s"}`;
+
+  const copyChannels = (ids: number[]) => {
+    clipboardRef.current = ids;
+    onSetHint(`Copied ${plural(ids.length)} · Ctrl+V pastes`);
+  };
+
+  const duplicate = (ids: number[]) => {
+    const alive = ids.filter((id) => channelsRef.current.some((c) => c.id === id));
+    if (alive.length === 0) {
+      onSetHint("Nothing to paste: copy channels with Ctrl+C first");
+      return;
+    }
+    void onDuplicateChannels(alive).then((created) => {
+      // Highlight the copies, ready to move, copy again or delete.
+      setMarked(new Set(created));
+      onSetHint(`Pasted ${plural(created.length)}`);
+    });
+  };
 
   // Forget marks for channels that no longer exist.
   useEffect(() => {
@@ -245,7 +272,22 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
         e.preventDefault();
         const all = channelsRef.current.map((c) => c.id);
         setMarked(new Set(all));
-        onSetHint(`${all.length} channels selected · Delete removes them`);
+        onSetHint(`${plural(all.length)} selected · Ctrl+C copies · Delete removes`);
+        return;
+      }
+      if (ctrl && e.code === "KeyC") {
+        e.preventDefault();
+        copyChannels(targets());
+        return;
+      }
+      if (ctrl && e.code === "KeyV") {
+        e.preventDefault();
+        duplicate(clipboardRef.current);
+        return;
+      }
+      if (ctrl && e.code === "KeyD") {
+        e.preventDefault();
+        duplicate(targets());
         return;
       }
       if (e.key === "Escape") {
@@ -262,7 +304,8 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pane.focusedRef, selectedChannelId, onRemoveChannels, onSetHint]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pane.focusedRef, selectedChannelId, onRemoveChannels, onDuplicateChannels, onSetHint]);
   const [dropPreview, setDropPreview] = useState<DragPayload | null>(null);
   const dropRef = useDropTarget<HTMLElement>({
     accepts: ["plugin", "sample"],
@@ -475,7 +518,12 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                     }
                     setMarked(new Set());
                     onSelectChannel(ch.id);
-                    onAuditionChannel(ch.id);
+                    if (ch.plugin_id.startsWith("ext.")) {
+                      // A plugin channel opens its plugin's own window, as in FL Studio.
+                      onOpenPluginEditor(ch.id);
+                    } else {
+                      onAuditionChannel(ch.id);
+                    }
                   }}
                   onDoubleClick={() => onOpenPianoRoll(ch.id)}
                   title={`${ch.name} → mixer track ${idx + 1}`}
@@ -603,39 +651,68 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
-          <button onClick={ctxRun(() => onOpenPianoRoll(ctxMenu.channelId))}>Piano roll</button>
-          <div className="menu-sep" />
-          <button onClick={ctxRun(() => onFillSteps(ctxMenu.channelId, 2))}>Fill every 2 steps</button>
-          {channels.find((c) => c.id === ctxMenu.channelId)?.plugin_id.startsWith("ext.") && (
-            <>
-              <button onClick={ctxRun(() => onOpenPluginEditor(ctxMenu.channelId))}>Open plugin window</button>
-              <div className="menu-sep" />
-            </>
-          )}
-          <button onClick={ctxRun(() => onFillSteps(ctxMenu.channelId, 4))}>Fill every 4 steps</button>
-          <button onClick={ctxRun(() => onFillSteps(ctxMenu.channelId, 8))}>Fill every 8 steps</button>
-          <div className="menu-sep" />
-          <button onClick={ctxRun(() => onClearChannelSteps(ctxMenu.channelId))}>Clear steps</button>
-          <div className="menu-sep" />
-          <button
-            onClick={ctxRun(() => {
-              const free = firstFreeTrack(channels);
-              if (free != null) onSetChannelRoute(ctxMenu.channelId, free);
-              else onSetHint("All mixer tracks are in use");
-            })}
-          >
-            Route to free mixer track
-          </button>
-          {channels.find((c) => c.id === ctxMenu.channelId)?.mixer_track != null && (
-            <button onClick={ctxRun(() => onSetChannelRoute(ctxMenu.channelId, null))}>
-              Unroute (send to master)
-            </button>
-          )}
-          {channels.length > 1 && (
-            <button className="danger" onClick={ctxRun(() => onRemoveChannel(ctxMenu.channelId))}>
-              Delete channel
-            </button>
-          )}
+          {(() => {
+            const id = ctxMenu.channelId;
+            const ch = channels.find((c) => c.id === id);
+            // Right-clicking a highlighted channel acts on all highlighted ones.
+            const group = marked.has(id) && marked.size > 1 ? [...marked] : [id];
+            const many = group.length > 1;
+            return (
+              <>
+                {ch?.plugin_id.startsWith("ext.") && (
+                  <button onClick={ctxRun(() => onOpenPluginEditor(id))}>Open plugin window</button>
+                )}
+                <button onClick={ctxRun(() => onOpenPianoRoll(id))}>Piano roll</button>
+                <div className="menu-sep" />
+                <button onClick={ctxRun(() => copyChannels(group))}>
+                  <span>{many ? `Copy ${plural(group.length)}` : "Copy"}</span>
+                  <span className="menu-meta">Ctrl+C</span>
+                </button>
+                <button disabled={clipboardRef.current.length === 0} onClick={ctxRun(() => duplicate(clipboardRef.current))}>
+                  <span>Paste</span>
+                  <span className="menu-meta">Ctrl+V</span>
+                </button>
+                <button onClick={ctxRun(() => duplicate(group))}>
+                  <span>{many ? `Duplicate ${plural(group.length)}` : "Duplicate"}</span>
+                  <span className="menu-meta">Ctrl+D</span>
+                </button>
+                <div className="menu-sep" />
+                <button onClick={ctxRun(() => onFillSteps(id, 2))}>Fill every 2 steps</button>
+                <button onClick={ctxRun(() => onFillSteps(id, 4))}>Fill every 4 steps</button>
+                <button onClick={ctxRun(() => onFillSteps(id, 8))}>Fill every 8 steps</button>
+                <button onClick={ctxRun(() => onClearChannelSteps(id))}>Clear steps</button>
+                <div className="menu-sep" />
+                <button
+                  onClick={ctxRun(() => {
+                    const free = firstFreeTrack(channels);
+                    if (free != null) onSetChannelRoute(id, free);
+                    else onSetHint("All mixer tracks are in use");
+                  })}
+                >
+                  Route to free mixer track
+                </button>
+                {ch?.mixer_track != null && (
+                  <button onClick={ctxRun(() => onSetChannelRoute(id, null))}>Unroute (send to master)</button>
+                )}
+                {channels.length > group.length && (
+                  <>
+                    <div className="menu-sep" />
+                    <button
+                      className="danger"
+                      onClick={ctxRun(() => {
+                        setMarked(new Set());
+                        if (many) onRemoveChannels(group);
+                        else onRemoveChannel(id);
+                      })}
+                    >
+                      <span>{many ? `Delete ${plural(group.length)}` : "Delete channel"}</span>
+                      <span className="menu-meta">Del</span>
+                    </button>
+                  </>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
     </section>
