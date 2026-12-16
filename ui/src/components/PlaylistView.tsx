@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Play,
+  Pause,
   Pencil,
   Paintbrush,
   Eraser,
@@ -8,8 +10,10 @@ import {
   MousePointer2,
   ZoomIn,
   ZoomOut,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
-import type { ArrangementClip, Project, Telemetry } from "../types";
+import { patternLoopSteps, type ArrangementClip, type Project, type Telemetry } from "../types";
 import { PatternShadow } from "./PatternShadow";
 import { beginDrag, useDropTarget } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
@@ -26,6 +30,10 @@ interface PlaylistClip {
 interface PlaylistViewProps {
   project: Project;
   telemetryRef: React.MutableRefObject<Telemetry>;
+  isPlayingSong?: boolean;
+  onTogglePlaySong?: () => void;
+  isExpanded?: boolean;
+  onToggleExpand?: () => void;
   onSelectPattern: (idx: number) => void;
   onSetHint: (text: string) => void;
   /** The playlist changed (debounced); the app stores it in the project. */
@@ -106,6 +114,10 @@ const PatternEnds: React.FC<{ patternBars: number; clipBars: number; barPx: numb
 export const PlaylistView: React.FC<PlaylistViewProps> = ({
   project,
   telemetryRef,
+  isPlayingSong,
+  onTogglePlaySong,
+  isExpanded,
+  onToggleExpand,
   onSelectPattern,
   onSetHint,
   onArrangementChange,
@@ -206,13 +218,13 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
   const activePatternBars = Math.max(
     1,
-    Math.ceil((project.patterns[project.active_pattern]?.num_steps ?? 16) / 16)
+    Math.ceil(patternLoopSteps(project.patterns[project.active_pattern]) / 16)
   );
   const newClipLen = clipLen === "auto" ? activePatternBars : clipLen;
 
   const lenFor = (patternIndex: number) =>
     clipLen === "auto"
-      ? Math.max(1, Math.ceil((project.patterns[patternIndex]?.num_steps ?? 16) / 16))
+      ? Math.max(1, Math.ceil(patternLoopSteps(project.patterns[patternIndex]) / 16))
       : clipLen;
 
   // Patterns dragged from the list (or the browser) land on the bar and track under the pointer.
@@ -459,6 +471,18 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         </div>
 
         <div className="edit-toolbar">
+          {onTogglePlaySong && (
+            <>
+              <button
+                className={`icon-btn sm ${isPlayingSong ? "active" : ""}`}
+                onClick={onTogglePlaySong}
+                title={isPlayingSong ? "Pause arrangement" : "Play arrangement"}
+              >
+                {isPlayingSong ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
+              </button>
+              <span className="tb-sep" />
+            </>
+          )}
           <div className="edit-tools">
             {TOOLS.map((t) => (
               <button
@@ -501,6 +525,17 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           </button>
         </div>
 
+        {onToggleExpand && (
+          <div className="pane-controls">
+            <button
+              className={`icon-btn sm ${isExpanded ? "active" : ""}`}
+              onClick={onToggleExpand}
+              title={isExpanded ? "Restore split view" : "Expand fullscreen"}
+            >
+              {isExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="playlist-body">
