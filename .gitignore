@@ -7,3 +7,7 @@ Thumbs.db
 /plugins/*.so
 /plugins/*.dylib
 *.dsp.bak
+/ui/node_modules
+/ui/dist
+/ui/*.tsbuildinfo
+/crates/tauri-app/gen/schemas
