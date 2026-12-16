@@ -11,9 +11,9 @@ use dspf_host::{ParamInfo, PluginInstance, PluginRegistry};
 use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance};
 use vst_host::{EditorHandle, EditorWindow, VstFile, VstFormat, VstInfo};
 use engine::{
-    ArrangementClip, AudioChannelInit, AudioEngine, AudioTelemetry, Channel, EngineCommand,
-    ExportFormat, MIXER_INSERTS, MixerInsert, Pattern, PianoNote, PluginGarbage, Project,
-    RenderChannel, SCOPE_LEN, SongSchedule,
+    ArrangementClip, AudioChannelInit, AudioEngine, AudioTelemetry, Channel, EffectSlot,
+    EngineCommand, ExportFormat, FX_SLOTS, MIXER_INSERTS, MixerInsert, Pattern, PianoNote,
+    PluginGarbage, Project, RenderChannel, RenderFxSlot, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
@@ -90,6 +90,8 @@ pub struct TelemetryDto {
     pub channel_peaks: Vec<(u32, f32)>,
     /// Peaks of mixer inserts 1..=MIXER_INSERTS, in order.
     pub insert_peaks: Vec<f32>,
+    /// Log-spaced 20 Hz..20 kHz FFT spectrum magnitudes (`0..=1`, -72..0 dB).
+    pub spectrum: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,6 +214,10 @@ struct DawState {
     editors: HashMap<u32, EditorHandle>,
     /// Open plugin editor windows, by channel id.
     editor_windows: HashMap<u32, EditorWindow>,
+    /// Main-thread handles of loaded VST effects, by `(bus, slot)` (`bus == 0` = Master).
+    fx_editors: HashMap<(usize, usize), EditorHandle>,
+    /// Open VST effect editor windows, by `(bus, slot)`.
+    fx_editor_windows: HashMap<(usize, usize), EditorWindow>,
     /// Decoded audio for sampler channels, by file path.
     sample_cache: HashMap<String, SampleData>,
     /// A song export is rendering in the background.
@@ -258,6 +264,8 @@ impl DawState {
             vst_info: HashMap::new(),
             editors: HashMap::new(),
             editor_windows: HashMap::new(),
+            fx_editors: HashMap::new(),
+            fx_editor_windows: HashMap::new(),
             sample_cache: HashMap::new(),
             exporting: false,
             export_cancel: Arc::new(AtomicBool::new(false)),
@@ -416,10 +424,93 @@ impl DawState {
             win.close();
         }
         self.editors.clear();
+        for (_, win) in self.fx_editor_windows.drain() {
+            win.close();
+        }
+        self.fx_editors.clear();
+    }
+
+    fn release_fx_editor(&mut self, bus: usize, slot: usize) {
+        if let Some(win) = self.fx_editor_windows.remove(&(bus, slot)) {
+            win.close();
+        }
+        self.fx_editors.remove(&(bus, slot));
+    }
+
+    fn vst_location_for_id(&self, plugin_id: &str, saved_path: Option<&str>) -> Option<(VstFormat, PathBuf)> {
+        let format = if plugin_id.starts_with("ext.vst3.") {
+            VstFormat::Vst3
+        } else if plugin_id.starts_with("ext.vst2.") {
+            VstFormat::Vst2
+        } else {
+            return None;
+        };
+        if let Some(path) = saved_path {
+            let p = PathBuf::from(path);
+            if p.exists() {
+                return Some((format, p));
+            }
+        }
+        self.vst_files
+            .iter()
+            .find(|f| vst_id(f) == plugin_id)
+            .map(|f| (f.format, f.path.clone()))
+    }
+
+    fn instantiate_fx(&mut self, bus: usize, slot: usize, fx: &EffectSlot) -> Result<Box<dyn PluginInstance>, String> {
+        let sr = self.engine.sample_rate();
+        if let Some((format, path)) = self.vst_location_for_id(&fx.plugin_id, fx.plugin_path.as_deref()) {
+            let (mut inst, info, editor) = vst_host::load(format, &path, sr)?;
+            for &(pid, val) in &fx.param_values {
+                inst.set_param(pid, val);
+            }
+            let params: Vec<ParamInfoDto> = inst.params().iter().map(ParamInfoDto::from).collect();
+            self.param_cache.insert(fx.plugin_id.clone(), params);
+            self.vst_info.insert(fx.plugin_id.clone(), info);
+            self.fx_editors.insert((bus, slot), editor);
+            return Ok(inst);
+        }
+        let mut inst = self
+            .registry
+            .instantiate(&fx.plugin_id, sr)
+            .map_err(|e| e.to_string())?;
+        for &(pid, val) in &fx.param_values {
+            inst.set_param(pid, val);
+        }
+        Ok(inst)
+    }
+
+    fn render_fx_instance(
+        &mut self,
+        bus: usize,
+        slot: usize,
+        fx: &EffectSlot,
+        sample_rate: f32,
+    ) -> Result<Box<dyn PluginInstance>, String> {
+        if let Some((format, path)) = self.vst_location_for_id(&fx.plugin_id, fx.plugin_path.as_deref()) {
+            let (mut inst, _info, copy) = vst_host::load(format, &path, sample_rate)?;
+            let state = self.fx_editors.get(&(bus, slot)).and_then(|live| live.get_state());
+            let restored = state.is_some_and(|st| copy.set_state(&st));
+            if !restored {
+                for &(pid, val) in &fx.param_values {
+                    inst.set_param(pid, val);
+                }
+            }
+            return Ok(inst);
+        }
+        let mut inst = self
+            .registry
+            .instantiate(&fx.plugin_id, sample_rate)
+            .map_err(|e| e.to_string())?;
+        for &(pid, val) in &fx.param_values {
+            inst.set_param(pid, val);
+        }
+        Ok(inst)
     }
 
     fn sync_all_channels_to_engine(&mut self) {
         self.release_all_editors();
+        self.engine.send(EngineCommand::ClearAllFx);
         let channels = self.project.channels.clone();
         let mut inits = Vec::with_capacity(channels.len());
         for ch in &channels {
@@ -428,11 +519,37 @@ impl DawState {
             }
         }
         self.engine.send(EngineCommand::ReplaceAllChannels(inits));
-        for (index, insert) in self.project.mixer.iter().enumerate() {
+        let mixer = self.project.mixer.clone();
+        for (index, insert) in mixer.iter().enumerate() {
             self.engine.send(EngineCommand::SetInsertMix {
                 index,
                 insert: insert.clone(),
             });
+            for (slot, fx_opt) in insert.effects.iter().enumerate() {
+                if let Some(fx) = fx_opt {
+                    if let Ok(plugin) = self.instantiate_fx(index + 1, slot, fx) {
+                        self.engine.send(EngineCommand::SetFxSlot {
+                            bus: index + 1,
+                            slot,
+                            plugin: Some(plugin),
+                            enabled: fx.enabled,
+                        });
+                    }
+                }
+            }
+        }
+        let master_fx = self.project.master_effects.clone();
+        for (slot, fx_opt) in master_fx.iter().enumerate() {
+            if let Some(fx) = fx_opt {
+                if let Ok(plugin) = self.instantiate_fx(0, slot, fx) {
+                    self.engine.send(EngineCommand::SetFxSlot {
+                        bus: 0,
+                        slot,
+                        plugin: Some(plugin),
+                        enabled: fx.enabled,
+                    });
+                }
+            }
         }
         self.engine
             .send(EngineCommand::UpdatePattern(self.project.active_pattern().clone()));
@@ -547,7 +664,7 @@ impl DawState {
     fn sample_trees(&self) -> Vec<BrowserNodeDto> {
         self.sample_folders
             .iter()
-            .filter_map(|dir| scan_audio_tree(dir, 0, 3))
+            .filter_map(|dir| scan_audio_tree(dir, 0, 4))
             .collect()
     }
 }
@@ -616,6 +733,11 @@ fn get_telemetry(state: State<AppState>) -> TelemetryDto {
     snapshot_telemetry(&state.telemetry, &state.channel_ids)
 }
 
+#[tauri::command]
+fn set_spectrum_bus(state: State<AppState>, bus: u32) {
+    state.telemetry.set_spectrum_bus(bus);
+}
+
 fn snapshot_telemetry(
     telemetry: &AudioTelemetry,
     channel_ids: &Mutex<Vec<u32>>,
@@ -623,6 +745,8 @@ fn snapshot_telemetry(
     let (peak_left, peak_right) = telemetry.peaks();
     let mut scope_arr = [0.0_f32; SCOPE_LEN];
     telemetry.read_scope(&mut scope_arr);
+    let mut spectrum_arr = [0.0_f32; SPECTRUM_BINS];
+    telemetry.read_spectrum(&mut spectrum_arr);
 
     let ch_peaks = if let Ok(ids) = channel_ids.lock() {
         ids.iter()
@@ -643,6 +767,7 @@ fn snapshot_telemetry(
         scope: scope_arr.to_vec(),
         channel_peaks: ch_peaks,
         insert_peaks: (1..=MIXER_INSERTS).map(|t| telemetry.insert_peak(t)).collect(),
+        spectrum: spectrum_arr.to_vec(),
     }
 }
 
@@ -797,6 +922,7 @@ fn add_channel(
     Ok(daw.project.clone())
 }
 
+
 fn add_vst_channel(
     daw: &mut DawState,
     file: VstFile,
@@ -916,6 +1042,339 @@ fn add_sample_channel(
     Ok(daw.project.clone())
 }
 
+/// Drops an audio sample directly onto the Arrangement: reuses or creates a sampler channel,
+/// creates a dedicated clip pattern triggering the sample at unity pitch, and places it on `(track, bar)`.
+#[tauri::command]
+fn drop_sample_to_arrangement(
+    state: State<AppState>,
+    path: String,
+    custom_name: Option<String>,
+    track: u32,
+    bar: f64,
+) -> Result<Project, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    let sample = daw.load_sample(&path)?;
+    let clean_name = custom_name
+        .map(|s| {
+            Path::new(&s)
+                .file_stem()
+                .map(|st| st.to_string_lossy().replace('_', " "))
+                .unwrap_or(s)
+        })
+        .unwrap_or_else(|| {
+            Path::new(&path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().replace('_', " "))
+                .unwrap_or_else(|| "Sample".into())
+        });
+
+    let channel_id = if let Some(existing) = daw
+        .project
+        .channels
+        .iter()
+        .find(|c| c.sample_path.as_deref() == Some(path.as_str()))
+    {
+        existing.id
+    } else {
+        let id = daw.project.alloc_channel_id();
+        let color = CHANNEL_PALETTE[(id as usize) % CHANNEL_PALETTE.len()];
+        let param_values = daw
+            .params_for_plugin(SAMPLER_ID)
+            .iter()
+            .map(|p| (p.id, p.default_value))
+            .collect();
+        let ch = Channel {
+            id,
+            name: clean_name.clone(),
+            plugin_id: SAMPLER_ID.into(),
+            color,
+            volume: 0.85,
+            pan: 0.0,
+            muted: false,
+            solo: false,
+            param_values,
+            mixer_track: daw.project.free_mixer_track(),
+            sample_path: Some(path.clone()),
+            plugin_path: None,
+        };
+        let init = daw
+            .instantiate_for_channel(&ch)
+            .ok_or("Could not create the sampler")?;
+        daw.engine.send(EngineCommand::AddChannel(init));
+        daw.project.channels.push(ch);
+        for pat in &mut daw.project.patterns {
+            pat.ensure_track(id);
+        }
+        id
+    };
+
+    let dur_sec = sample.len() as f32 / sample.sample_rate.max(1.0);
+    let steps_per_sec = (daw.project.bpm.clamp(40.0, 260.0) / 60.0) * 4.0;
+    let note_steps = (dur_sec * steps_per_sec).max(1.0);
+    let clip_bars = (note_steps as f64 / 16.0).ceil().max(1.0);
+    let pat_steps = ((clip_bars as usize) * 16).clamp(16, 64);
+
+    // Reuse an existing single-shot clip pattern for this exact sample if one already exists.
+    let pat_idx = if let Some(idx) = daw.project.patterns.iter().position(|p| {
+        p.name == clean_name
+            && p.tracks
+                .iter()
+                .filter(|t| !t.notes.is_empty() || t.steps.iter().any(|s| s.active))
+                .count()
+                == 1
+            && p.track(channel_id).map(|t| t.notes.len() == 1).unwrap_or(false)
+    }) {
+        idx
+    } else {
+        let ids: Vec<u32> = daw.project.channels.iter().map(|c| c.id).collect();
+        let mut pat = Pattern::new(clean_name.clone(), pat_steps, &ids);
+        let note_id = daw.project.alloc_note_id();
+        pat.ensure_track(channel_id).notes.push(PianoNote {
+            id: note_id,
+            pitch: 60,
+            start_step: 0.0,
+            duration_steps: note_steps.max(2.0),
+            velocity: 0.9,
+        });
+        daw.project.patterns.push(pat);
+        daw.project.patterns.len() - 1
+    };
+
+    let clip_id = daw.project.arrangement.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+    daw.project.arrangement.push(ArrangementClip {
+        id: clip_id,
+        track,
+        bar: bar.max(0.0),
+        pattern: pat_idx,
+        length_bars: clip_bars,
+        muted: false,
+    });
+
+    daw.sync_active_pattern();
+    daw.sync_song();
+    update_channel_ids(&state, &daw.project);
+    Ok(daw.project.clone())
+}
+
+
+/// Drops a built-in pack sound/instrument onto the Arrangement as a 1-bar trigger clip.
+#[tauri::command]
+fn drop_plugin_to_arrangement(
+    state: State<AppState>,
+    plugin_id: String,
+    custom_name: Option<String>,
+    track: u32,
+    bar: f64,
+) -> Result<Project, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    let Some(entry) = daw.registry.find(&plugin_id) else {
+        return Err(format!("Plugin '{plugin_id}' is not loaded."));
+    };
+    let clean_name = custom_name.unwrap_or_else(|| entry.metadata.name.clone());
+
+    let channel_id = if let Some(existing) = daw
+        .project
+        .channels
+        .iter()
+        .find(|c| c.plugin_id == plugin_id && c.name == clean_name)
+    {
+        existing.id
+    } else {
+        let id = daw.project.alloc_channel_id();
+        let color = CHANNEL_PALETTE[(id as usize) % CHANNEL_PALETTE.len()];
+        let params = daw.params_for_plugin(&plugin_id);
+        let param_values: Vec<(u32, f32)> = params.iter().map(|p| (p.id, p.default_value)).collect();
+        let ch = Channel {
+            id,
+            name: clean_name.clone(),
+            plugin_id,
+            color,
+            volume: 0.82,
+            pan: 0.0,
+            muted: false,
+            solo: false,
+            param_values,
+            mixer_track: daw.project.free_mixer_track(),
+            sample_path: None,
+            plugin_path: None,
+        };
+        if let Some(init) = daw.instantiate_for_channel(&ch) {
+            daw.engine.send(EngineCommand::AddChannel(init));
+        }
+        daw.project.channels.push(ch);
+        for pat in &mut daw.project.patterns {
+            pat.ensure_track(id);
+        }
+        id
+    };
+
+    let pat_idx = if let Some(idx) = daw.project.patterns.iter().position(|p| {
+        p.name == clean_name
+            && p.track(channel_id).map(|t| t.notes.len() == 1).unwrap_or(false)
+    }) {
+        idx
+    } else {
+        let ids: Vec<u32> = daw.project.channels.iter().map(|c| c.id).collect();
+        let mut pat = Pattern::new(clean_name.clone(), 16, &ids);
+        let note_id = daw.project.alloc_note_id();
+        pat.ensure_track(channel_id).notes.push(PianoNote {
+            id: note_id,
+            pitch: 60,
+            start_step: 0.0,
+            duration_steps: 4.0,
+            velocity: 0.9,
+        });
+        daw.project.patterns.push(pat);
+        daw.project.patterns.len() - 1
+    };
+
+    let clip_id = daw.project.arrangement.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+    daw.project.arrangement.push(ArrangementClip {
+        id: clip_id,
+        track,
+        bar: bar.max(0.0),
+        pattern: pat_idx,
+        length_bars: 1.0,
+        muted: false,
+    });
+
+    daw.sync_active_pattern();
+    daw.sync_song();
+    update_channel_ids(&state, &daw.project);
+    Ok(daw.project.clone())
+}
+
+/// Replaces an existing channel's sound with an audio sample while keeping its id, mix,
+/// mixer routing, and all step-sequencer & piano-roll notes across every pattern.
+#[tauri::command]
+fn replace_channel_sample(
+    state: State<AppState>,
+    channel_id: u32,
+    path: String,
+    custom_name: Option<String>,
+) -> Result<Project, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    daw.load_sample(&path)?;
+    let clean_name = custom_name
+        .map(|s| {
+            Path::new(&s)
+                .file_stem()
+                .map(|st| st.to_string_lossy().replace('_', " "))
+                .unwrap_or(s)
+        })
+        .unwrap_or_else(|| {
+            Path::new(&path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().replace('_', " "))
+                .unwrap_or_else(|| "Sample".into())
+        });
+    let param_values = daw
+        .params_for_plugin(SAMPLER_ID)
+        .iter()
+        .map(|p| (p.id, p.default_value))
+        .collect();
+
+    let Some(idx) = daw.project.channels.iter().position(|c| c.id == channel_id) else {
+        return Err(format!("Channel {channel_id} not found"));
+    };
+    daw.release_editor(channel_id);
+    let mut updated = daw.project.channels[idx].clone();
+    updated.name = clean_name;
+    updated.plugin_id = SAMPLER_ID.into();
+    updated.sample_path = Some(path);
+    updated.plugin_path = None;
+    updated.param_values = param_values;
+
+    let init = daw
+        .instantiate_for_channel(&updated)
+        .ok_or("Could not create the sampler")?;
+    daw.engine.send(EngineCommand::RemoveChannel(channel_id));
+    daw.engine.send(EngineCommand::AddChannel(init));
+    daw.project.channels[idx] = updated;
+    daw.sync_active_pattern();
+    daw.sync_song();
+    update_channel_ids(&state, &daw.project);
+    Ok(daw.project.clone())
+}
+
+/// Replaces an existing channel's sound with a built-in/DSPF/VST plugin while keeping its id,
+/// mix, mixer routing, and all step-sequencer & piano-roll notes across every pattern.
+#[tauri::command]
+fn replace_channel_plugin(
+    state: State<AppState>,
+    channel_id: u32,
+    plugin_id: String,
+    custom_name: Option<String>,
+) -> Result<Project, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    let Some(idx) = daw.project.channels.iter().position(|c| c.id == channel_id) else {
+        return Err(format!("Channel {channel_id} not found"));
+    };
+
+    let mut updated = daw.project.channels[idx].clone();
+    updated.sample_path = None;
+
+    if plugin_id.starts_with("ext.") {
+        let Some(file) = daw
+            .vst_files
+            .iter()
+            .find(|f| vst_id(f) == plugin_id)
+            .cloned()
+        else {
+            return Err(format!("VST plugin '{plugin_id}' not found"));
+        };
+        updated.plugin_id = plugin_id.clone();
+        updated.plugin_path = Some(file.path.to_string_lossy().into_owned());
+        updated.name = custom_name.clone().unwrap_or_else(|| file.name.clone());
+        daw.release_editor(channel_id);
+        let inst = daw.create_instance(&updated)?;
+        let info = daw.vst_info.get(&plugin_id).cloned();
+        if let Some(info) = &info {
+            if !info.is_instrument {
+                daw.release_editor(channel_id);
+                return Err(format!("{} is an effect and can't replace an instrument channel.", info.name));
+            }
+            if custom_name.is_none() && !info.name.is_empty() {
+                updated.name = info.name.clone();
+            }
+        }
+        let params: Vec<ParamInfoDto> = inst.params().iter().map(ParamInfoDto::from).collect();
+        updated.param_values = inst.params().iter().map(|p| (p.id, inst.get_param(p.id))).collect();
+        daw.param_cache.insert(plugin_id, params);
+        daw.engine.send(EngineCommand::RemoveChannel(channel_id));
+        daw.engine.send(EngineCommand::AddChannel(AudioChannelInit {
+            channel_id: updated.id,
+            plugin: inst,
+            volume: updated.volume,
+            pan: updated.pan,
+            muted: updated.muted,
+            solo: updated.solo,
+            mixer_track: updated.mixer_track,
+        }));
+    } else {
+        let Some(entry) = daw.registry.find(&plugin_id) else {
+            return Err(format!("Plugin '{plugin_id}' is not loaded."));
+        };
+        updated.name = custom_name.unwrap_or_else(|| entry.metadata.name.clone());
+        updated.plugin_id = plugin_id.clone();
+        updated.plugin_path = None;
+        let params = daw.params_for_plugin(&plugin_id);
+        updated.param_values = params.iter().map(|p| (p.id, p.default_value)).collect();
+        daw.release_editor(channel_id);
+        let init = daw
+            .instantiate_for_channel(&updated)
+            .ok_or("Could not instantiate plugin")?;
+        daw.engine.send(EngineCommand::RemoveChannel(channel_id));
+        daw.engine.send(EngineCommand::AddChannel(init));
+    }
+
+    daw.project.channels[idx] = updated;
+    daw.sync_active_pattern();
+    daw.sync_song();
+    update_channel_ids(&state, &daw.project);
+    Ok(daw.project.clone())
+}
+
 /// Duplicates channels: each copy lands right after its source with the same sound (for VSTs
 /// a copy of the plugin's current state), mix, routing, and steps and notes in every pattern.
 #[tauri::command]
@@ -972,6 +1431,7 @@ fn duplicate_channels(state: State<AppState>, channel_ids: Vec<u32>) -> Result<P
     Ok(daw.project.clone())
 }
 
+
 /// "Kick" -> "Kick 2", "Kick 2" -> "Kick 3", skipping names already taken.
 fn unique_channel_name(project: &Project, name: &str) -> String {
     let base = match name.rsplit_once(' ') {
@@ -1000,6 +1460,7 @@ fn remove_channel(state: State<AppState>, channel_id: u32) -> Result<Project, St
     update_channel_ids(&state, &daw.project);
     Ok(daw.project.clone())
 }
+
 
 #[tauri::command]
 fn set_channel_mix(
@@ -1073,17 +1534,223 @@ fn set_insert_mix(
     if track == 0 || track > MIXER_INSERTS {
         return Err(format!("Mixer track must be 1–{MIXER_INSERTS}"));
     }
+    let existing_effects = daw.project.mixer[track - 1].effects.clone();
     let insert = MixerInsert {
         volume: volume.clamp(0.0, 1.5),
         pan: pan.clamp(-1.0, 1.0),
         muted,
         solo,
+        effects: existing_effects,
     };
     daw.project.mixer[track - 1] = insert.clone();
     daw.engine.send(EngineCommand::SetInsertMix {
         index: track - 1,
         insert,
     });
+    Ok(())
+}
+
+fn fx_slot_mut(project: &mut Project, bus: usize, slot: usize) -> Result<&mut Option<EffectSlot>, String> {
+    if slot >= FX_SLOTS {
+        return Err(format!("Effect slot must be 0..{FX_SLOTS}"));
+    }
+    if bus == 0 {
+        project.master_effects.resize(FX_SLOTS, None);
+        Ok(&mut project.master_effects[slot])
+    } else if bus <= MIXER_INSERTS {
+        let ins = &mut project.mixer[bus - 1];
+        ins.effects.resize(FX_SLOTS, None);
+        Ok(&mut ins.effects[slot])
+    } else {
+        Err(format!("Mixer bus must be 0 (Master) or 1–{MIXER_INSERTS}"))
+    }
+}
+
+/// Load, replace, or remove an effect in a mixer insert (`bus = 1..=16`) or Master (`bus = 0`) slot.
+#[tauri::command]
+fn set_fx_slot(
+    state: State<AppState>,
+    bus: usize,
+    slot: usize,
+    plugin_id: Option<String>,
+    custom_name: Option<String>,
+) -> Result<Project, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    if slot >= FX_SLOTS || bus > MIXER_INSERTS {
+        return Err("Invalid mixer bus or FX slot".into());
+    }
+    daw.release_fx_editor(bus, slot);
+
+    let Some(pid) = plugin_id else {
+        *fx_slot_mut(&mut daw.project, bus, slot)? = None;
+        daw.engine.send(EngineCommand::SetFxSlot {
+            bus,
+            slot,
+            plugin: None,
+            enabled: false,
+        });
+        return Ok(daw.project.clone());
+    };
+
+    let mut fx = if pid.starts_with("ext.") {
+        let Some(file) = daw.vst_files.iter().find(|f| vst_id(f) == pid).cloned() else {
+            return Err(format!("VST effect '{pid}' not found"));
+        };
+        EffectSlot {
+            plugin_id: pid.clone(),
+            name: custom_name.clone().unwrap_or_else(|| file.name.clone()),
+            enabled: true,
+            param_values: Vec::new(),
+            plugin_path: Some(file.path.to_string_lossy().into_owned()),
+        }
+    } else {
+        let Some(default_name) = daw.registry.find(&pid).map(|e| e.metadata.name.clone()) else {
+            return Err(format!("Effect '{pid}' not found"));
+        };
+        let params = daw.params_for_plugin(&pid);
+        EffectSlot {
+            plugin_id: pid.clone(),
+            name: custom_name.clone().unwrap_or(default_name),
+            enabled: true,
+            param_values: params.iter().map(|p| (p.id, p.default_value)).collect(),
+            plugin_path: None,
+        }
+    };
+
+    let inst = daw.instantiate_fx(bus, slot, &fx)?;
+    if pid.starts_with("ext.") {
+        if let Some(info) = daw.vst_info.get(&pid) {
+            if custom_name.is_none() && !info.name.is_empty() {
+                fx.name = info.name.clone();
+            }
+        }
+        fx.param_values = inst.params().iter().map(|p| (p.id, inst.get_param(p.id))).collect();
+    }
+
+    *fx_slot_mut(&mut daw.project, bus, slot)? = Some(fx);
+    daw.engine.send(EngineCommand::SetFxSlot {
+        bus,
+        slot,
+        plugin: Some(inst),
+        enabled: true,
+    });
+    Ok(daw.project.clone())
+}
+
+#[tauri::command]
+fn set_fx_enabled(
+    state: State<AppState>,
+    bus: usize,
+    slot: usize,
+    enabled: bool,
+) -> Result<Project, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    if let Some(fx) = fx_slot_mut(&mut daw.project, bus, slot)?.as_mut() {
+        fx.enabled = enabled;
+        daw.engine.send(EngineCommand::SetFxEnabled { bus, slot, enabled });
+    }
+    Ok(daw.project.clone())
+}
+
+#[tauri::command]
+fn set_fx_param(
+    state: State<AppState>,
+    bus: usize,
+    slot: usize,
+    param_id: u32,
+    value: f32,
+) -> Result<(), String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    if let Some(fx) = fx_slot_mut(&mut daw.project, bus, slot)?.as_mut() {
+        fx.set_param_value(param_id, value);
+    }
+    daw.engine.send(EngineCommand::SetFxParam {
+        bus,
+        slot,
+        param_id,
+        value,
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn move_fx_slot(
+    state: State<AppState>,
+    bus: usize,
+    from: usize,
+    to: usize,
+) -> Result<Project, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    if from >= FX_SLOTS || to >= FX_SLOTS || bus > MIXER_INSERTS || from == to {
+        return Ok(daw.project.clone());
+    }
+    if bus == 0 {
+        daw.project.master_effects.resize(FX_SLOTS, None);
+        daw.project.master_effects.swap(from, to);
+    } else {
+        daw.project.mixer[bus - 1].effects.resize(FX_SLOTS, None);
+        daw.project.mixer[bus - 1].effects.swap(from, to);
+    }
+    // Keep VST editor handles aligned with their swapped slots.
+    let e_from = daw.fx_editors.remove(&(bus, from));
+    let e_to = daw.fx_editors.remove(&(bus, to));
+    if let Some(e) = e_from {
+        daw.fx_editors.insert((bus, to), e);
+    }
+    if let Some(e) = e_to {
+        daw.fx_editors.insert((bus, from), e);
+    }
+    let w_from = daw.fx_editor_windows.remove(&(bus, from));
+    let w_to = daw.fx_editor_windows.remove(&(bus, to));
+    if let Some(w) = w_from {
+        daw.fx_editor_windows.insert((bus, to), w);
+    }
+    if let Some(w) = w_to {
+        daw.fx_editor_windows.insert((bus, from), w);
+    }
+    daw.engine.send(EngineCommand::MoveFxSlot { bus, from, to });
+    Ok(daw.project.clone())
+}
+
+/// Opens (or brings to front) the native GUI editor window for a VST effect slot.
+#[tauri::command]
+fn open_fx_editor(
+    window: tauri::WebviewWindow,
+    state: State<AppState>,
+    bus: usize,
+    slot: usize,
+) -> Result<(), String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    if let Some(win) = daw.fx_editor_windows.get(&(bus, slot)) {
+        if win.is_open() {
+            win.focus();
+            return Ok(());
+        }
+    }
+    let fx_name = fx_slot_mut(&mut daw.project, bus, slot)?
+        .as_ref()
+        .map(|f| f.name.clone())
+        .ok_or("Empty FX slot")?;
+    let bus_label = if bus == 0 {
+        "Master".to_string()
+    } else {
+        format!("Insert {bus}")
+    };
+    let title = format!("{fx_name} — {bus_label} (Slot {})", slot + 1);
+    let editor = daw
+        .fx_editors
+        .get(&(bus, slot))
+        .ok_or("This effect has no native VST window")?;
+
+    #[cfg(windows)]
+    let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let owner = {
+        let _ = &window;
+        0
+    };
+    let win = editor.open_editor(&title, owner, 0)?;
+    daw.fx_editor_windows.insert((bus, slot), win);
     Ok(())
 }
 
@@ -1209,6 +1876,32 @@ fn export_song(
             Err(err) => log::warn!("Export: skipping {}: {err}", ch.name),
         }
     }
+    let mut insert_fx: Vec<Vec<RenderFxSlot>> = Vec::with_capacity(MIXER_INSERTS);
+    for (b, ins) in project.mixer.iter().enumerate() {
+        let mut chain = Vec::new();
+        for (slot, fx_opt) in ins.effects.iter().enumerate() {
+            if let Some(fx) = fx_opt {
+                if fx.enabled {
+                    match daw.render_fx_instance(b + 1, slot, fx, sample_rate) {
+                        Ok(plugin) => chain.push(RenderFxSlot { plugin }),
+                        Err(err) => log::warn!("Export: skipping FX {}: {err}", fx.name),
+                    }
+                }
+            }
+        }
+        insert_fx.push(chain);
+    }
+    let mut master_fx: Vec<RenderFxSlot> = Vec::new();
+    for (slot, fx_opt) in project.master_effects.iter().enumerate() {
+        if let Some(fx) = fx_opt {
+            if fx.enabled {
+                match daw.render_fx_instance(0, slot, fx, sample_rate) {
+                    Ok(plugin) => master_fx.push(RenderFxSlot { plugin }),
+                    Err(err) => log::warn!("Export: skipping Master FX {}: {err}", fx.name),
+                }
+            }
+        }
+    }
     daw.exporting = true;
     let cancel = Arc::clone(&daw.export_cancel);
     cancel.store(false, Ordering::Relaxed);
@@ -1219,19 +1912,30 @@ fn export_song(
         .name("depeche-export".into())
         .spawn(move || {
             let mut last = -1.0f32;
-            let result = engine::render_song(&project, &mut channels, sample_rate, |p| {
-                if p - last >= 0.01 || p >= 1.0 {
-                    last = p;
-                    let _ = app.emit("export-progress", p);
-                }
-                !cancel.load(Ordering::Relaxed)
-            })
+            let result = engine::render_song_with_fx(
+                &project,
+                &mut channels,
+                &mut insert_fx,
+                &mut master_fx,
+                sample_rate,
+                |p| {
+                    if p - last >= 0.01 || p >= 1.0 {
+                        last = p;
+                        let _ = app.emit("export-progress", p);
+                    }
+                    !cancel.load(Ordering::Relaxed)
+                },
+            )
             .and_then(|audio| {
                 engine::write_audio(&path, &audio, format)?;
                 Ok(audio.left.len() as f32 / audio.sample_rate as f32)
             });
             // Plugin instances are torn down on the main thread, like the live ones.
-            let _ = app.run_on_main_thread(move || drop(channels));
+            let _ = app.run_on_main_thread(move || {
+                drop(channels);
+                drop(insert_fx);
+                drop(master_fx);
+            });
             if let Ok(mut daw) = app.state::<AppState>().daw.lock() {
                 daw.exporting = false;
             }
@@ -1567,14 +2271,66 @@ fn resolve_plugins_dir() -> PathBuf {
     PathBuf::from("plugins")
 }
 
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, candidate: PathBuf) {
+    if !candidate.is_dir() {
+        return;
+    }
+    let canon = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+    let name_lower = canon
+        .file_name()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase());
+    let already = dirs.iter().any(|existing| {
+        if existing == &canon {
+            return true;
+        }
+        // Avoid duplicate bundled packs (e.g. workspace `packs/DStudio Default` vs `target/debug/packs/DStudio Default`).
+        existing
+            .file_name()
+            .map(|s| s.to_string_lossy().to_ascii_lowercase())
+            == name_lower
+            && name_lower.is_some()
+    });
+    if !already {
+        dirs.push(canon);
+    }
+}
+
+fn collect_packs_from_root(packs_root: &Path, dirs: &mut Vec<PathBuf>) {
+    if !packs_root.is_dir() {
+        return;
+    }
+    if let Ok(entries) = std::fs::read_dir(packs_root) {
+        let mut subdirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        subdirs.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+        for sub in subdirs {
+            push_unique_dir(dirs, sub);
+        }
+    }
+}
+
 fn default_sample_folders() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
+    // 1. Bundled/workspace `packs/` directory (each subfolder is a Pack, e.g. `DStudio Default`).
+    if let Ok(cwd) = std::env::current_dir() {
+        for rel in ["packs", "../../packs"] {
+            collect_packs_from_root(&cwd.join(rel), &mut dirs);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            for rel in ["packs", "resources/packs"] {
+                collect_packs_from_root(&exe_dir.join(rel), &mut dirs);
+            }
+        }
+    }
+    // 2. Legacy `samples/` and `sounds/` folders if present.
     if let Ok(cwd) = std::env::current_dir() {
         for rel in ["samples", "sounds", "../../samples", "../../sounds"] {
-            let p = cwd.join(rel);
-            if p.is_dir() && !dirs.contains(&p) {
-                dirs.push(p);
-            }
+            push_unique_dir(&mut dirs, cwd.join(rel));
         }
     }
     dirs
@@ -1740,6 +2496,17 @@ fn main() {
         .setup(|app| {
             let app_handle = app.handle().clone();
 
+            // Register bundled packs shipped inside Tauri's resource_dir (production builds).
+            if let Ok(res_dir) = app.path().resource_dir() {
+                let bundled_packs = res_dir.join("packs");
+                if bundled_packs.is_dir() {
+                    let state = app.state::<AppState>();
+                    if let Ok(mut daw) = state.daw.lock() {
+                        collect_packs_from_root(&bundled_packs, &mut daw.sample_folders);
+                    }
+                }
+            }
+
             // Note keys typed while a plugin window has focus play through the app's keyboard
             // mapping (on that plugin's channel) instead of the plugin's own keyboard.
             let key_handle = app_handle.clone();
@@ -1789,6 +2556,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
             get_telemetry,
+            set_spectrum_bus,
             set_playing,
             stop_playback,
             set_bpm,
@@ -1801,10 +2569,19 @@ fn main() {
             clear_active_pattern,
             add_channel,
             add_sample_channel,
+            drop_sample_to_arrangement,
+            drop_plugin_to_arrangement,
+            replace_channel_sample,
+            replace_channel_plugin,
             remove_channel,
             set_channel_mix,
             set_channel_route,
             set_insert_mix,
+            set_fx_slot,
+            set_fx_enabled,
+            set_fx_param,
+            move_fx_slot,
+            open_fx_editor,
             set_channel_param,
             open_plugin_editor,
             duplicate_channels,
