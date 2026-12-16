@@ -1,8 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { MIXER_INSERTS } from "./types";
 import type {
   BrowserNode,
   InitialState,
+  MixerInsert,
   PianoNote,
   PluginDescriptor,
   Project,
@@ -413,8 +415,31 @@ function makeSteps(activeIndices: number[], velMap?: Record<number, number>): { 
   }));
 }
 
+/** Mirrors the backend's Project::normalize: inserts exist, old channels get routed 1, 2, 3… */
+function normalizeMockProject(p: Project): Project {
+  if (!p.mixer || p.mixer.length === 0) {
+    p.channels.forEach((c, i) => {
+      if (c.mixer_track == null && i < MIXER_INSERTS) c.mixer_track = i + 1;
+    });
+  }
+  p.mixer = p.mixer ?? [];
+  while (p.mixer.length < MIXER_INSERTS) p.mixer.push({ volume: 1, pan: 0, muted: false, solo: false });
+  for (const c of p.channels) {
+    if (c.mixer_track === undefined) c.mixer_track = null;
+    if (c.mixer_track != null && (c.mixer_track < 1 || c.mixer_track > MIXER_INSERTS)) c.mixer_track = null;
+  }
+  return p;
+}
+
+function freeMixerTrack(p: Project): number | null {
+  for (let t = 1; t <= MIXER_INSERTS; t++) {
+    if (!p.channels.some((c) => c.mixer_track === t)) return t;
+  }
+  return null;
+}
+
 function makeStarterMockProject(): Project {
-  return {
+  return normalizeMockProject({
     name: "Untitled Beat",
     bpm: 122,
     swing: 0,
@@ -423,6 +448,7 @@ function makeStarterMockProject(): Project {
     active_pattern: 0,
     next_channel_id: 7,
     next_note_id: 20,
+    mixer: [],
     channels: [
       {
         id: 1,
@@ -433,6 +459,7 @@ function makeStarterMockProject(): Project {
         pan: 0,
         muted: false,
         solo: false,
+        mixer_track: null,
         param_values: [[0, 48], [1, 175], [2, 260], [3, 28]],
       },
       {
@@ -444,6 +471,7 @@ function makeStarterMockProject(): Project {
         pan: 0,
         muted: false,
         solo: false,
+        mixer_track: null,
         param_values: [[0, 185], [1, 75], [2, 165], [3, 22]],
       },
       {
@@ -455,6 +483,7 @@ function makeStarterMockProject(): Project {
         pan: -0.18,
         muted: false,
         solo: false,
+        mixer_track: null,
         param_values: [[0, 48], [1, 72], [2, 48]],
       },
       {
@@ -466,6 +495,7 @@ function makeStarterMockProject(): Project {
         pan: 0.16,
         muted: false,
         solo: false,
+        mixer_track: null,
         param_values: [[0, 175], [1, 10], [2, 58]],
       },
       {
@@ -477,6 +507,7 @@ function makeStarterMockProject(): Project {
         pan: 0,
         muted: false,
         solo: false,
+        mixer_track: null,
         param_values: [
           [0, 0], [1, 1100], [2, 34], [3, 6],
           [4, 4], [5, 190], [6, 45], [7, 110],
@@ -491,6 +522,7 @@ function makeStarterMockProject(): Project {
         pan: 0.12,
         muted: false,
         solo: false,
+        mixer_track: null,
         param_values: [
           [0, 1], [1, 3600], [2, 18], [3, 10],
           [4, 12], [5, 240], [6, 55], [7, 260],
@@ -537,7 +569,7 @@ function makeStarterMockProject(): Project {
       { name: "Pattern 3", num_steps: 16, tracks: [] },
       { name: "Pattern 4", num_steps: 16, tracks: [] },
     ],
-  };
+  });
 }
 
 let mockProject = makeStarterMockProject();
@@ -655,6 +687,11 @@ export const dawBridge = {
           c.id,
           mockPlaying && !c.muted ? level * c.volume * 0.9 : 0,
         ]),
+        insert_peaks: mockProject.mixer.map((ins, i) => {
+          if (!mockPlaying || ins.muted) return 0;
+          const feeding = mockProject.channels.filter((c) => c.mixer_track === i + 1 && !c.muted);
+          return feeding.length ? Math.min(1, level * ins.volume * Math.max(...feeding.map((c) => c.volume)) * 0.9) : 0;
+        }),
       });
     }, 24);
     return () => window.clearInterval(timer);
@@ -752,6 +789,7 @@ export const dawBridge = {
       muted: false,
       solo: false,
       param_values: plug.params.map((p) => [p.id, p.default_value]),
+      mixer_track: freeMixerTrack(mockProject),
     });
     for (const p of mockProject.patterns) {
       p.tracks.push({
@@ -778,6 +816,18 @@ export const dawBridge = {
       ch.muted = muted;
       ch.solo = solo;
     }
+  },
+
+  async setChannelRoute(channelId: number, mixerTrack: number | null): Promise<Project> {
+    if (isTauri) return invoke<Project>("set_channel_route", { channelId, mixerTrack });
+    const ch = mockProject.channels.find((c) => c.id === channelId);
+    if (ch) ch.mixer_track = mixerTrack;
+    return structuredClone(mockProject);
+  },
+
+  async setInsertMix(track: number, insert: MixerInsert) {
+    if (isTauri) return invoke<void>("set_insert_mix", { track, ...insert });
+    mockProject.mixer[track - 1] = { ...insert };
   },
 
   async setChannelParam(channelId: number, paramId: number, value: number) {

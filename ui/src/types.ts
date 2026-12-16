@@ -34,7 +34,18 @@ export interface Channel {
   muted: boolean;
   solo: boolean;
   param_values: [number, number][];
+  /** Mixer insert this channel feeds (1-based); null goes straight to master. */
+  mixer_track: number | null;
 }
+
+export interface MixerInsert {
+  volume: number;
+  pan: number;
+  muted: boolean;
+  solo: boolean;
+}
+
+export const MIXER_INSERTS = 16;
 
 export interface Project {
   name: string;
@@ -47,6 +58,7 @@ export interface Project {
   active_pattern: number;
   next_channel_id: number;
   next_note_id: number;
+  mixer: MixerInsert[];
 }
 
 export interface ParamInfo {
@@ -87,6 +99,8 @@ export interface Telemetry {
   sample_rate: number;
   scope: number[];
   channel_peaks: [number, number][];
+  /** Peaks of mixer inserts 1..MIXER_INSERTS, in order. */
+  insert_peaks: number[];
 }
 
 export interface InitialState {

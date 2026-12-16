@@ -1311,6 +1311,52 @@ button {
   color: var(--accent-hi);
 }
 
+.rack-track-num {
+  cursor: ns-resize;
+  user-select: none;
+  outline: none;
+  overflow: hidden;
+}
+
+.rack-track-num:hover,
+.rack-track-num:focus-visible {
+  border-color: var(--line-hi);
+  background: var(--bg-2);
+}
+
+.rack-track-num.dragging {
+  border-color: var(--accent);
+  color: var(--accent-hi);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.rack-track-num.unrouted {
+  color: var(--text-dim);
+  border-style: dashed;
+}
+
+.rack-track-val {
+  display: inline-block;
+  animation: track-tick var(--fast) var(--ease);
+}
+
+@keyframes track-tick {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+input.rack-track-num.editing {
+  padding: 0;
+  text-align: center;
+  cursor: text;
+  color: var(--text-hi);
+  border-color: var(--accent);
+  background: var(--bg-0);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
 .channel-pill {
   position: relative;
   display: flex;
@@ -1969,13 +2015,19 @@ button {
   width: 76px;
 }
 
+/* Inserts with nothing routed in stay usable, just quieter */
 .mixer-strip.empty-insert {
-  opacity: 0.35;
-  cursor: default;
+  opacity: 0.55;
+  transition: opacity var(--med) var(--ease);
 }
 
-.mixer-strip.empty-insert:hover {
-  border-color: var(--line);
+.mixer-strip.empty-insert:hover,
+.mixer-strip.empty-insert.selected {
+  opacity: 0.9;
+}
+
+.mixer-strip.empty-insert .strip-name {
+  color: var(--text-dim);
 }
 
 .mixer-strip.is-muted .strip-fader-area,

@@ -9,6 +9,7 @@ import { RightBrowser } from "./components/RightBrowser";
 import { TopMenuBar } from "./components/TopMenuBar";
 import type {
   BrowserNode,
+  MixerInsert,
   PianoNote,
   PluginDescriptor,
   Project,
@@ -52,6 +53,7 @@ const EMPTY_TELEMETRY: Telemetry = {
   sample_rate: 44100,
   scope: [],
   channel_peaks: [],
+  insert_peaks: [],
 };
 
 export const App: React.FC = () => {
@@ -288,6 +290,27 @@ export const App: React.FC = () => {
         : p
     );
     void dawBridge.setChannelMix(channelId, volume, pan, muted, solo);
+  };
+
+  const handleSetChannelRoute = (channelId: number, mixerTrack: number | null) => {
+    setProject((p) =>
+      p
+        ? {
+            ...p,
+            channels: p.channels.map((c) => (c.id === channelId ? { ...c, mixer_track: mixerTrack } : c)),
+          }
+        : p
+    );
+    const name = project?.channels.find((c) => c.id === channelId)?.name ?? "Channel";
+    setHintText(mixerTrack == null ? `${name} → master (no mixer track)` : `${name} → mixer track ${mixerTrack}`);
+    dawBridge.setChannelRoute(channelId, mixerTrack).catch((err) => setHintText(String(err)));
+  };
+
+  const handleSetInsertMix = (track: number, insert: MixerInsert) => {
+    setProject((p) =>
+      p ? { ...p, mixer: p.mixer.map((ins, i) => (i === track - 1 ? insert : ins)) } : p
+    );
+    void dawBridge.setInsertMix(track, insert);
   };
 
   const handleSetChannelParam = (channelId: number, paramId: number, value: number) => {
@@ -530,6 +553,7 @@ export const App: React.FC = () => {
                     }}
                     onToggleStep={handleToggleStep}
                     onSetChannelMix={handleSetChannelMix}
+                    onSetChannelRoute={handleSetChannelRoute}
                     onAddChannel={handleAddChannel}
                     onRemoveChannel={handleRemoveChannel}
                     onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
@@ -584,6 +608,7 @@ export const App: React.FC = () => {
                 }}
                 onToggleStep={handleToggleStep}
                 onSetChannelMix={handleSetChannelMix}
+                onSetChannelRoute={handleSetChannelRoute}
                 onAddChannel={handleAddChannel}
                 onRemoveChannel={handleRemoveChannel}
                 onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
@@ -614,11 +639,13 @@ export const App: React.FC = () => {
               <div className="workspace-mixer-area">
                 <MixerView
                   channels={project.channels}
+                  mixer={project.mixer}
                   masterVolume={project.master_volume}
                   selectedChannelId={selectedChannelId}
                   telemetryRef={telemetryRef}
                   onSelectChannel={setSelectedChannelId}
-                  onSetChannelMix={handleSetChannelMix}
+                  onSetInsertMix={handleSetInsertMix}
+                  onSetChannelRoute={handleSetChannelRoute}
                   onMasterVolumeChange={handleMasterVolumeChange}
                   onSetHint={setHintText}
                 />

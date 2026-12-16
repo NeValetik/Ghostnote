@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Plus, Music, ChevronLeft, ChevronRight, Copy } from "lucide-react";
+import { MIXER_INSERTS } from "../types";
 import type { Channel, Pattern, PluginDescriptor, Telemetry } from "../types";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
 
@@ -22,6 +23,7 @@ interface ChannelRackProps {
     muted: boolean,
     solo: boolean
   ) => void;
+  onSetChannelRoute: (channelId: number, mixerTrack: number | null) => void;
   onAddChannel: (pluginId: string) => void;
   onRemoveChannel: (channelId: number) => void;
   onFillSteps: (channelId: number, everyN: number) => void;
@@ -33,6 +35,147 @@ interface ChannelRackProps {
   onAuditionChannel: (channelId: number) => void;
   onSetHint: (text: string) => void;
 }
+
+const firstFreeTrack = (channels: Channel[]): number | null => {
+  for (let t = 1; t <= MIXER_INSERTS; t++) {
+    if (!channels.some((c) => c.mixer_track === t)) return t;
+  }
+  return null;
+};
+
+const clampTrack = (t: number) => Math.max(1, Math.min(MIXER_INSERTS, Math.round(t)));
+
+/**
+ * Mixer track a channel feeds. Click to type a number (empty = unroute), drag up/down or
+ * scroll to step through tracks, Delete/Backspace while hovered to unroute.
+ */
+const TrackNumber: React.FC<{
+  value: number | null;
+  channelName: string;
+  onChange: (track: number | null) => void;
+  onSetHint: (text: string) => void;
+}> = ({ value, channelName, onChange, onSetHint }) => {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const elRef = useRef<HTMLSpanElement>(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  // Native non-passive wheel so the rack doesn't scroll while stepping tracks.
+  useEffect(() => {
+    const el = elRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const cur = valueRef.current ?? 0;
+      const next = clampTrack(cur + (e.deltaY < 0 ? 1 : -1));
+      if (next !== cur) onChangeRef.current(next);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [editing]);
+
+  const startEdit = () => {
+    setDraft(value == null ? "" : String(value));
+    setEditing(true);
+  };
+
+  const commit = () => {
+    setEditing(false);
+    const txt = draft.trim();
+    if (txt === "" || txt === "-" || txt === "0") {
+      if (value != null) onChange(null);
+      return;
+    }
+    const n = Number(txt);
+    if (!Number.isFinite(n)) return;
+    const t = clampTrack(n);
+    if (t !== value) onChange(t);
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLSpanElement>) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const startY = e.clientY;
+    const start = value ?? 0;
+    let moved = false;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      const dy = startY - ev.clientY;
+      if (!moved && Math.abs(dy) < 4) return;
+      if (!moved) setDragging(true);
+      moved = true;
+      const next = clampTrack(start + Math.trunc(dy / 7));
+      if (next !== valueRef.current) onChangeRef.current(next);
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      setDragging(false);
+      if (!moved) startEdit();
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+
+  if (editing) {
+    return (
+      <input
+        className="rack-track-num editing"
+        autoFocus
+        value={draft}
+        inputMode="numeric"
+        maxLength={2}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setDraft(e.target.value.replace(/[^0-9-]/g, ""))}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") e.currentTarget.blur();
+          else if (e.key === "Escape") setEditing(false);
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+      />
+    );
+  }
+
+  const label = value == null ? "Not routed — goes straight to master" : `Mixer track ${value}`;
+  return (
+    <span
+      ref={elRef}
+      tabIndex={0}
+      className={`rack-track-num ${value == null ? "unrouted" : ""} ${dragging ? "dragging" : ""}`}
+      title={`${label}\nClick to type · drag or scroll to change · Delete to unroute`}
+      onPointerDown={onPointerDown}
+      onPointerEnter={() => onSetHint(`${channelName}: ${label} — click to type, drag or scroll to change, Delete to unroute`)}
+      onKeyDown={(e) => {
+        if (e.key === "Delete" || e.key === "Backspace") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (value != null) onChange(null);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          startEdit();
+        } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          e.preventDefault();
+          e.stopPropagation();
+          const next = clampTrack((value ?? 0) + (e.key === "ArrowUp" ? 1 : -1));
+          if (next !== value) onChange(next);
+        }
+      }}
+    >
+      <span className="rack-track-val" key={value ?? "none"}>
+        {value ?? "–"}
+      </span>
+    </span>
+  );
+};
 
 export const ChannelRack: React.FC<ChannelRackProps> = ({
   channels,
@@ -47,6 +190,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onOpenPianoRoll,
   onToggleStep,
   onSetChannelMix,
+  onSetChannelRoute,
   onAddChannel,
   onRemoveChannel,
   onFillSteps,
@@ -238,9 +382,12 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                   onHint={(h) => onSetHint(h || `${ch.name} volume`)}
                 />
 
-                <span className="rack-track-num" title={`Mixer track ${idx + 1}`}>
-                  {idx + 1}
-                </span>
+                <TrackNumber
+                  value={ch.mixer_track}
+                  channelName={ch.name}
+                  onChange={(t) => onSetChannelRoute(ch.id, t)}
+                  onSetHint={onSetHint}
+                />
 
                 <button
                   className={`channel-pill ${isSelected ? "selected" : ""}`}
@@ -361,6 +508,21 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
           <button onClick={ctxRun(() => onFillSteps(ctxMenu.channelId, 8))}>Fill every 8 steps</button>
           <div className="menu-sep" />
           <button onClick={ctxRun(() => onClearChannelSteps(ctxMenu.channelId))}>Clear steps</button>
+          <div className="menu-sep" />
+          <button
+            onClick={ctxRun(() => {
+              const free = firstFreeTrack(channels);
+              if (free != null) onSetChannelRoute(ctxMenu.channelId, free);
+              else onSetHint("All mixer tracks are in use");
+            })}
+          >
+            Route to free mixer track
+          </button>
+          {channels.find((c) => c.id === ctxMenu.channelId)?.mixer_track != null && (
+            <button onClick={ctxRun(() => onSetChannelRoute(ctxMenu.channelId, null))}>
+              Unroute (send to master)
+            </button>
+          )}
           {channels.length > 1 && (
             <button className="danger" onClick={ctxRun(() => onRemoveChannel(ctxMenu.channelId))}>
               Delete channel

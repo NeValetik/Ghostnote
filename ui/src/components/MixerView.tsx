@@ -1,26 +1,22 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { Channel, Telemetry } from "../types";
+import { MIXER_INSERTS } from "../types";
+import type { Channel, MixerInsert, Telemetry } from "../types";
 import { Fader } from "./Fader";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
 
 interface MixerViewProps {
   channels: Channel[];
+  mixer: MixerInsert[];
   masterVolume: number;
   selectedChannelId: number;
   telemetryRef: React.MutableRefObject<Telemetry>;
   onSelectChannel: (id: number) => void;
-  onSetChannelMix: (
-    channelId: number,
-    volume: number,
-    pan: number,
-    muted: boolean,
-    solo: boolean
-  ) => void;
+  onSetInsertMix: (track: number, insert: MixerInsert) => void;
+  onSetChannelRoute: (channelId: number, mixerTrack: number | null) => void;
   onMasterVolumeChange: (vol: number) => void;
   onSetHint: (text: string) => void;
 }
 
-const TOTAL_INSERTS = 16;
 const FX_SLOTS = 8;
 const EQ_W = 140;
 const EQ_H = 62;
@@ -64,6 +60,7 @@ interface StripProps {
   onPan: (p: number) => void;
   onToggleMute?: () => void;
   onToggleSolo?: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
   onSetHint: (text: string) => void;
 }
 
@@ -84,6 +81,7 @@ const ChannelStrip: React.FC<StripProps> = ({
   onPan,
   onToggleMute,
   onToggleSolo,
+  onContextMenu,
   onSetHint,
 }) => (
   <div
@@ -91,6 +89,7 @@ const ChannelStrip: React.FC<StripProps> = ({
       empty ? "empty-insert" : ""
     } ${muted ? "is-muted" : ""}`}
     onClick={onSelect}
+    onContextMenu={onContextMenu}
   >
     <div className="strip-num">{index}</div>
 
@@ -115,7 +114,6 @@ const ChannelStrip: React.FC<StripProps> = ({
         <>
           <button
             className={`ms-btn mute ${muted ? "on" : ""}`}
-            disabled={empty}
             title="Mute"
             onClick={(e) => {
               e.stopPropagation();
@@ -126,7 +124,6 @@ const ChannelStrip: React.FC<StripProps> = ({
           </button>
           <button
             className={`ms-btn solo ${solo ? "on" : ""}`}
-            disabled={empty}
             title="Solo"
             onClick={(e) => {
               e.stopPropagation();
@@ -152,7 +149,6 @@ const ChannelStrip: React.FC<StripProps> = ({
         max={FADER_MAX}
         defaultValue={master ? 0.85 : 0.82}
         accentCap={master}
-        disabled={empty}
         label={name}
         onChange={onVolume}
         onHint={onSetHint}
@@ -172,7 +168,7 @@ const ChannelStrip: React.FC<StripProps> = ({
       </div>
     </div>
 
-    <div className="strip-db">{empty ? "" : formatDb(volume)}</div>
+    <div className="strip-db">{formatDb(volume)}</div>
     <div className="strip-name" title={name}>
       {name}
     </div>
@@ -181,11 +177,13 @@ const ChannelStrip: React.FC<StripProps> = ({
 
 export const MixerView: React.FC<MixerViewProps> = ({
   channels,
+  mixer,
   masterVolume,
   selectedChannelId,
   telemetryRef,
   onSelectChannel,
-  onSetChannelMix,
+  onSetInsertMix,
+  onSetChannelRoute,
   onMasterVolumeChange,
   onSetHint,
 }) => {
@@ -193,6 +191,32 @@ export const MixerView: React.FC<MixerViewProps> = ({
   const eqCanvasRef = useRef<HTMLCanvasElement>(null);
   const eqDrawnRef = useRef<[number, number, number]>([0, 0, 0]);
   const [selectedMaster, setSelectedMaster] = useState(true);
+  const [selectedInsert, setSelectedInsert] = useState<number | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; track: number } | null>(null);
+
+  // Follow the rack: selecting a channel highlights the insert it feeds.
+  const selectedCh = channels.find((c) => c.id === selectedChannelId);
+  const selectedTrack = selectedCh?.mixer_track ?? null;
+  useEffect(() => {
+    if (selectedTrack != null) {
+      setSelectedInsert(selectedTrack);
+      setSelectedMaster(false);
+    }
+  }, [selectedChannelId, selectedTrack]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", close);
+    };
+  }, [ctxMenu]);
   const [eqBands, setEqBands] = useState<[number, number, number]>([0, 0, 0]);
   const [slotEnabled, setSlotEnabled] = useState<boolean[]>(() =>
     Array.from({ length: FX_SLOTS }, (_, i) => i === FX_SLOTS - 1)
@@ -214,7 +238,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
       const t = telemetryRef.current;
       updateBar("master-l", t.peak_left);
       updateBar("master-r", t.peak_right);
-      for (const [id, peak] of t.channel_peaks) updateBar(`ch-${id}`, peak);
+      t.insert_peaks?.forEach((peak, i) => updateBar(`ins-${i + 1}`, peak));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -287,9 +311,13 @@ export const MixerView: React.FC<MixerViewProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [eqBands]);
 
-  const selectedCh = channels.find((c) => c.id === selectedChannelId);
-  const anySolo = channels.some((c) => c.solo);
-  const activeLabel = selectedMaster ? "Master" : selectedCh?.name ?? "Insert";
+  const anyInsertSolo = mixer.some((ins) => ins.solo);
+  const insertName = (track: number) => {
+    const fed = channels.filter((c) => c.mixer_track === track);
+    if (fed.length === 0) return `Insert ${track}`;
+    return fed.length === 1 ? fed[0].name : `${fed[0].name} +${fed.length - 1}`;
+  };
+  const activeLabel = selectedMaster || selectedInsert == null ? "Master" : insertName(selectedInsert);
 
   return (
     <section className="pane mixer-window">
@@ -319,47 +347,40 @@ export const MixerView: React.FC<MixerViewProps> = ({
         />
 
         <div className="mixer-strips-scroll">
-          {Array.from({ length: Math.max(TOTAL_INSERTS, channels.length) }, (_, idx) => {
-            const ch = channels[idx];
-            if (!ch) {
-              return (
-                <ChannelStrip
-                  key={`empty-${idx}`}
-                  index={String(idx + 1)}
-                  name={`Insert ${idx + 1}`}
-                  empty
-                  volume={0.8}
-                  pan={0}
-                  selected={false}
-                  meterKeys={[]}
-                  barRefs={barRefs}
-                  onVolume={() => {}}
-                  onPan={() => {}}
-                  onSetHint={onSetHint}
-                />
-              );
-            }
-            const audible = anySolo ? ch.solo : !ch.muted;
+          {Array.from({ length: MIXER_INSERTS }, (_, idx) => {
+            const track = idx + 1;
+            const ins = mixer[idx] ?? { volume: 1, pan: 0, muted: false, solo: false };
+            const fed = channels.filter((c) => c.mixer_track === track);
+            const audible = anyInsertSolo ? ins.solo : !ins.muted;
+            const set = (patch: Partial<MixerInsert>) => onSetInsertMix(track, { ...ins, ...patch });
             return (
               <ChannelStrip
-                key={ch.id}
-                index={String(idx + 1)}
-                name={ch.name}
-                volume={ch.volume}
-                pan={ch.pan}
+                key={track}
+                index={String(track)}
+                name={insertName(track)}
+                empty={fed.length === 0}
+                volume={ins.volume}
+                pan={ins.pan}
                 muted={!audible}
-                solo={ch.solo}
-                selected={!selectedMaster && ch.id === selectedChannelId}
-                meterKeys={[`ch-${ch.id}`]}
+                solo={ins.solo}
+                selected={!selectedMaster && selectedInsert === track}
+                meterKeys={[`ins-${track}`]}
                 barRefs={barRefs}
                 onSelect={() => {
                   setSelectedMaster(false);
-                  onSelectChannel(ch.id);
+                  setSelectedInsert(track);
+                  if (fed.length > 0 && !fed.some((c) => c.id === selectedChannelId)) {
+                    onSelectChannel(fed[0].id);
+                  }
                 }}
-                onVolume={(vol) => onSetChannelMix(ch.id, vol, ch.pan, ch.muted, ch.solo)}
-                onPan={(pan) => onSetChannelMix(ch.id, ch.volume, pan, ch.muted, ch.solo)}
-                onToggleMute={() => onSetChannelMix(ch.id, ch.volume, ch.pan, !ch.muted, ch.solo)}
-                onToggleSolo={() => onSetChannelMix(ch.id, ch.volume, ch.pan, ch.muted, !ch.solo)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setCtxMenu({ x: e.clientX, y: e.clientY, track });
+                }}
+                onVolume={(volume) => set({ volume })}
+                onPan={(pan) => set({ pan })}
+                onToggleMute={() => set({ muted: !ins.muted })}
+                onToggleSolo={() => set({ solo: !ins.solo })}
                 onSetHint={onSetHint}
               />
             );
@@ -426,6 +447,46 @@ export const MixerView: React.FC<MixerViewProps> = ({
           <div className="fx-out">Out 1–2</div>
         </div>
       </div>
+      {ctxMenu && (
+        <div
+          className="context-menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {selectedCh && selectedCh.mixer_track !== ctxMenu.track && (
+            <button
+              onClick={() => {
+                onSetChannelRoute(selectedCh.id, ctxMenu.track);
+                setCtxMenu(null);
+              }}
+            >
+              Route “{selectedCh.name}” here
+            </button>
+          )}
+          {channels
+            .filter((c) => c.mixer_track === ctxMenu.track)
+            .map((c) => (
+              <button
+                key={c.id}
+                onClick={() => {
+                  onSetChannelRoute(c.id, null);
+                  setCtxMenu(null);
+                }}
+              >
+                Unroute “{c.name}”
+              </button>
+            ))}
+          <div className="menu-sep" />
+          <button
+            onClick={() => {
+              onSetInsertMix(ctxMenu.track, { volume: 1, pan: 0, muted: false, solo: false });
+              setCtxMenu(null);
+            }}
+          >
+            Reset insert {ctxMenu.track}
+          </button>
+        </div>
+      )}
     </section>
   );
 };
