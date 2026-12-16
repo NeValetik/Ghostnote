@@ -2867,3 +2867,436 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
 .channel-pill .plugin-icon {
   margin-right: 6px;
 }
+
+/* --------------------------------------------------------------------------
+   EDITOR TABS — playlist + piano rolls, VS Code style
+   -------------------------------------------------------------------------- */
+.editor-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 30px;
+  flex-shrink: 0;
+  padding: 0 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.editor-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.editor-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  max-width: 180px;
+  flex-shrink: 0;
+  padding: 0 8px 0 10px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 7px 7px 0 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  cursor: pointer;
+  user-select: none;
+  animation: tab-in var(--med) var(--ease);
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
+}
+
+@keyframes tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.editor-tab:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+}
+
+.editor-tab.active {
+  background: var(--bg-1);
+  border-color: var(--line-hi);
+  color: var(--text-hi);
+  /* Sit on the pane's top border, like a folder tab. */
+  margin-bottom: -1px;
+  z-index: 1;
+}
+
+.editor-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 0;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: var(--accent);
+  animation: tab-line var(--med) var(--ease);
+}
+
+@keyframes tab-line {
+  from {
+    transform: scaleX(0.2);
+    opacity: 0;
+  }
+}
+
+/* A preview tab is replaced by the next single click; italic, like VS Code. */
+.editor-tab.preview .editor-tab-name {
+  font-style: italic;
+}
+
+.editor-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 1px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  opacity: 0;
+  transition:
+    opacity var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+
+.editor-tab:hover .editor-tab-close,
+.editor-tab.active .editor-tab-close {
+  opacity: 1;
+}
+
+.editor-tab-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-hi);
+}
+
+.top-right-pane > .pane {
+  border-top-left-radius: 4px;
+}
+
+/* --------------------------------------------------------------------------
+   ARRANGEMENT — pattern repeats, song playhead, ruler seek
+   -------------------------------------------------------------------------- */
+.pl-clip-loop {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed rgba(184, 174, 245, 0.55);
+  pointer-events: none;
+}
+
+.pl-clip-loop::before {
+  /* A small notch at the top so the repeat reads even on dense clips. */
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -3px;
+  border: 3px solid transparent;
+  border-top-color: rgba(184, 174, 245, 0.8);
+}
+
+.pl-clip-cut {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(224, 106, 78, 0.45) 0 2px,
+    transparent 2px 4px
+  );
+}
+
+.pl-playhead-line.hidden {
+  opacity: 0;
+}
+
+.pl-ruler {
+  cursor: pointer;
+}
+
+.pl-ruler:hover .ruler-bar-num {
+  color: var(--text);
+}
+
+/* PAT / SONG */
+.mode-switch {
+  margin-right: 8px;
+}
+
+.mode-switch button {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+/* Channel rack: piano roll button */
+.rack-roll-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  opacity: 0;
+  transition:
+    opacity var(--fast) var(--ease),
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+
+.rack-row:hover .rack-roll-btn,
+.rack-roll-btn.has-notes {
+  opacity: 1;
+}
+
+.rack-roll-btn.has-notes {
+  color: var(--accent-dim);
+}
+
+.rack-roll-btn:hover {
+  background: var(--accent-tint);
+  color: var(--accent-hi);
+}
+
+/* Menus: section labels */
+.menu-label {
+  padding: 6px 10px 2px;
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+/* --------------------------------------------------------------------------
+   MODALS + EXPORT
+   -------------------------------------------------------------------------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 8, 12, 0.55);
+  backdrop-filter: blur(2px);
+  animation: fade-in var(--med) var(--ease);
+}
+
+.modal {
+  width: 420px;
+  max-width: calc(100vw - 40px);
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line-hi);
+  border-radius: 12px;
+  background: var(--bg-1);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  animation: modal-in var(--slow) var(--ease-spring);
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.modal-title {
+  font-weight: 600;
+  color: var(--text-hi);
+}
+
+.modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.btn-primary,
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    background var(--fast) var(--ease),
+    transform var(--fast) var(--ease),
+    opacity var(--fast) var(--ease);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #15131f;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hi);
+}
+
+.btn-primary:active:not(:disabled),
+.btn-secondary:active {
+  transform: scale(0.97);
+}
+
+.btn-primary:disabled {
+  opacity: 0.4;
+}
+
+.btn-secondary {
+  background: var(--bg-3);
+  color: var(--text);
+}
+
+.btn-secondary:hover {
+  background: var(--bg-4);
+}
+
+.export-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: var(--bg-0);
+}
+
+.export-name {
+  color: var(--text-hi);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.export-ok {
+  color: #9fd8b4;
+}
+
+.export-warn,
+.export-error {
+  color: #e8a08a;
+  font-size: 12px;
+}
+
+.export-error {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(224, 106, 78, 0.1);
+}
+
+.export-row {
+  display: grid;
+  grid-template-columns: 86px 1fr;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.export-label {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.export-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+  gap: 5px;
+}
+
+.export-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11.5px;
+  text-align: left;
+  transition:
+    border-color var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+
+.export-choice:hover {
+  border-color: var(--line-hi);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.export-choice.active {
+  border-color: rgba(154, 140, 236, 0.55);
+  background: var(--accent-tint);
+  color: var(--text-hi);
+}
+
+.export-choice-hint {
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.export-progress {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-0);
+  overflow: hidden;
+}
+
+.export-progress-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent-dim), var(--accent-hi));
+  transition: width 160ms linear;
+}
+
+.export-path {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-sub);
+  word-break: break-all;
+}

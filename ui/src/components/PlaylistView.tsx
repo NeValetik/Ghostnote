@@ -9,7 +9,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import type { Project, Telemetry } from "../types";
+import type { ArrangementClip, Project, Telemetry } from "../types";
 import { PatternShadow } from "./PatternShadow";
 import { beginDrag, useDropTarget } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
@@ -27,9 +27,35 @@ interface PlaylistViewProps {
   project: Project;
   telemetryRef: React.MutableRefObject<Telemetry>;
   onSelectPattern: (idx: number) => void;
-  onSwitchToPianoRoll: () => void;
   onSetHint: (text: string) => void;
+  /** The playlist changed (debounced); the app stores it in the project. */
+  onArrangementChange: (clips: ArrangementClip[], mutedTracks: number[]) => void;
+  /** Ruler click: play the song from this step. */
+  onSeek: (step: number) => void;
 }
+
+const toUi = (c: ArrangementClip): PlaylistClip => ({
+  id: c.id,
+  track: c.track,
+  bar: c.bar,
+  patternIndex: c.pattern,
+  lengthBars: c.length_bars,
+  muted: c.muted,
+});
+const toModel = (c: PlaylistClip): ArrangementClip => ({
+  id: c.id,
+  track: c.track,
+  bar: c.bar,
+  pattern: c.patternIndex,
+  length_bars: c.lengthBars,
+  muted: !!c.muted,
+});
+
+/** Free (Alt) positions keep this resolution, in bars. */
+const FREE_GRID = 1 / 256;
+const freeRound = (bars: number) => Math.round(bars / FREE_GRID) * FREE_GRID;
+/** Bars, shown as "5" or "5.3" for free positions. */
+const fmtBar = (bar: number) => (Number.isInteger(bar) ? `${bar + 1}` : (bar + 1).toFixed(2));
 
 type Tool = "draw" | "paint" | "delete" | "mute" | "slice" | "select";
 
@@ -55,19 +81,38 @@ type Drag =
   | { type: "paint"; track: number }
   | { type: "erase" };
 
+/**
+ * Where the pattern ends inside a clip: a line at every repeat, and a cut mark when the clip
+ * is shorter than its pattern. Makes it obvious where a resize lands.
+ */
+const PatternEnds: React.FC<{ patternBars: number; clipBars: number; barPx: number }> = ({
+  patternBars,
+  clipBars,
+  barPx,
+}) => {
+  if (patternBars <= 0) return null;
+  const marks: number[] = [];
+  for (let at = patternBars; at < clipBars - 1e-6 && marks.length < 256; at += patternBars) marks.push(at);
+  return (
+    <>
+      {marks.map((at) => (
+        <span key={at} className="pl-clip-loop" style={{ left: at * barPx }} />
+      ))}
+      {clipBars < patternBars - 1e-6 && <span className="pl-clip-cut" title="The pattern is cut off here" />}
+    </>
+  );
+};
+
 export const PlaylistView: React.FC<PlaylistViewProps> = ({
   project,
   telemetryRef,
   onSelectPattern,
-  onSwitchToPianoRoll,
   onSetHint,
+  onArrangementChange,
+  onSeek,
 }) => {
-  const [clips, setClips] = useState<PlaylistClip[]>([
-    { id: 1, track: 0, bar: 0, patternIndex: 0, lengthBars: 2 },
-    { id: 2, track: 0, bar: 2, patternIndex: 0, lengthBars: 2 },
-    { id: 3, track: 1, bar: 4, patternIndex: 1, lengthBars: 2 },
-  ]);
-  const [mutedTracks, setMutedTracks] = useState<Set<number>>(new Set());
+  const [clips, setClips] = useState<PlaylistClip[]>(() => project.arrangement.map(toUi));
+  const [mutedTracks, setMutedTracks] = useState<Set<number>>(() => new Set(project.muted_tracks));
   const [tool, setTool] = useState<Tool>("draw");
   const [clipLen, setClipLen] = useState<number | "auto">("auto");
   const [barPx, setBarPx] = useState(44);
@@ -77,10 +122,36 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
   const playheadRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const nextIdRef = useRef(10);
+  const nextIdRef = useRef(Math.max(0, ...project.arrangement.map((c) => c.id)) + 1);
   const dragRef = useRef<Drag | null>(null);
   const clipsRef = useRef(clips);
   clipsRef.current = clips;
+
+  // The project owns the arrangement. Local edits are sent up (debounced); a different
+  // arrangement coming down (e.g. a project was opened) replaces the local one.
+  const syncedRef = useRef(JSON.stringify([project.arrangement, project.muted_tracks]));
+  useEffect(() => {
+    const incoming = JSON.stringify([project.arrangement, project.muted_tracks]);
+    if (incoming === syncedRef.current) return;
+    syncedRef.current = incoming;
+    setClips(project.arrangement.map(toUi));
+    setMutedTracks(new Set(project.muted_tracks));
+    nextIdRef.current = Math.max(nextIdRef.current, ...project.arrangement.map((c) => c.id + 1));
+  }, [project.arrangement, project.muted_tracks]);
+
+  const onChangeRef = useRef(onArrangementChange);
+  onChangeRef.current = onArrangementChange;
+  useEffect(() => {
+    const arrangement = clips.map(toModel);
+    const muted = [...mutedTracks].sort((a, b) => a - b);
+    const outgoing = JSON.stringify([arrangement, muted]);
+    if (outgoing === syncedRef.current) return;
+    const t = window.setTimeout(() => {
+      syncedRef.current = outgoing;
+      onChangeRef.current(arrangement, muted);
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [clips, mutedTracks]);
 
   // Playhead
   useEffect(() => {
@@ -91,7 +162,9 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       if (ph) {
         const barPos = (t.playhead_step / 16) % TOTAL_BARS;
         ph.style.transform = `translateX(${barPos * barPx}px)`;
-        ph.classList.toggle("playing", t.is_playing);
+        ph.classList.toggle("playing", t.is_playing && t.song_mode);
+        // In pattern mode the playhead is a pattern position, not a song one.
+        ph.classList.toggle("hidden", !t.song_mode);
       }
       raf = requestAnimationFrame(tick);
     };
@@ -210,8 +283,11 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     });
   };
 
-  const laneBar = (e: React.PointerEvent, lane: HTMLElement) =>
-    Math.floor((e.clientX - lane.getBoundingClientRect().left) / barPx);
+  /** Bar under the pointer: whole bars, or free with Alt held. */
+  const laneBar = (e: React.PointerEvent, lane: HTMLElement) => {
+    const raw = (e.clientX - lane.getBoundingClientRect().left) / barPx;
+    return e.altKey ? freeRound(raw) : Math.floor(raw);
+  };
 
   // --- Lane (empty space) interactions -------------------------------------
   const onLanePointerDown = (e: React.PointerEvent<HTMLDivElement>, track: number) => {
@@ -219,7 +295,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     const bar = laneBar(e, e.currentTarget);
     if (tool === "draw") {
       if (placeClip(track, bar)) {
-        onSetHint(`Placed ${project.patterns[project.active_pattern]?.name} on track ${track + 1}, bar ${bar + 1}`);
+        onSetHint(`Placed ${project.patterns[project.active_pattern]?.name} on track ${track + 1}, bar ${fmtBar(bar)}`);
       }
     } else if (tool === "paint") {
       placeClip(track, Math.floor(bar / newClipLen) * newClipLen);
@@ -234,6 +310,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const onLanePointerMove = (e: React.PointerEvent<HTMLDivElement>, track: number) => {
     const bar = laneBar(e, e.currentTarget);
     if (!hover || hover.track !== track || hover.bar !== bar) setHover({ track, bar });
+    if (e.altKey && dragRef.current?.type !== "paint") return;
     const drag = dragRef.current;
     if (drag?.type === "paint" && drag.track === track) {
       // Snap painted clips to the clip length so they tile without gaps.
@@ -257,7 +334,9 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     }
     if (tool === "slice") {
       const rect = e.currentTarget.getBoundingClientRect();
-      const cut = Math.round((e.clientX - rect.left) / barPx);
+      const raw = (e.clientX - rect.left) / barPx;
+      // Whole bars from the clip start, or exactly here with Alt.
+      const cut = e.altKey ? freeRound(raw) : Math.round(raw);
       if (cut > 0 && cut < clip.lengthBars) {
         const right: PlaylistClip = {
           ...clip,
@@ -269,7 +348,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           ...prev.map((c) => (c.id === clip.id ? { ...c, lengthBars: cut } : c)),
           right,
         ]);
-        onSetHint(`Sliced at bar ${clip.bar + cut + 1}`);
+        onSetHint(`Sliced at bar ${fmtBar(clip.bar + cut)}`);
       }
       return;
     }
@@ -310,28 +389,28 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const onGridPointerMove = (e: React.PointerEvent) => {
     const drag = dragRef.current;
     if (!drag) return;
+    // Positions snap to whole bars; hold Alt to place freely.
+    const free = e.altKey;
     if (drag.type === "move") {
-      const dBar = Math.round((e.clientX - drag.startX) / barPx);
+      const raw = (e.clientX - drag.startX) / barPx;
       const dTrack = Math.round((e.clientY - drag.startY) / ROW_H);
       setClips((prev) =>
         prev.map((c) => {
           const o = drag.origin.get(c.id);
           if (!o) return c;
+          const bar = free ? freeRound(o.bar + raw) : Math.round(o.bar + raw);
           return {
             ...c,
-            bar: Math.max(0, Math.min(TOTAL_BARS - c.lengthBars, o.bar + dBar)),
+            bar: Math.max(0, Math.min(TOTAL_BARS - c.lengthBars, bar)),
             track: Math.max(0, Math.min(TOTAL_TRACKS - 1, o.track + dTrack)),
           };
         })
       );
     } else if (drag.type === "resize") {
-      const dBar = Math.round((e.clientX - drag.startX) / barPx);
+      const raw = drag.startLen + (e.clientX - drag.startX) / barPx;
+      const len = free ? Math.max(1 / 16, freeRound(raw)) : Math.max(1, Math.round(raw));
       setClips((prev) =>
-        prev.map((c) =>
-          c.id === drag.clipId
-            ? { ...c, lengthBars: Math.max(1, Math.min(TOTAL_BARS - c.bar, drag.startLen + dBar)) }
-            : c
-        )
+        prev.map((c) => (c.id === drag.clipId ? { ...c, lengthBars: Math.min(TOTAL_BARS - c.bar, len) } : c))
       );
     }
   };
@@ -422,14 +501,6 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           </button>
         </div>
 
-        <div className="pane-controls">
-          <div className="seg">
-            <button className="active">Playlist</button>
-            <button onClick={onSwitchToPianoRoll} title="Piano roll (F7)">
-              Piano roll
-            </button>
-          </div>
-        </div>
       </div>
 
       <div className="playlist-body">
@@ -466,7 +537,19 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           style={{ "--bar": `${barPx}px` } as React.CSSProperties}
         >
           <div className="pl-content" style={{ width: HEADER_W + gridW }}>
-            <div className="pl-ruler">
+            <div
+              className="pl-ruler"
+              title="Click to play the song from here · Alt for an exact spot"
+              onPointerDown={(e) => {
+                const first = e.currentTarget.querySelector(".ruler-bar-num") as HTMLElement | null;
+                if (!first || e.button !== 0) return;
+                const raw = (e.clientX - first.getBoundingClientRect().left) / barPx;
+                if (raw < 0) return;
+                const bar = e.altKey ? freeRound(raw) : Math.floor(raw);
+                onSeek(bar * 16);
+                onSetHint(`Song position: bar ${fmtBar(bar)}`);
+              }}
+            >
               <div className="pl-corner" />
               {Array.from({ length: TOTAL_BARS }, (_, bar) => (
                 <div
@@ -537,9 +620,16 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                               e.preventDefault();
                               removeClip(clip.id);
                             }}
-                            title={`${pat?.name ?? "Pattern"} · right-click to delete`}
+                            title={`${pat?.name ?? "Pattern"} · bar ${fmtBar(clip.bar)} · right-click to delete · Alt+drag to place freely`}
                           >
                             <div className="pl-clip-head">{pat?.name ?? "Pattern"}</div>
+                            {pat && (
+                              <PatternEnds
+                                patternBars={pat.num_steps / 16}
+                                clipBars={clip.lengthBars}
+                                barPx={barPx}
+                              />
+                            )}
                             {pat && (
                               <PatternShadow
                                 pattern={pat}

@@ -8,6 +8,9 @@ import { PlaylistView } from "./components/PlaylistView";
 import { RightBrowser } from "./components/RightBrowser";
 import { TopMenuBar } from "./components/TopMenuBar";
 import type {
+  ArrangementClip,
+  Channel,
+  ExportFormat,
   BrowserNode,
   MixerInsert,
   PianoNote,
@@ -17,6 +20,8 @@ import type {
   WorkspaceView,
 } from "./types";
 import { PaneFocusContext, type PaneId } from "./paneFocus";
+import { EditorTabStrip, useEditorTabs } from "./components/EditorTabs";
+import { ExportDialog } from "./components/ExportDialog";
 
 const QWERTY_KEY_MAP: Record<string, number> = {
   KeyZ: 0,
@@ -46,9 +51,12 @@ const QWERTY_KEY_MAP: Record<string, number> = {
   KeyI: 24,
 };
 
+const NO_CHANNELS: Channel[] = [];
+
 const EMPTY_TELEMETRY: Telemetry = {
   playhead_step: 0,
   is_playing: false,
+  song_mode: false,
   peak_left: 0,
   peak_right: 0,
   sample_rate: 44100,
@@ -69,7 +77,11 @@ export const App: React.FC = () => {
   const [hintText, setHintText] = useState("");
 
   const [view, setView] = useState<WorkspaceView>("studio");
-  const [rightPaneMode, setRightPaneMode] = useState<"playlist" | "roll">("playlist");
+  const [songMode, setSongMode] = useState(false);
+  const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
+  // The main pane's tabs: the playlist, and piano rolls (VS Code-style preview / pinned).
+  const editors = useEditorTabs(project?.channels ?? NO_CHANNELS, setSelectedChannelId);
+  const rightPaneMode = editors.active === "playlist" ? "playlist" : "roll";
   const [showBrowser, setShowBrowser] = useState(true);
   const [browserSide, setBrowserSide] = useState<"left" | "right">("left");
   const [showMixer, setShowMixer] = useState(true);
@@ -124,6 +136,12 @@ export const App: React.FC = () => {
     void dawBridge.stopPlayback();
   }, []);
 
+  /** Song mode plays the arrangement; pattern mode loops the current pattern. */
+  const handleSetSongMode = useCallback((song: boolean) => {
+    setSongMode(song);
+    void dawBridge.setSongMode(song);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -143,7 +161,7 @@ export const App: React.FC = () => {
       if (e.code === "F5") {
         e.preventDefault();
         setView("studio");
-        setRightPaneMode("playlist");
+        editors.showPlaylist();
         return;
       }
       if (e.code === "F6") {
@@ -154,7 +172,13 @@ export const App: React.FC = () => {
       if (e.code === "F7") {
         e.preventDefault();
         setView("studio");
-        setRightPaneMode((m) => (m === "roll" ? "playlist" : "roll"));
+        if (editors.active === "playlist") editors.openRoll(selectedChannelId);
+        else editors.showPlaylist();
+        return;
+      }
+      if (e.code === "KeyL" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handleSetSongMode(!songMode);
         return;
       }
       if (e.code === "F9") {
@@ -220,7 +244,17 @@ export const App: React.FC = () => {
       window.removeEventListener("keyup", onKeyUp);
       stopPluginKeys();
     };
-  }, [handleTogglePlay, qwertyEnabled, qwertyOctave, selectedChannelId]);
+  }, [
+    handleTogglePlay,
+    handleSetSongMode,
+    songMode,
+    editors.active,
+    editors.openRoll,
+    editors.showPlaylist,
+    qwertyEnabled,
+    qwertyOctave,
+    selectedChannelId,
+  ]);
 
   if (!project) {
     return (
@@ -440,7 +474,26 @@ export const App: React.FC = () => {
     void dawBridge.toggleStep(channelId, stepIdx, active);
   };
 
+  const handleArrangementChange = (arrangement: ArrangementClip[], mutedTracks: number[]) => {
+    setProject((p) => (p ? { ...p, arrangement, muted_tracks: mutedTracks } : p));
+    void dawBridge.setArrangement(arrangement, mutedTracks).catch((err) => setHintText(String(err)));
+  };
+
+  /** Ruler click: play the song from there (switching to song mode). */
+  const handleSeek = (step: number) => {
+    if (!songMode) handleSetSongMode(true);
+    void dawBridge.setPosition(step);
+  };
+
+  /** Selecting a channel; a piano-roll preview tab follows the selection. */
+  const selectChannel = (id: number) => {
+    setSelectedChannelId(id);
+    editors.followSelection(id);
+  };
+
   const handleUpdateNotes = (channelId: number, notes: PianoNote[]) => {
+    // Editing in a preview tab keeps it, as in VS Code.
+    editors.pin(channelId);
     setProject((p) => {
       if (!p) return p;
       const patterns = p.patterns.map((pat, pi) => {
@@ -543,7 +596,7 @@ export const App: React.FC = () => {
       onToggleDockSide={() => setBrowserSide((s) => (s === "left" ? "right" : "left"))}
       onAddChannel={handleAddChannel}
       onAddSampleChannel={handleAddSampleChannel}
-      onSelectChannel={setSelectedChannelId}
+      onSelectChannel={selectChannel}
       onSelectPattern={handleSelectPattern}
       onRescanPlugins={handleRescanPlugins}
       onAddSampleFolder={handleAddSampleFolder}
@@ -587,13 +640,16 @@ export const App: React.FC = () => {
         onRescanPlugins={handleRescanPlugins}
         onSetView={(next) => {
           setView(next);
-          if (next === "roll") setRightPaneMode("roll");
         }}
         editorMode={view === "rack" ? null : view === "roll" ? "roll" : rightPaneMode}
         onSetEditorMode={(mode) => {
           setView("studio");
-          setRightPaneMode(mode);
+          if (mode === "playlist") editors.showPlaylist();
+          else editors.openRoll(selectedChannelId);
         }}
+        onExport={setExportFormat}
+        songMode={songMode}
+        onSetSongMode={handleSetSongMode}
         onToggleBrowser={() => setShowBrowser((v) => !v)}
         onToggleMixer={() => setShowMixer((v) => !v)}
         onToggleDeviceRack={() => setShowDeviceRack((v) => !v)}
@@ -624,11 +680,9 @@ export const App: React.FC = () => {
                     vstPlugins={discoveredVst}
                     selectedChannelId={selectedChannelId}
                     telemetryRef={telemetryRef}
-                    onSelectChannel={setSelectedChannelId}
-                    onOpenPianoRoll={(id) => {
-                      setSelectedChannelId(id);
-                      setRightPaneMode("roll");
-                    }}
+                    onSelectChannel={selectChannel}
+                    onOpenPianoRoll={(id) => editors.openRoll(id, true)}
+                    onPreviewPianoRoll={(id) => editors.openRoll(id)}
                     onToggleStep={handleToggleStep}
                     onSetChannelMix={handleSetChannelMix}
                     onSetChannelRoute={handleSetChannelRoute}
@@ -648,17 +702,27 @@ export const App: React.FC = () => {
                 <div className="v-split-divider" onPointerDown={startHorizontalResize} />
 
                 <div className="top-right-pane">
-                  {rightPaneMode === "playlist" ? (
+                  <EditorTabStrip
+                    tabs={editors.tabs}
+                    active={editors.active}
+                    channels={project.channels}
+                    onActivate={editors.activate}
+                    onPin={editors.pin}
+                    onClose={editors.close}
+                  />
+                  {editors.active === "playlist" ? (
                     <PlaylistView
                       project={project}
                       telemetryRef={telemetryRef}
                       onSelectPattern={handleSelectPattern}
-                      onSwitchToPianoRoll={() => setRightPaneMode("roll")}
                       onSetHint={setHintText}
+                      onArrangementChange={handleArrangementChange}
+                      onSeek={handleSeek}
                     />
                   ) : (
                     <PianoRoll
-                      channel={selectedChannel}
+                      key={editors.active}
+                      channel={project.channels.find((c) => c.id === editors.active)}
                       pattern={activePattern}
                       nextNoteId={project.next_note_id}
                       telemetryRef={telemetryRef}
@@ -667,7 +731,6 @@ export const App: React.FC = () => {
                         void dawBridge.previewNoteOn(id, pitch, vel)
                       }
                       onPreviewNoteOff={(id, pitch) => void dawBridge.previewNoteOff(id, pitch)}
-                      onSwitchToPlaylist={() => setRightPaneMode("playlist")}
                       onSetHint={setHintText}
                     />
                   )}
@@ -683,8 +746,12 @@ export const App: React.FC = () => {
                 vstPlugins={discoveredVst}
                 selectedChannelId={selectedChannelId}
                 telemetryRef={telemetryRef}
-                onSelectChannel={setSelectedChannelId}
+                onSelectChannel={selectChannel}
                 onOpenPianoRoll={(id) => {
+                  setSelectedChannelId(id);
+                  setView("roll");
+                }}
+                onPreviewPianoRoll={(id) => {
                   setSelectedChannelId(id);
                   setView("roll");
                 }}
@@ -728,7 +795,7 @@ export const App: React.FC = () => {
                   masterVolume={project.master_volume}
                   selectedChannelId={selectedChannelId}
                   telemetryRef={telemetryRef}
-                  onSelectChannel={setSelectedChannelId}
+                  onSelectChannel={selectChannel}
                   onSetInsertMix={handleSetInsertMix}
                   onSetChannelRoute={handleSetChannelRoute}
                   onMasterVolumeChange={handleMasterVolumeChange}
@@ -765,6 +832,15 @@ export const App: React.FC = () => {
           </span>
         </div>
       </footer>
+      {exportFormat && (
+        <ExportDialog
+          project={project}
+          initialFormat={exportFormat}
+          sampleRate={sampleRate}
+          onClose={() => setExportFormat(null)}
+          onSetHint={setHintText}
+        />
+      )}
     </div>
     </PaneFocusContext.Provider>
   );

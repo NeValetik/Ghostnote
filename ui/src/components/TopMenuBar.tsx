@@ -13,7 +13,7 @@ import {
   Timer,
   SlidersHorizontal,
 } from "lucide-react";
-import type { PluginDescriptor, Project, Telemetry, WorkspaceView } from "../types";
+import type { ExportFormat, PluginDescriptor, Project, Telemetry, WorkspaceView } from "../types";
 import { Knob } from "./Knob";
 import { WindowControls } from "./WindowControls";
 
@@ -40,6 +40,11 @@ interface TopMenuBarProps {
   onLoadStarter: () => void;
   onOpenProject: () => void;
   onSaveProject: () => void;
+  /** Opens the export dialog with this format chosen. */
+  onExport: (format: ExportFormat) => void;
+  /** Song mode plays the arrangement; pattern mode loops the current pattern. */
+  songMode: boolean;
+  onSetSongMode: (song: boolean) => void;
   onRescanPlugins: () => void;
   onSetView: (view: WorkspaceView) => void;
   /** Which editor fills the main pane: the arrangement or the piano roll. */
@@ -79,6 +84,9 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onLoadStarter,
   onOpenProject,
   onSaveProject,
+  onExport,
+  songMode,
+  onSetSongMode,
   onRescanPlugins,
   onSetView,
   editorMode,
@@ -226,6 +234,16 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             <button onClick={run(onSaveProject)}>
               <span>Save as…</span>
             </button>
+            <div className="menu-sep" />
+            <div className="menu-label">Export song</div>
+            <button onClick={run(() => onExport("wav"))}>
+              <span>As WAV…</span>
+              <span className="menu-meta">lossless</span>
+            </button>
+            <button onClick={run(() => onExport("mp3"))}>
+              <span>As MP3…</span>
+              <span className="menu-meta">128–320 kbps</span>
+            </button>
           </>
         );
       case "edit":
@@ -326,6 +344,15 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
       </div>
 
       <div className="tb-center">
+        <div className="seg mode-switch" title="Play the current pattern or the whole song (L)">
+          <button className={!songMode ? "active" : ""} onClick={() => onSetSongMode(false)}>
+            PAT
+          </button>
+          <button className={songMode ? "active" : ""} onClick={() => onSetSongMode(true)}>
+            SONG
+          </button>
+        </div>
+
         <div className="transport">
           <button
             className={`tr-btn play ${isPlaying ? "active" : ""}`}

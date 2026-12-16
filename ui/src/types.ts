@@ -64,6 +64,31 @@ export interface Project {
   next_channel_id: number;
   next_note_id: number;
   mixer: MixerInsert[];
+  /** The song: patterns placed on the playlist. */
+  arrangement: ArrangementClip[];
+  /** Muted playlist tracks (0-based). */
+  muted_tracks: number[];
+}
+
+/** A pattern on the playlist. `bar` and `length_bars` are fractional when placed freely. */
+export interface ArrangementClip {
+  id: number;
+  track: number;
+  bar: number;
+  pattern: number;
+  length_bars: number;
+  muted: boolean;
+}
+
+export type ExportFormat = "wav" | "mp3";
+
+export interface ExportOptions {
+  format: ExportFormat;
+  /** WAV: 16, 24, or 32 (float). */
+  bits?: number;
+  /** MP3 bitrate in kbps. */
+  kbps?: number;
+  sample_rate?: number;
 }
 
 export interface ParamInfo {
@@ -99,6 +124,8 @@ export interface BrowserNode {
 export interface Telemetry {
   playhead_step: number;
   is_playing: boolean;
+  /** Playing the arrangement; playhead_step is then a song position. */
+  song_mode: boolean;
   peak_left: number;
   peak_right: number;
   sample_rate: number;

@@ -2,7 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { MIXER_INSERTS, SAMPLER_ID } from "./types";
 import type {
+  ArrangementClip,
   BrowserNode,
+  ExportOptions,
   InitialState,
   MixerInsert,
   PianoNote,
@@ -473,6 +475,12 @@ function normalizeMockProject(p: Project): Project {
       if (c.mixer_track == null && i < MIXER_INSERTS) c.mixer_track = i + 1;
     });
   }
+  p.arrangement = p.arrangement?.length ? p.arrangement : [
+    { id: 1, track: 0, bar: 0, pattern: 0, length_bars: 2, muted: false },
+    { id: 2, track: 0, bar: 2, pattern: 0, length_bars: 2, muted: false },
+    { id: 3, track: 1, bar: 4, pattern: 1, length_bars: 2, muted: false },
+  ];
+  p.muted_tracks = p.muted_tracks ?? [];
   p.mixer = p.mixer ?? [];
   while (p.mixer.length < MIXER_INSERTS) p.mixer.push({ volume: 1, pan: 0, muted: false, solo: false });
   for (const c of p.channels) {
@@ -500,6 +508,8 @@ function makeStarterMockProject(): Project {
     next_channel_id: 7,
     next_note_id: 20,
     mixer: [],
+    arrangement: [],
+    muted_tracks: [],
     channels: [
       {
         id: 1,
@@ -625,6 +635,13 @@ function makeStarterMockProject(): Project {
 
 let mockProject = makeStarterMockProject();
 let mockPlaying = false;
+let mockSongMode = false;
+/** Song length in steps: the end of the last audible clip. */
+function mockSongLength(): number {
+  return mockProject.arrangement
+    .filter((c) => !c.muted && !mockProject.muted_tracks.includes(c.track))
+    .reduce((m, c) => Math.max(m, (c.bar + c.length_bars) * 16), 0);
+}
 let mockPlayhead = 0;
 let mockLastStep = -1;
 
@@ -717,20 +734,37 @@ export const dawBridge = {
       const now = performance.now();
       const dt = (now - lastTime) / 1000;
       lastTime = now;
-      const pat = mockProject.patterns[mockProject.active_pattern] ?? mockProject.patterns[0];
-      const numSteps = pat?.num_steps ?? 16;
+      let pat = mockProject.patterns[mockProject.active_pattern] ?? mockProject.patterns[0];
+      let numSteps = pat?.num_steps ?? 16;
+      let localStep: number | null = null;
+      if (mockSongMode) {
+        numSteps = mockSongLength();
+      }
 
-      if (mockPlaying) {
+      if (mockPlaying && numSteps > 0) {
         const stepsPerSec = (mockProject.bpm / 60) * 4;
         mockPlayhead = (mockPlayhead + dt * stepsPerSec) % numSteps;
         const curStep = Math.floor(mockPlayhead);
+        if (mockSongMode) {
+          // The clip under the playhead decides which pattern (and step) sounds.
+          const bar = mockPlayhead / 16;
+          const clip = mockProject.arrangement.find(
+            (c) => !c.muted && !mockProject.muted_tracks.includes(c.track) && bar >= c.bar && bar < c.bar + c.length_bars
+          );
+          if (clip) {
+            pat = mockProject.patterns[clip.pattern];
+            localStep = Math.floor((mockPlayhead - clip.bar * 16) % (pat?.num_steps ?? 16));
+          }
+        } else {
+          localStep = curStep;
+        }
         if (curStep !== mockLastStep) {
           mockLastStep = curStep;
           for (const ch of mockProject.channels) {
-            if (ch.muted) continue;
+            if (ch.muted || localStep === null || !pat) continue;
             const tr = pat.tracks.find((t) => t.channel_id === ch.id);
-            if (tr?.steps[curStep]?.active) {
-              auditionSynthPreview(ch.name, tr.steps[curStep].note);
+            if (tr?.steps[localStep]?.active) {
+              auditionSynthPreview(ch.name, tr.steps[localStep].note);
             }
           }
         }
@@ -747,6 +781,7 @@ export const dawBridge = {
       cb({
         playhead_step: mockPlayhead,
         is_playing: mockPlaying,
+        song_mode: mockSongMode,
         peak_left: level,
         peak_right: level * 0.94,
         sample_rate: 48000,
@@ -763,6 +798,59 @@ export const dawBridge = {
       });
     }, 24);
     return () => window.clearInterval(timer);
+  },
+
+  /** Stores the playlist; in song mode the engine plays it. */
+  async setArrangement(arrangement: ArrangementClip[], mutedTracks: number[]) {
+    if (isTauri) return invoke<void>("set_arrangement", { arrangement, mutedTracks });
+    mockProject.arrangement = arrangement;
+    mockProject.muted_tracks = mutedTracks;
+  },
+
+  async setSongMode(song: boolean) {
+    if (isTauri) return invoke<void>("set_song_mode", { song });
+    if (song !== mockSongMode) mockPlayhead = 0;
+    mockSongMode = song;
+  },
+
+  /** Moves the playhead, in steps (a song position in song mode). */
+  async setPosition(step: number) {
+    if (isTauri) return invoke<void>("set_position", { step });
+    const len = mockSongMode ? mockSongLength() : 16;
+    mockPlayhead = len > 0 ? Math.max(0, step) % len : 0;
+    mockLastStep = -1;
+  },
+
+  /** Asks where to save, then renders in the background. Resolves to the path, or null if cancelled. */
+  async exportSong(options: ExportOptions): Promise<string | null> {
+    if (isTauri) return invoke<string | null>("export_song", { options });
+    throw new Error("Export runs in the desktop app (npm run tauri:dev), not the browser preview");
+  },
+
+  async cancelExport() {
+    if (isTauri) return invoke<void>("cancel_export");
+  },
+
+  /** Export progress (0..1), then done or failed. */
+  onExportEvents(handlers: {
+    progress: (p: number) => void;
+    done: (r: { path: string; seconds: number }) => void;
+    failed: (error: string) => void;
+  }): () => void {
+    if (!isTauri) return () => {};
+    const stops: UnlistenFn[] = [];
+    let active = true;
+    const add = <T,>(name: string, cb: (payload: T) => void) =>
+      void listen<T>(name, (ev) => {
+        if (active) cb(ev.payload);
+      }).then((fn) => (active ? stops.push(fn) : fn()));
+    add<number>("export-progress", handlers.progress);
+    add<{ path: string; seconds: number }>("export-done", handlers.done);
+    add<string>("export-failed", handlers.failed);
+    return () => {
+      active = false;
+      stops.forEach((fn) => fn());
+    };
   },
 
   async setPlaying(playing: boolean) {

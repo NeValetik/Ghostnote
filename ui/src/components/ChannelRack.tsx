@@ -19,7 +19,10 @@ interface ChannelRackProps {
   selectedChannelId: number;
   telemetryRef: React.MutableRefObject<Telemetry>;
   onSelectChannel: (id: number) => void;
+  /** Opens the channel's piano roll and keeps its tab (double-click). */
   onOpenPianoRoll: (id: number) => void;
+  /** Opens the channel's piano roll in a preview tab (single click). */
+  onPreviewPianoRoll: (id: number) => void;
   onToggleStep: (channelId: number, stepIdx: number, active: boolean) => void;
   onSetChannelMix: (
     channelId: number,
@@ -197,6 +200,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   telemetryRef,
   onSelectChannel,
   onOpenPianoRoll,
+  onPreviewPianoRoll,
   onToggleStep,
   onSetChannelMix,
   onSetChannelRoute,
@@ -492,11 +496,21 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                   </div>
                 </button>
 
+                <button
+                  className={`rack-roll-btn ${notes.length > 0 ? "has-notes" : ""}`}
+                  onClick={() => onPreviewPianoRoll(ch.id)}
+                  onDoubleClick={() => onOpenPianoRoll(ch.id)}
+                  title="Piano roll — click to preview, double-click to keep the tab"
+                >
+                  <Music size={11} />
+                </button>
+
                 {showMiniPiano ? (
                   <div
                     className="mini-piano-strip"
-                    onClick={() => onOpenPianoRoll(ch.id)}
-                    title="Open in piano roll"
+                    onClick={() => onPreviewPianoRoll(ch.id)}
+                    onDoubleClick={() => onOpenPianoRoll(ch.id)}
+                    title="Open in piano roll (double-click keeps the tab)"
                   >
                     {notes.map((n) => {
                       const leftPct = (n.start_step / pattern.num_steps) * 100;
