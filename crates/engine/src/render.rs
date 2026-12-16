@@ -26,6 +26,11 @@ pub struct RenderChannel {
     pub plugin: Box<dyn PluginInstance>,
 }
 
+/// One active effect instance for offline rendering on a mixer insert or Master bus.
+pub struct RenderFxSlot {
+    pub plugin: Box<dyn PluginInstance>,
+}
+
 pub struct RenderedAudio {
     pub left: Vec<f32>,
     pub right: Vec<f32>,
@@ -127,10 +132,24 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
     out
 }
 
-/// Renders the arrangement. `progress` gets 0..1 and returns `false` to cancel.
+/// Renders the arrangement without mixer FX (convenience wrapper for tests).
 pub fn render_song(
     project: &Project,
     channels: &mut [RenderChannel],
+    sample_rate: f32,
+    progress: impl FnMut(f32) -> bool,
+) -> Result<RenderedAudio, String> {
+    let mut no_ins: Vec<Vec<RenderFxSlot>> = Vec::new();
+    let mut no_master: Vec<RenderFxSlot> = Vec::new();
+    render_song_with_fx(project, channels, &mut no_ins, &mut no_master, sample_rate, progress)
+}
+
+/// Renders the arrangement including stacked insert & master effects. `progress` gets 0..1 and returns `false` to cancel.
+pub fn render_song_with_fx(
+    project: &Project,
+    channels: &mut [RenderChannel],
+    insert_fx: &mut [Vec<RenderFxSlot>],
+    master_fx: &mut [RenderFxSlot],
     sample_rate: f32,
     mut progress: impl FnMut(f32) -> bool,
 ) -> Result<RenderedAudio, String> {
@@ -155,6 +174,14 @@ pub fn render_song(
 
     for ch in channels.iter_mut() {
         ch.plugin.reset(sample_rate);
+    }
+    for bus in insert_fx.iter_mut() {
+        for fx in bus.iter_mut() {
+            fx.plugin.reset(sample_rate);
+        }
+    }
+    for fx in master_fx.iter_mut() {
+        fx.plugin.reset(sample_rate);
     }
 
     let host = DspfHostInfo {
@@ -240,8 +267,18 @@ pub fn render_song(
         for b in 0..MIXER_INSERTS {
             let Some(ins) = project.mixer.get(b) else { continue };
             let audible = if any_insert_solo { ins.solo } else { !ins.muted };
-            if !bus_used[b] || !audible {
+            let has_fx = insert_fx.get(b).is_some_and(|v| !v.is_empty());
+            if (!bus_used[b] && !has_fx) || !audible {
                 continue;
+            }
+            if !bus_used[b] {
+                bus_l[b][..frames].fill(0.0);
+                bus_r[b][..frames].fill(0.0);
+            }
+            if let Some(slots) = insert_fx.get_mut(b) {
+                for fx in slots.iter_mut() {
+                    fx.plugin.process(&mut bus_l[b][..frames], &mut bus_r[b][..frames], &[], &host);
+                }
             }
             let gain_l = ((1.0 - ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
             let gain_r = ((1.0 + ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
@@ -249,6 +286,10 @@ pub fn render_song(
                 mix_l[i] += bus_l[b][i] * gain_l;
                 mix_r[i] += bus_r[b][i] * gain_r;
             }
+        }
+
+        for fx in master_fx.iter_mut() {
+            fx.plugin.process(&mut mix_l[..frames], &mut mix_r[..frames], &[], &host);
         }
 
         for i in 0..frames {

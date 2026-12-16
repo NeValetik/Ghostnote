@@ -6,9 +6,13 @@ pub mod render;
 
 pub use audio::{
     AudioChannelInit, AudioEngine, AudioTelemetry, EngineCommand, PluginGarbage, SCOPE_LEN,
-    output_device_names,
+    SPECTRUM_BINS, output_device_names,
 };
-pub use render::{ExportFormat, RenderChannel, RenderedAudio, SongSchedule, render_song, write_audio};
+pub use render::{
+    ExportFormat, RenderChannel, RenderFxSlot, RenderedAudio, SongSchedule, render_song,
+    render_song_with_fx, write_audio,
+};
 pub use model::{
-    ArrangementClip, Channel, ChannelPattern, MixerInsert, Pattern, PianoNote, Project, StepCell, MIXER_INSERTS,
+    ArrangementClip, Channel, ChannelPattern, EffectSlot, MixerInsert, Pattern, PianoNote, Project,
+    StepCell, FX_SLOTS, MIXER_INSERTS,
 };

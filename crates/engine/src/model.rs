@@ -126,6 +126,37 @@ impl Pattern {
 /// Number of mixer insert tracks (numbered 1..=MIXER_INSERTS).
 pub const MIXER_INSERTS: usize = 16;
 
+/// Number of stacked effect slots on each mixer insert and on Master.
+pub const FX_SLOTS: usize = 8;
+
+fn default_true() -> bool {
+    true
+}
+
+/// One loaded effect in a mixer insert or master FX slot.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EffectSlot {
+    pub plugin_id: String,
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub param_values: Vec<(u32, f32)>,
+    /// File path for external VST2/VST3 effects so saved projects reopen cleanly.
+    #[serde(default)]
+    pub plugin_path: Option<String>,
+}
+
+impl EffectSlot {
+    pub fn set_param_value(&mut self, param_id: u32, value: f32) {
+        if let Some(entry) = self.param_values.iter_mut().find(|(id, _)| *id == param_id) {
+            entry.1 = value;
+        } else {
+            self.param_values.push((param_id, value));
+        }
+    }
+}
+
 /// One mixer insert track: a bus that channels can be routed into.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MixerInsert {
@@ -134,6 +165,9 @@ pub struct MixerInsert {
     pub muted: bool,
     #[serde(default)]
     pub solo: bool,
+    /// Stacked effect slots processed in order 0..FX_SLOTS.
+    #[serde(default)]
+    pub effects: Vec<Option<EffectSlot>>,
 }
 
 impl Default for MixerInsert {
@@ -143,6 +177,7 @@ impl Default for MixerInsert {
             pan: 0.0,
             muted: false,
             solo: false,
+            effects: vec![None; FX_SLOTS],
         }
     }
 }
@@ -218,6 +253,9 @@ pub struct Project {
     /// Mixer insert tracks; older project files have none and get defaults.
     #[serde(default)]
     pub mixer: Vec<MixerInsert>,
+    /// Stacked mastering effect slots on the Master bus (0..FX_SLOTS).
+    #[serde(default)]
+    pub master_effects: Vec<Option<EffectSlot>>,
     /// The song: patterns placed on the playlist.
     #[serde(default = "default_arrangement")]
     pub arrangement: Vec<ArrangementClip>,
@@ -437,6 +475,7 @@ impl Project {
             next_channel_id: 7,
             next_note_id,
             mixer: Vec::new(),
+            master_effects: vec![None; FX_SLOTS],
             arrangement: default_arrangement(),
             muted_tracks: Vec::new(),
         };
@@ -455,6 +494,10 @@ impl Project {
             }
         }
         self.mixer.resize(MIXER_INSERTS, MixerInsert::default());
+        for ins in &mut self.mixer {
+            ins.effects.resize(FX_SLOTS, None);
+        }
+        self.master_effects.resize(FX_SLOTS, None);
         for ch in &mut self.channels {
             if let Some(t) = ch.mixer_track {
                 if t == 0 || t as usize > MIXER_INSERTS {
