@@ -288,7 +288,7 @@ impl AudioState {
                     let limit = if self.song_mode {
                         self.song.length_steps
                     } else {
-                        self.pattern.num_steps as f64
+                        self.pattern.effective_len_steps() as f64
                     };
                     self.playhead_step = if limit > 0.0 { step.max(0.0).rem_euclid(limit) } else { 0.0 };
                     self.telemetry
@@ -323,8 +323,9 @@ impl AudioState {
                 EngineCommand::SetMasterVolume(vol) => self.master_volume = vol.clamp(0.0, 1.5),
                 EngineCommand::SetMetronome(enabled) => self.metronome_enabled = enabled,
                 EngineCommand::UpdatePattern(pat) => {
-                    if !self.song_mode && self.playhead_step >= pat.num_steps as f64 {
-                        self.playhead_step %= pat.num_steps.max(1) as f64;
+                    let eff_steps = pat.effective_len_steps() as f64;
+                    if !self.song_mode && self.playhead_step >= eff_steps {
+                        self.playhead_step %= eff_steps;
                     }
                     self.pattern = pat;
                 }
@@ -520,7 +521,8 @@ impl AudioState {
             ch.events.append(&mut ch.pending_preview);
         }
 
-        let num_steps = self.pattern.num_steps.max(1) as f64;
+        let loop_steps_usize = self.pattern.effective_len_steps();
+        let num_steps = loop_steps_usize as f64;
         let steps_per_sample = (self.bpm as f64 / 60.0) * 4.0 / self.sample_rate as f64;
 
         if self.is_playing && self.song_mode {
@@ -584,7 +586,7 @@ impl AudioState {
             // Metronome on quarter notes (steps 0, 4, 8, 12, ...)
             if self.metronome_enabled {
                 let mut beat_step = 0usize;
-                while beat_step < self.pattern.num_steps {
+                while beat_step < loop_steps_usize {
                     if let Some(offset) = event_sample_offset(
                         beat_step as f64,
                         block_start,

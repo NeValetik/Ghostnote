@@ -88,7 +88,7 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
 
     for clip in audible_clips(project) {
         let pattern = &project.patterns[clip.pattern];
-        let len = pattern.num_steps.max(1) as f64;
+        let len = pattern.effective_len_steps() as f64;
         let start = clip.bar.max(0.0) * STEPS_PER_BAR as f64;
         let end = start + clip.length_bars * STEPS_PER_BAR as f64;
 
