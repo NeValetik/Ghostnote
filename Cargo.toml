@@ -7,6 +7,7 @@ members = [
     "crates/engine",
     "crates/app",
     "crates/example-plugin",
+    "crates/tauri-app",
 ]
 default-members = ["crates/app"]
 

@@ -1,0 +1,20 @@
+[package]
+name = "depeche-tauri"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+dspf-api = { workspace = true }
+dspf-host = { workspace = true }
+plugins-builtin = { workspace = true }
+engine = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rfd = { workspace = true }
+log = { workspace = true }
+env_logger = { workspace = true }
