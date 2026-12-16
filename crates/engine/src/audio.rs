@@ -9,6 +9,7 @@ use dspf_api::{DspfEvent, DspfHostInfo};
 use dspf_host::PluginInstance;
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::render::SongSchedule;
 use crate::model::{MixerInsert, Pattern, MIXER_INSERTS};
 
 pub const SCOPE_LEN: usize = 128;
@@ -18,6 +19,7 @@ const MAX_CHANNEL_METERS: usize = 32;
 pub struct AudioTelemetry {
     playhead_step_bits: AtomicU32,
     is_playing: AtomicBool,
+    song_mode: AtomicBool,
     peak_left_bits: AtomicU32,
     peak_right_bits: AtomicU32,
     sample_rate: AtomicU32,
@@ -32,6 +34,7 @@ impl AudioTelemetry {
         Self {
             playhead_step_bits: AtomicU32::new(0.0_f32.to_bits()),
             is_playing: AtomicBool::new(false),
+            song_mode: AtomicBool::new(false),
             peak_left_bits: AtomicU32::new(0.0_f32.to_bits()),
             peak_right_bits: AtomicU32::new(0.0_f32.to_bits()),
             sample_rate: AtomicU32::new(sample_rate),
@@ -48,6 +51,11 @@ impl AudioTelemetry {
 
     pub fn is_playing(&self) -> bool {
         self.is_playing.load(Ordering::Relaxed)
+    }
+
+    /// Playing the arrangement (playhead is a song position) rather than looping a pattern.
+    pub fn song_mode(&self) -> bool {
+        self.song_mode.load(Ordering::Relaxed)
     }
 
     pub fn peaks(&self) -> (f32, f32) {
@@ -138,6 +146,12 @@ pub enum EngineCommand {
         channel_id: u32,
         note: u8,
     },
+    /// Play the arrangement (true) or loop the current pattern (false).
+    SetSongMode(bool),
+    /// The arrangement's notes, rebuilt whenever patterns or the playlist change.
+    UpdateSong(Arc<SongSchedule>),
+    /// Move the playhead, in steps (a song position in song mode).
+    SetPosition(f64),
 }
 
 struct AudioChannel {
@@ -150,6 +164,8 @@ struct AudioChannel {
     mixer_track: Option<u32>,
     events: Vec<DspfEvent>,
     pending_preview: Vec<DspfEvent>,
+    /// Next event in this channel's song schedule.
+    song_cursor: usize,
 }
 
 struct MetronomeClick {
@@ -201,6 +217,8 @@ struct AudioState {
     is_playing: bool,
     playhead_step: f64,
     pattern: Pattern,
+    song_mode: bool,
+    song: Arc<SongSchedule>,
     channels: Vec<AudioChannel>,
     commands: Consumer<EngineCommand>,
     garbage: Producer<Box<dyn PluginInstance>>,
@@ -222,9 +240,55 @@ impl AudioState {
         }
     }
 
+    /// Points every channel's song cursor at the playhead.
+    fn seek_song(&mut self) {
+        let at = self.playhead_step;
+        for ch in &mut self.channels {
+            ch.song_cursor = self
+                .song
+                .events
+                .get(&ch.channel_id)
+                .map_or(0, |list| SongSchedule::first_at(list, at));
+        }
+    }
+
+    fn release_all(&mut self) {
+        for ch in &mut self.channels {
+            ch.pending_preview.push(DspfEvent::all_notes_off(0));
+        }
+    }
+
     fn drain_commands(&mut self) {
+        let mut reseek = false;
         while let Ok(cmd) = self.commands.pop() {
             match cmd {
+                EngineCommand::SetSongMode(on) => {
+                    if on != self.song_mode {
+                        self.song_mode = on;
+                        self.telemetry.song_mode.store(on, Ordering::Relaxed);
+                        self.playhead_step = 0.0;
+                        self.release_all();
+                        reseek = true;
+                    }
+                }
+                EngineCommand::UpdateSong(song) => {
+                    // The old schedule is freed here; it's small, and rebuilt only on edits.
+                    self.song = song;
+                    reseek = true;
+                }
+                EngineCommand::SetPosition(step) => {
+                    let limit = if self.song_mode {
+                        self.song.length_steps
+                    } else {
+                        self.pattern.num_steps as f64
+                    };
+                    self.playhead_step = if limit > 0.0 { step.max(0.0).rem_euclid(limit) } else { 0.0 };
+                    self.telemetry
+                        .playhead_step_bits
+                        .store((self.playhead_step as f32).to_bits(), Ordering::Relaxed);
+                    self.release_all();
+                    reseek = true;
+                }
                 EngineCommand::SetPlaying(playing) => {
                     if !playing && self.is_playing {
                         for ch in &mut self.channels {
@@ -237,6 +301,7 @@ impl AudioState {
                 EngineCommand::Stop => {
                     self.is_playing = false;
                     self.playhead_step = 0.0;
+                    reseek = true;
                     self.telemetry.is_playing.store(false, Ordering::Relaxed);
                     self.telemetry
                         .playhead_step_bits
@@ -250,12 +315,13 @@ impl AudioState {
                 EngineCommand::SetMasterVolume(vol) => self.master_volume = vol.clamp(0.0, 1.5),
                 EngineCommand::SetMetronome(enabled) => self.metronome_enabled = enabled,
                 EngineCommand::UpdatePattern(pat) => {
-                    if self.playhead_step >= pat.num_steps as f64 {
+                    if !self.song_mode && self.playhead_step >= pat.num_steps as f64 {
                         self.playhead_step %= pat.num_steps.max(1) as f64;
                     }
                     self.pattern = pat;
                 }
                 EngineCommand::AddChannel(init) => {
+                    reseek = true;
                     self.channels.push(AudioChannel {
                         channel_id: init.channel_id,
                         plugin: init.plugin,
@@ -266,6 +332,7 @@ impl AudioState {
                         mixer_track: init.mixer_track,
                         events: Vec::with_capacity(64),
                         pending_preview: Vec::with_capacity(16),
+                        song_cursor: 0,
                     });
                 }
                 EngineCommand::RemoveChannel(id) => {
@@ -275,6 +342,7 @@ impl AudioState {
                     }
                 }
                 EngineCommand::ReplaceAllChannels(list) => {
+                    reseek = true;
                     for ch in std::mem::take(&mut self.channels) {
                         self.discard(ch.plugin);
                     }
@@ -289,6 +357,7 @@ impl AudioState {
                             mixer_track: init.mixer_track,
                             events: Vec::with_capacity(64),
                             pending_preview: Vec::with_capacity(16),
+                            song_cursor: 0,
                         });
                     }
                 }
@@ -356,6 +425,70 @@ impl AudioState {
                 }
             }
         }
+        if reseek {
+            self.seek_song();
+        }
+    }
+
+    /// Queues this block's notes from the arrangement, looping at the end of the song.
+    fn schedule_song(&mut self, frames: usize, steps_per_sample: f64) {
+        let song_len = self.song.length_steps;
+        if song_len <= 0.0 || frames == 0 {
+            return;
+        }
+        let block_start = self.playhead_step.min(song_len);
+        let block_end = block_start + steps_per_sample * frames as f64;
+        let wraps = block_end >= song_len;
+        let first_end = block_end.min(song_len);
+        let wrap_frame = (((song_len - block_start) / steps_per_sample) as usize).min(frames - 1);
+        let last = frames - 1;
+
+        let queue = |list: &[crate::render::NoteEvent],
+                     cursor: &mut usize,
+                     from: f64,
+                     to: f64,
+                     base_frame: usize,
+                     out: &mut Vec<DspfEvent>| {
+            while *cursor < list.len() && list[*cursor].step < to {
+                let ev = list[*cursor];
+                *cursor += 1;
+                if ev.step < from {
+                    continue;
+                }
+                let offset = (base_frame + ((ev.step - from) / steps_per_sample) as usize).min(last) as u32;
+                out.push(if ev.on {
+                    DspfEvent::note_on(offset, ev.note, ev.velocity)
+                } else {
+                    DspfEvent::note_off(offset, ev.note)
+                });
+            }
+        };
+
+        for ch in &mut self.channels {
+            if let Some(list) = self.song.events.get(&ch.channel_id) {
+                queue(list, &mut ch.song_cursor, block_start, first_end, 0, &mut ch.events);
+                if wraps {
+                    ch.events.push(DspfEvent::all_notes_off(wrap_frame as u32));
+                    ch.song_cursor = 0;
+                    queue(list, &mut ch.song_cursor, 0.0, block_end - song_len, wrap_frame, &mut ch.events);
+                }
+            } else if wraps {
+                ch.events.push(DspfEvent::all_notes_off(wrap_frame as u32));
+            }
+            ch.events.sort_by_key(|e| e.sample_offset);
+        }
+
+        if self.metronome_enabled {
+            let first_beat = (block_start / 4.0).ceil() * 4.0;
+            if first_beat < first_end {
+                self.metronome.trigger((first_beat as u64) % 16 == 0);
+            }
+        }
+
+        self.playhead_step = if wraps { (block_end - song_len).min(song_len) } else { block_end };
+        self.telemetry
+            .playhead_step_bits
+            .store((self.playhead_step as f32).to_bits(), Ordering::Relaxed);
     }
 
     fn render_block(&mut self, frames: usize) {
@@ -382,7 +515,9 @@ impl AudioState {
         let num_steps = self.pattern.num_steps.max(1) as f64;
         let steps_per_sample = (self.bpm as f64 / 60.0) * 4.0 / self.sample_rate as f64;
 
-        if self.is_playing {
+        if self.is_playing && self.song_mode {
+            self.schedule_song(frames, steps_per_sample);
+        } else if self.is_playing {
             let block_start = self.playhead_step;
             let block_len = steps_per_sample * frames as f64;
             let block_end = block_start + block_len;
@@ -581,7 +716,7 @@ impl AudioState {
 }
 
 #[inline]
-fn soft_limit(x: f32) -> f32 {
+pub(crate) fn soft_limit(x: f32) -> f32 {
     if x.abs() <= 0.9 {
         x
     } else {
@@ -681,6 +816,8 @@ impl AudioEngine {
             is_playing: false,
             playhead_step: 0.0,
             pattern: initial_pattern,
+            song_mode: false,
+            song: Arc::new(SongSchedule::default()),
             channels: Vec::new(),
             commands: consumer,
             garbage: garbage_tx,

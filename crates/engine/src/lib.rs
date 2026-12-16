@@ -2,10 +2,12 @@
 
 pub mod audio;
 pub mod model;
+pub mod render;
 
 pub use audio::{
     AudioChannelInit, AudioEngine, AudioTelemetry, EngineCommand, PluginGarbage, SCOPE_LEN,
 };
+pub use render::{ExportFormat, RenderChannel, RenderedAudio, SongSchedule, render_song, write_audio};
 pub use model::{
-    Channel, ChannelPattern, MixerInsert, Pattern, PianoNote, Project, StepCell, MIXER_INSERTS,
+    ArrangementClip, Channel, ChannelPattern, MixerInsert, Pattern, PianoNote, Project, StepCell, MIXER_INSERTS,
 };

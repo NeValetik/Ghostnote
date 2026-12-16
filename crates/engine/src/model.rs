@@ -167,6 +167,21 @@ impl Channel {
     }
 }
 
+/// A pattern placed on the playlist: plays `pattern` from `bar` for `length_bars`, looping the
+/// pattern if the clip is longer than it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArrangementClip {
+    pub id: u32,
+    /// Playlist track (0-based); only used for layout and track mutes.
+    pub track: u32,
+    /// Start, in bars from the song start. Fractional when placed freely (Alt+drag).
+    pub bar: f64,
+    pub pattern: usize,
+    pub length_bars: f64,
+    #[serde(default)]
+    pub muted: bool,
+}
+
 /// Root project document (`.dsp` JSON file).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
@@ -183,6 +198,24 @@ pub struct Project {
     /// Mixer insert tracks; older project files have none and get defaults.
     #[serde(default)]
     pub mixer: Vec<MixerInsert>,
+    /// The song: patterns placed on the playlist.
+    #[serde(default = "default_arrangement")]
+    pub arrangement: Vec<ArrangementClip>,
+    /// Muted playlist tracks (0-based).
+    #[serde(default)]
+    pub muted_tracks: Vec<u32>,
+}
+
+fn default_arrangement() -> Vec<ArrangementClip> {
+    let clip = |id, track, bar, pattern| ArrangementClip {
+        id,
+        track,
+        bar,
+        pattern,
+        length_bars: 2.0,
+        muted: false,
+    };
+    vec![clip(1, 0, 0.0, 0), clip(2, 0, 2.0, 0), clip(3, 1, 4.0, 1)]
 }
 
 impl Project {
@@ -384,6 +417,8 @@ impl Project {
             next_channel_id: 7,
             next_note_id,
             mixer: Vec::new(),
+            arrangement: default_arrangement(),
+            muted_tracks: Vec::new(),
         };
         project.normalize();
         project
