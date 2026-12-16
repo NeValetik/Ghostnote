@@ -35,6 +35,8 @@ interface ChannelRackProps {
   onAddChannel: (pluginId: string, customName?: string) => void;
   onOpenPluginEditor: (channelId: number) => void;
   onAddSampleChannel: (path: string, name?: string) => void;
+  onReplaceChannelSample?: (channelId: number, path: string, name?: string) => void;
+  onReplaceChannelPlugin?: (channelId: number, pluginId: string, name?: string) => void;
   onRemoveChannel: (channelId: number) => void;
   onRemoveChannels: (channelIds: number[]) => void;
   /** Duplicates channels; resolves to the new channels' ids. */
@@ -209,6 +211,8 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onAddChannel,
   onOpenPluginEditor,
   onAddSampleChannel,
+  onReplaceChannelSample,
+  onReplaceChannelPlugin,
   onRemoveChannel,
   onRemoveChannels,
   onDuplicateChannels,
@@ -307,12 +311,38 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pane.focusedRef, selectedChannelId, onRemoveChannels, onDuplicateChannels, onSetHint]);
   const [dropPreview, setDropPreview] = useState<DragPayload | null>(null);
+  const [dropTargetChannelId, setDropTargetChannelId] = useState<number | null>(null);
+  const rowChannelAt = (x: number, y: number): number | null => {
+    const rowEl = document.elementFromPoint(x, y)?.closest("[data-channel-id]") as HTMLElement | null;
+    if (!rowEl) return null;
+    const id = Number(rowEl.dataset.channelId);
+    return Number.isFinite(id) ? id : null;
+  };
   const dropRef = useDropTarget<HTMLElement>({
     accepts: ["plugin", "sample"],
-    onOver: ({ payload }) => setDropPreview((prev) => (prev === payload ? prev : payload)),
-    onLeave: () => setDropPreview(null),
-    onDrop: ({ payload }) => {
+    onOver: ({ payload, clientX, clientY }) => {
+      setDropPreview((prev) => (prev === payload ? prev : payload));
+      const targetId = rowChannelAt(clientX, clientY);
+      setDropTargetChannelId((prev) => (prev === targetId ? prev : targetId));
+    },
+    onLeave: () => {
       setDropPreview(null);
+      setDropTargetChannelId(null);
+    },
+    onDrop: ({ payload, clientX, clientY }) => {
+      const targetId = rowChannelAt(clientX, clientY);
+      setDropPreview(null);
+      setDropTargetChannelId(null);
+      if (targetId !== null) {
+        if (payload.kind === "sample" && onReplaceChannelSample) {
+          onReplaceChannelSample(targetId, payload.path, payload.name);
+          return;
+        }
+        if (payload.kind === "plugin" && onReplaceChannelPlugin) {
+          onReplaceChannelPlugin(targetId, payload.pluginId, payload.name);
+          return;
+        }
+      }
       if (payload.kind === "plugin") onAddChannel(payload.pluginId, payload.name);
       else if (payload.kind === "sample") onAddSampleChannel(payload.path);
     },
@@ -462,7 +492,8 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
             return (
               <div
                 key={ch.id}
-                className={`rack-row ${isSelected ? "selected" : ""} ${marked.has(ch.id) ? "marked" : ""} ${!audible ? "muted-row" : ""}`}
+                data-channel-id={ch.id}
+                className={`rack-row ${isSelected ? "selected" : ""} ${marked.has(ch.id) ? "marked" : ""} ${!audible ? "muted-row" : ""} ${dropTargetChannelId === ch.id ? "drop-replace" : ""}`}
                 style={{ animationDelay: `${Math.min(idx, 12) * 25}ms` }}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -610,7 +641,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
               </div>
             );
           })}
-          {dropPreview && (
+          {dropPreview && dropTargetChannelId === null && (
             <div className="rack-drop-row">
               <span className="rack-drop-plus">+</span>
               {dropPreview.kind === "sample" ? "Add sampler" : "Add"} “{dropPreview.name}”

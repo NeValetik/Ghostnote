@@ -40,6 +40,10 @@ interface PlaylistViewProps {
   onArrangementChange: (clips: ArrangementClip[], mutedTracks: number[]) => void;
   /** Ruler click: play the song from this step. */
   onSeek: (step: number) => void;
+  /** Audio sample dropped directly from Browser Packs onto a track & bar. */
+  onDropSample?: (path: string, name: string, track: number, bar: number) => void;
+  /** Built-in sound/plugin dropped from Browser Packs onto a track & bar. */
+  onDropPlugin?: (pluginId: string, name: string, track: number, bar: number) => void;
 }
 
 const toUi = (c: ArrangementClip): PlaylistClip => ({
@@ -122,6 +126,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   onSetHint,
   onArrangementChange,
   onSeek,
+  onDropSample,
+  onDropPlugin,
 }) => {
   const [clips, setClips] = useState<PlaylistClip[]>(() => project.arrangement.map(toUi));
   const [mutedTracks, setMutedTracks] = useState<Set<number>>(() => new Set(project.muted_tracks));
@@ -227,8 +233,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       ? Math.max(1, Math.ceil(patternLoopSteps(project.patterns[patternIndex]) / 16))
       : clipLen;
 
-  // Patterns dragged from the list (or the browser) land on the bar and track under the pointer.
-  const [dropAt, setDropAt] = useState<{ track: number; bar: number; patternIndex: number } | null>(null);
+  // Patterns or sounds dragged from the picker / browser land on the bar and track under the pointer.
+  const [dropAt, setDropAt] = useState<{ track: number; bar: number; label: string; widthBars: number } | null>(null);
   const cellAt = (x: number, y: number) => {
     const el = document.elementFromPoint(x, y)?.closest("[data-track]") as HTMLElement | null;
     if (!el) return null;
@@ -237,28 +243,47 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     return bar >= 0 && bar < TOTAL_BARS ? { track, bar } : null;
   };
   const dropRef = useDropTarget<HTMLDivElement>({
-    accepts: ["pattern"],
+    accepts: ["pattern", "sample", "plugin"],
     onOver: ({ payload, clientX, clientY }) => {
-      if (payload.kind !== "pattern") return;
       const cell = cellAt(clientX, clientY);
+      if (!cell) {
+        setDropAt(null);
+        return;
+      }
+      const label =
+        payload.kind === "pattern"
+          ? project.patterns[payload.index]?.name ?? payload.name
+          : payload.name.replace(/\.[^.]+$/, "").replace(/_/g, " ");
+      const widthBars = payload.kind === "pattern" ? lenFor(payload.index) : 1;
       setDropAt((prev) =>
-        cell && (prev?.track !== cell.track || prev?.bar !== cell.bar)
-          ? { ...cell, patternIndex: payload.index }
-          : cell
-            ? prev
-            : null
+        prev?.track === cell.track && prev?.bar === cell.bar && prev?.label === label
+          ? prev
+          : { ...cell, label, widthBars }
       );
     },
     onLeave: () => setDropAt(null),
     onDrop: ({ payload, clientX, clientY }) => {
       setDropAt(null);
-      if (payload.kind !== "pattern") return;
       const cell = cellAt(clientX, clientY);
       if (!cell) return;
-      if (placeClip(cell.track, cell.bar, payload.index)) {
-        onSetHint(`Placed ${payload.name} on track ${cell.track + 1}, bar ${cell.bar + 1}`);
-      } else {
-        onSetHint("That spot is taken — drop on empty space");
+      if (payload.kind === "pattern") {
+        if (placeClip(cell.track, cell.bar, payload.index)) {
+          onSetHint(`Placed ${payload.name} on track ${cell.track + 1}, bar ${cell.bar + 1}`);
+        } else {
+          onSetHint("That spot is taken — drop on empty space");
+        }
+      } else if (payload.kind === "sample") {
+        if (clipAt(cell.track, cell.bar)) {
+          onSetHint("That spot is taken — drop on empty space");
+          return;
+        }
+        onDropSample?.(payload.path, payload.name, cell.track, cell.bar);
+      } else if (payload.kind === "plugin") {
+        if (clipAt(cell.track, cell.bar)) {
+          onSetHint("That spot is taken — drop on empty space");
+          return;
+        }
+        onDropPlugin?.(payload.pluginId, payload.name, cell.track, cell.bar);
       }
     },
   });
@@ -530,7 +555,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
             <button
               className={`icon-btn sm ${isExpanded ? "active" : ""}`}
               onClick={onToggleExpand}
-              title={isExpanded ? "Restore split view" : "Expand fullscreen"}
+              title={isExpanded ? "Restore split view (Esc)" : "Expand fullscreen"}
             >
               {isExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
             </button>
@@ -624,10 +649,10 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                           className="pl-ghost pl-drop-ghost"
                           style={{
                             left: dropAt.bar * barPx,
-                            width: Math.min(lenFor(dropAt.patternIndex), TOTAL_BARS - dropAt.bar) * barPx,
+                            width: Math.min(dropAt.widthBars, TOTAL_BARS - dropAt.bar) * barPx,
                           }}
                         >
-                          {project.patterns[dropAt.patternIndex]?.name}
+                          {dropAt.label}
                         </div>
                       )}
                       {showGhost && hover.track === trIdx && (

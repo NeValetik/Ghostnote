@@ -1778,7 +1778,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
               <button
                 className={`icon-btn sm ${isExpanded ? "active" : ""}`}
                 onClick={onToggleExpand}
-                title={isExpanded ? "Restore split view" : "Expand fullscreen"}
+                title={isExpanded ? "Restore split view (Esc)" : "Expand fullscreen"}
               >
                 {isExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
               </button>

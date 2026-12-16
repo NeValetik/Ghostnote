@@ -41,23 +41,14 @@ interface RightBrowserProps {
 
 type BrowserTab = "all" | "sounds" | "plugins" | "project";
 
-interface PresetSound {
-  name: string;
-  category: string;
-  pluginId: string;
-  previewNote: number;
+function firstAudioNode(nodes: BrowserNode[]): BrowserNode | null {
+  for (const node of nodes) {
+    if (node.kind === "audio") return node;
+    const nested = firstAudioNode(node.children);
+    if (nested) return nested;
+  }
+  return null;
 }
-
-const BUILTIN_SOUND_KIT: PresetSound[] = [
-  { name: "808 Kick Punch", category: "Kicks", pluginId: "org.depeche.kick", previewNote: 48 },
-  { name: "Attack Kick 01", category: "Kicks", pluginId: "org.depeche.kick", previewNote: 52 },
-  { name: "Sub Kick Deep", category: "Kicks", pluginId: "org.depeche.kick", previewNote: 43 },
-  { name: "Studio Snare 01", category: "Drums", pluginId: "org.depeche.snare", previewNote: 60 },
-  { name: "Crisp Metal Hat", category: "Drums", pluginId: "org.depeche.hihat", previewNote: 60 },
-  { name: "Wide Studio Clap", category: "Drums", pluginId: "org.depeche.clap", previewNote: 60 },
-  { name: "Depeche Sub Bass", category: "Synths", pluginId: "org.depeche.sub-synth", previewNote: 45 },
-  { name: "Poly Synth Lead", category: "Synths", pluginId: "org.depeche.sub-synth", previewNote: 69 },
-];
 
 export const RightBrowser: React.FC<RightBrowserProps> = ({
   project,
@@ -83,11 +74,18 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
     kind: string;
     path?: string;
     midi?: number;
-  }>({
-    name: "808 Kick Punch",
-    kind: "kick",
-    midi: 48,
+  }>(() => {
+    const first = firstAudioNode(sampleTrees);
+    return first
+      ? { name: first.name, kind: "audio", path: first.path }
+      : { name: "Select a sound", kind: "kick", midi: 48 };
   });
+
+  useEffect(() => {
+    if (activeItem.path) return;
+    const first = firstAudioNode(sampleTrees);
+    if (first) setActiveItem({ name: first.name, kind: "audio", path: first.path });
+  }, [sampleTrees, activeItem.path]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     "packs-builtin": true,
     "plugins-builtin": true,
@@ -182,14 +180,6 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
     showPlayback(auditionSynthPreview(name, midi));
   };
 
-  const filteredBuiltinSounds = useMemo(
-    () =>
-      BUILTIN_SOUND_KIT.filter(
-        (s) => !q || s.name.toLowerCase().includes(q) || s.category.toLowerCase().includes(q)
-      ),
-    [q]
-  );
-
   const filteredPlugins = useMemo(
     () =>
       plugins.filter(
@@ -245,7 +235,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
       return null;
     }
 
-    const isOpen = expanded[node.path] ?? depth < 2;
+    const isOpen = q ? true : (expanded[node.path] ?? depth < 1);
     return (
       <div key={node.path}>
         <div
@@ -319,40 +309,6 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
             </div>
             {expanded["packs-builtin"] && (
               <div className="browser-section-body">
-                {filteredBuiltinSounds.map((sound) => {
-                  const isSel = activeItem.name === sound.name && !activeItem.path;
-                  return (
-                    <div
-                      key={sound.name}
-                      className={`browser-item ${isSel ? "selected" : ""}`}
-                      onPointerDown={(e) =>
-                        beginDrag(e, { kind: "plugin", pluginId: sound.pluginId, name: sound.name })
-                      }
-                      onClick={() => {
-                        setActiveItem({ name: sound.name, kind: sound.category, midi: sound.previewNote });
-                        playSynth(sound.name, sound.previewNote);
-                        onSetHint(`${sound.name} — double-click to add`);
-                      }}
-                      onDoubleClick={() => onAddChannel(sound.pluginId, sound.name)}
-                    >
-                      <WaveThumb
-                        source={{ kind: "synth", name: sound.name, midi: sound.previewNote }}
-                      />
-                      <span className="item-label">{sound.name}</span>
-                      <button
-                        className="item-add-btn"
-                        title="Add to Channel Rack"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onAddChannel(sound.pluginId, sound.name);
-                        }}
-                      >
-                        <Plus size={11} />
-                      </button>
-                    </div>
-                  );
-                })}
-
                 {sampleTrees.map((tree) => renderSampleNode(tree, 0))}
               </div>
             )}
