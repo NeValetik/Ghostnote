@@ -205,6 +205,7 @@ impl DepecheApp {
             solo: false,
             param_values: Vec::new(),
             mixer_track: self.project.free_mixer_track(),
+            sample_path: None,
         };
         if let Some(init) = self.instantiate_for_channel(&ch) {
             self.engine.send(EngineCommand::AddChannel(init));

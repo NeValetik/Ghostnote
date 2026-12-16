@@ -8,3 +8,4 @@ description = "Built-in DSPF instruments for Depeche Studio"
 [dependencies]
 dspf-api.workspace = true
 dspf-host.workspace = true
+symphonia.workspace = true

@@ -142,6 +142,9 @@ pub struct Channel {
     /// Mixer insert this channel feeds (1..=MIXER_INSERTS); `None` goes straight to master.
     #[serde(default)]
     pub mixer_track: Option<u32>,
+    /// Audio file played by sampler channels.
+    #[serde(default)]
+    pub sample_path: Option<String>,
 }
 
 impl Channel {
@@ -194,6 +197,7 @@ impl Project {
                 muted: false,
                 solo: false,
                 mixer_track: None,
+                sample_path: None,
                 param_values: vec![(0, 48.0), (1, 175.0), (2, 260.0), (3, 28.0)],
             },
             Channel {
@@ -206,6 +210,7 @@ impl Project {
                 muted: false,
                 solo: false,
                 mixer_track: None,
+                sample_path: None,
                 param_values: vec![(0, 185.0), (1, 75.0), (2, 165.0), (3, 22.0)],
             },
             Channel {
@@ -218,6 +223,7 @@ impl Project {
                 muted: false,
                 solo: false,
                 mixer_track: None,
+                sample_path: None,
                 param_values: vec![(0, 48.0), (1, 72.0), (2, 48.0)],
             },
             Channel {
@@ -230,6 +236,7 @@ impl Project {
                 muted: false,
                 solo: false,
                 mixer_track: None,
+                sample_path: None,
                 param_values: vec![(0, 175.0), (1, 10.0), (2, 58.0)],
             },
             Channel {
@@ -242,6 +249,7 @@ impl Project {
                 muted: false,
                 solo: false,
                 mixer_track: None,
+                sample_path: None,
                 param_values: vec![
                     (0, 0.0),    // Saw
                     (1, 1100.0), // Cutoff
@@ -263,6 +271,7 @@ impl Project {
                 muted: false,
                 solo: false,
                 mixer_track: None,
+                sample_path: None,
                 param_values: vec![
                     (0, 1.0),    // Square
                     (1, 3600.0), // Cutoff

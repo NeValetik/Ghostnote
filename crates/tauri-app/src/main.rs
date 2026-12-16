@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use dspf_api::DspfCategory;
-use dspf_host::{ParamInfo, PluginRegistry};
+use dspf_host::{ParamInfo, PluginInstance, PluginRegistry};
+use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance};
 use engine::{
     AudioChannelInit, AudioEngine, AudioTelemetry, Channel, EngineCommand, MIXER_INSERTS,
     MixerInsert, Pattern, PianoNote, Project, SCOPE_LEN,
@@ -156,6 +157,8 @@ struct DawState {
     param_cache: HashMap<String, Vec<ParamInfoDto>>,
     sample_folders: Vec<PathBuf>,
     discovered_vst: Vec<PluginDescriptorDto>,
+    /// Decoded audio for sampler channels, by file path.
+    sample_cache: HashMap<String, SampleData>,
 }
 
 struct AppState {
@@ -192,6 +195,7 @@ impl DawState {
             param_cache: HashMap::new(),
             sample_folders,
             discovered_vst,
+            sample_cache: HashMap::new(),
         };
 
         state.sync_all_channels_to_engine();
@@ -208,6 +212,12 @@ impl DawState {
         if let Some(cached) = self.param_cache.get(plugin_id) {
             return cached.clone();
         }
+        if plugin_id == SAMPLER_ID {
+            let params: Vec<ParamInfoDto> =
+                plugins_builtin::sampler_params().iter().map(ParamInfoDto::from).collect();
+            self.param_cache.insert(plugin_id.to_string(), params.clone());
+            return params;
+        }
         let sr = self.engine.sample_rate;
         if let Ok(inst) = self.registry.instantiate(plugin_id, sr) {
             let params: Vec<ParamInfoDto> = inst.params().iter().map(ParamInfoDto::from).collect();
@@ -219,9 +229,33 @@ impl DawState {
         }
     }
 
-    fn instantiate_for_channel(&mut self, ch: &Channel) -> Option<AudioChannelInit> {
+    fn load_sample(&mut self, path: &str) -> Result<SampleData, String> {
+        if let Some(data) = self.sample_cache.get(path) {
+            return Ok(data.clone());
+        }
+        let data = plugins_builtin::decode_file(Path::new(path))?;
+        if self.sample_cache.len() >= 64 {
+            self.sample_cache.clear();
+        }
+        self.sample_cache.insert(path.to_string(), data.clone());
+        Ok(data)
+    }
+
+    /// Creates the audio-side instance for a channel: a sampler, or a plugin from the registry.
+    fn create_instance(&mut self, ch: &Channel) -> Result<Box<dyn PluginInstance>, String> {
         let sr = self.engine.sample_rate;
-        match self.registry.instantiate(&ch.plugin_id, sr) {
+        if ch.plugin_id == SAMPLER_ID {
+            let path = ch.sample_path.as_deref().ok_or("Sampler channel has no sample")?;
+            let data = self.load_sample(path)?;
+            return Ok(Box::new(SamplerInstance::new(data, sr)));
+        }
+        self.registry
+            .instantiate(&ch.plugin_id, sr)
+            .map_err(|e| e.to_string())
+    }
+
+    fn instantiate_for_channel(&mut self, ch: &Channel) -> Option<AudioChannelInit> {
+        match self.create_instance(ch) {
             Ok(mut inst) => {
                 let params: Vec<ParamInfoDto> =
                     inst.params().iter().map(ParamInfoDto::from).collect();
@@ -271,6 +305,7 @@ impl DawState {
     }
 
     fn plugin_descriptors(&mut self) -> Vec<PluginDescriptorDto> {
+        let sampler_params = self.params_for_plugin(SAMPLER_ID);
         let raw: Vec<(String, String, String, String, DspfCategory, bool, Option<PathBuf>)> = self
             .registry
             .list()
@@ -311,6 +346,19 @@ impl DawState {
                     params,
                 }
             })
+            .chain(std::iter::once(PluginDescriptorDto {
+                // Created by dropping an audio file on the rack, not from the instrument list.
+                id: SAMPLER_ID.into(),
+                name: "Sampler".into(),
+                vendor: "Depeche".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                category: "Instrument".into(),
+                format: "builtin".into(),
+                is_external: false,
+                loadable: false,
+                path: None,
+                params: sampler_params,
+            }))
             .collect()
     }
 
@@ -482,6 +530,9 @@ fn add_channel(
     custom_name: Option<String>,
 ) -> Result<Project, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    if plugin_id == SAMPLER_ID {
+        return Err("Drop an audio file on the channel rack to create a sampler".into());
+    }
     let Some(entry) = daw.registry.find(&plugin_id) else {
         return Err(format!(
             "Plugin '{plugin_id}' is not loaded yet (VST2/VST3 audio hosting comes in Phase 2)."
@@ -505,12 +556,62 @@ fn add_channel(
         solo: false,
         param_values,
         mixer_track: daw.project.free_mixer_track(),
+        sample_path: None,
     };
 
     if let Some(init) = daw.instantiate_for_channel(&ch) {
         daw.engine.send(EngineCommand::AddChannel(init));
     }
 
+    daw.project.channels.push(ch);
+    for pat in &mut daw.project.patterns {
+        pat.ensure_track(id);
+    }
+    daw.sync_active_pattern();
+    update_channel_ids(&state, &daw.project);
+    Ok(daw.project.clone())
+}
+
+/// Adds a sampler channel that plays `path` (wav, flac, mp3, ogg or aiff).
+#[tauri::command]
+fn add_sample_channel(
+    state: State<AppState>,
+    path: String,
+    custom_name: Option<String>,
+) -> Result<Project, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    // Decode first so a bad file is reported instead of creating a silent channel.
+    daw.load_sample(&path)?;
+    let name = custom_name.unwrap_or_else(|| {
+        Path::new(&path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().replace('_', " "))
+            .unwrap_or_else(|| "Sample".into())
+    });
+    let id = daw.project.alloc_channel_id();
+    let color = CHANNEL_PALETTE[(id as usize) % CHANNEL_PALETTE.len()];
+    let param_values = daw
+        .params_for_plugin(SAMPLER_ID)
+        .iter()
+        .map(|p| (p.id, p.default_value))
+        .collect();
+    let ch = Channel {
+        id,
+        name,
+        plugin_id: SAMPLER_ID.into(),
+        color,
+        volume: 0.82,
+        pan: 0.0,
+        muted: false,
+        solo: false,
+        param_values,
+        mixer_track: daw.project.free_mixer_track(),
+        sample_path: Some(path),
+    };
+    let init = daw
+        .instantiate_for_channel(&ch)
+        .ok_or("Could not create the sampler")?;
+    daw.engine.send(EngineCommand::AddChannel(init));
     daw.project.channels.push(ch);
     for pat in &mut daw.project.patterns {
         pat.ensure_track(id);
@@ -1156,6 +1257,7 @@ fn main() {
             set_pattern_steps,
             clear_active_pattern,
             add_channel,
+            add_sample_channel,
             remove_channel,
             set_channel_mix,
             set_channel_route,

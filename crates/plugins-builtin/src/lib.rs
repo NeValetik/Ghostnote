@@ -1,9 +1,11 @@
 //! Built-in DSPF instrument catalog for Depeche Studio.
 
 pub mod drums;
+pub mod sampler;
 pub mod sub_synth;
 
 pub use drums::{ClapSynth, HiHatSynth, KickSynth, SnareSynth};
+pub use sampler::{SAMPLER_ID, SampleData, SamplerInstance, decode_file, sampler_params};
 pub use sub_synth::SubSynth;
 
 use dspf_host::PluginRegistry;
