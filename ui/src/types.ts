@@ -24,6 +24,24 @@ export interface Pattern {
   tracks: ChannelPattern[];
 }
 
+/**
+ * Effective playback length of a pattern in 16th-note steps:
+ * at least `pattern.num_steps`, rounded up to full bars (multiples of 16)
+ * when piano-roll notes extend further.
+ */
+export function patternLoopSteps(pattern: Pattern | undefined): number {
+  const base = Math.max(1, pattern?.num_steps ?? 16);
+  if (!pattern) return base;
+  let maxEnd = base;
+  for (const track of pattern.tracks) {
+    for (const note of track.notes) {
+      const end = Math.max(0, note.start_step) + Math.max(0.1, note.duration_steps);
+      if (end > maxEnd) maxEnd = end;
+    }
+  }
+  return maxEnd > base ? Math.max(base, Math.ceil(maxEnd / 16) * 16) : base;
+}
+
 export interface Channel {
   id: number;
   name: string;
