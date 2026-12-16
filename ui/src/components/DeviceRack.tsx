@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import type { Channel, PluginDescriptor } from "../types";
 import { Knob } from "./Knob";
 import { usePaneFocus } from "../paneFocus";
+import { PluginIcon } from "./PluginIcon";
 
 interface DeviceRackProps {
   channel: Channel | undefined;
@@ -52,6 +53,7 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
     <footer className="device-rack" {...pane.paneProps}>
       <div className="device-rack-info">
         <div className="device-rack-title" key={channel.id}>
+          {isVst && plugin && <PluginIcon name={plugin.name} format={plugin.format} size={20} />}
           <span>{channel.name}</span>
           <span className="item-meta">
             {(plugin?.format ?? "builtin").toUpperCase()}

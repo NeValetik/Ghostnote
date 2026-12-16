@@ -621,6 +621,7 @@ export const App: React.FC = () => {
                     channels={project.channels}
                     {...rackPatternProps}
                     plugins={addablePlugins}
+                    vstPlugins={discoveredVst}
                     selectedChannelId={selectedChannelId}
                     telemetryRef={telemetryRef}
                     onSelectChannel={setSelectedChannelId}
@@ -679,6 +680,7 @@ export const App: React.FC = () => {
                 channels={project.channels}
                 {...rackPatternProps}
                 plugins={addablePlugins}
+                vstPlugins={discoveredVst}
                 selectedChannelId={selectedChannelId}
                 telemetryRef={telemetryRef}
                 onSelectChannel={setSelectedChannelId}

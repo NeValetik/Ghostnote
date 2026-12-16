@@ -2814,3 +2814,56 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
     left 90ms var(--ease),
     width 90ms var(--ease);
 }
+
+/* --------------------------------------------------------------------------
+   PLUGIN ICONS — monogram tiles, one muted hue per plugin
+   -------------------------------------------------------------------------- */
+.plugin-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 5px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: hsl(var(--pi-hue) 70% 82%);
+  background: linear-gradient(
+    150deg,
+    hsl(var(--pi-hue) 32% 34% / 0.85),
+    hsl(var(--pi-hue) 30% 22% / 0.85)
+  );
+  box-shadow:
+    inset 0 0 0 1px hsl(var(--pi-hue) 40% 60% / 0.22),
+    0 1px 2px rgba(0, 0, 0, 0.3);
+  user-select: none;
+  transition:
+    transform var(--fast) var(--ease),
+    filter var(--fast) var(--ease);
+}
+
+.browser-item:hover .plugin-icon,
+.channel-pill:hover .plugin-icon {
+  transform: scale(1.08);
+  filter: brightness(1.15);
+}
+
+.plugin-icon-fmt {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg-1);
+  background: var(--accent);
+}
+
+.plugin-icon-fmt.vst2 {
+  background: #c9a66b;
+}
+
+.channel-pill .plugin-icon {
+  margin-right: 6px;
+}

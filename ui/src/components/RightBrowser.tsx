@@ -20,6 +20,7 @@ import { WaveThumb, drawPeaks, sizeCanvas, usePeaks, type WaveSource } from "./W
 import type { BrowserNode, PluginDescriptor, Project } from "../types";
 import { beginDrag } from "../dnd";
 import { usePaneFocus } from "../paneFocus";
+import { PluginIcon } from "./PluginIcon";
 
 interface RightBrowserProps {
   project: Project;
@@ -431,7 +432,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
                         }
                         onDoubleClick={() => onAddChannel(vst.id, vst.name)}
                       >
-                        <span className="item-marker vst" />
+                        <PluginIcon name={vst.name} format={vst.format} size={16} />
                         <span className="item-label">{vst.name}</span>
                         <span className="item-meta">{vst.format.toUpperCase()}</span>
                       </div>

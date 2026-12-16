@@ -5,6 +5,7 @@ import type { Channel, Pattern, PluginDescriptor, Telemetry } from "../types";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
 import { useDropTarget, type DragPayload } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
+import { PluginIcon } from "./PluginIcon";
 
 interface ChannelRackProps {
   channels: Channel[];
@@ -13,6 +14,8 @@ interface ChannelRackProps {
   patternCount: number;
   swing: number;
   plugins: PluginDescriptor[];
+  /** Installed VST plugins, for their names and icons on VST channels. */
+  vstPlugins: PluginDescriptor[];
   selectedChannelId: number;
   telemetryRef: React.MutableRefObject<Telemetry>;
   onSelectChannel: (id: number) => void;
@@ -189,6 +192,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   patternCount,
   swing,
   plugins,
+  vstPlugins,
   selectedChannelId,
   telemetryRef,
   onSelectChannel,
@@ -472,6 +476,10 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                   onDoubleClick={() => onOpenPianoRoll(ch.id)}
                   title={`${ch.name} → mixer track ${idx + 1}`}
                 >
+                  {(() => {
+                    const vst = vstPlugins.find((p) => p.id === ch.plugin_id);
+                    return vst ? <PluginIcon name={vst.name} size={15} /> : null;
+                  })()}
                   <span className="channel-pill-name">{ch.name}</span>
                   <div className="channel-meter-track">
                     <div
