@@ -913,6 +913,14 @@ fn set_channel_param(
     Ok(())
 }
 
+#[derive(Clone, Serialize)]
+struct PluginKeyDto {
+    channel_id: u32,
+    code: &'static str,
+    down: bool,
+    repeat: bool,
+}
+
 /// Opens (or brings to front) the plugin's own editor window for a VST channel.
 #[tauri::command]
 fn open_plugin_editor(
@@ -955,7 +963,7 @@ fn open_plugin_editor(
         let _ = &window;
         0
     };
-    let win = editor.open_editor(&title, owner)?;
+    let win = editor.open_editor(&title, owner, channel_id)?;
     daw.editor_windows.insert(channel_id, win);
     Ok(())
 }
@@ -1382,6 +1390,21 @@ fn main() {
         .manage(app_state)
         .setup(|app| {
             let app_handle = app.handle().clone();
+
+            // Note keys typed while a plugin window has focus play through the app's keyboard
+            // mapping (on that plugin's channel) instead of the plugin's own keyboard.
+            let key_handle = app_handle.clone();
+            vst_host::set_key_forwarder(Box::new(move |channel_id, code, down, repeat| {
+                let _ = key_handle.emit(
+                    "plugin-key",
+                    PluginKeyDto {
+                        channel_id,
+                        code,
+                        down,
+                        repeat,
+                    },
+                );
+            }));
             std::thread::Builder::new()
                 .name("depeche-telemetry-pump".into())
                 .spawn(move || {
