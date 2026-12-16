@@ -904,6 +904,12 @@ export const dawBridge = {
     mockProject.mixer[track - 1] = { ...insert };
   },
 
+  /** Opens the plugin's own editor window (VST channels, desktop app only). */
+  async openPluginEditor(channelId: number): Promise<void> {
+    if (isTauri) return invoke<void>("open_plugin_editor", { channelId });
+    throw new Error("Plugin windows open in the desktop app (npm run tauri:dev), not the browser preview");
+  },
+
   async setChannelParam(channelId: number, paramId: number, value: number) {
     if (isTauri) return invoke<void>("set_channel_param", { channelId, paramId, value });
     const ch = mockProject.channels.find((c) => c.id === channelId);

@@ -26,6 +26,7 @@ interface ChannelRackProps {
   ) => void;
   onSetChannelRoute: (channelId: number, mixerTrack: number | null) => void;
   onAddChannel: (pluginId: string, customName?: string) => void;
+  onOpenPluginEditor: (channelId: number) => void;
   onAddSampleChannel: (path: string, name?: string) => void;
   onRemoveChannel: (channelId: number) => void;
   onFillSteps: (channelId: number, everyN: number) => void;
@@ -194,6 +195,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onSetChannelMix,
   onSetChannelRoute,
   onAddChannel,
+  onOpenPluginEditor,
   onAddSampleChannel,
   onRemoveChannel,
   onFillSteps,
@@ -524,6 +526,12 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
           <button onClick={ctxRun(() => onOpenPianoRoll(ctxMenu.channelId))}>Piano roll</button>
           <div className="menu-sep" />
           <button onClick={ctxRun(() => onFillSteps(ctxMenu.channelId, 2))}>Fill every 2 steps</button>
+          {channels.find((c) => c.id === ctxMenu.channelId)?.plugin_id.startsWith("ext.") && (
+            <>
+              <button onClick={ctxRun(() => onOpenPluginEditor(ctxMenu.channelId))}>Open plugin window</button>
+              <div className="menu-sep" />
+            </>
+          )}
           <button onClick={ctxRun(() => onFillSteps(ctxMenu.channelId, 4))}>Fill every 4 steps</button>
           <button onClick={ctxRun(() => onFillSteps(ctxMenu.channelId, 8))}>Fill every 8 steps</button>
           <div className="menu-sep" />

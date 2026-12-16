@@ -7,6 +7,7 @@ interface DeviceRackProps {
   plugin: PluginDescriptor | undefined;
   onSetParam: (channelId: number, paramId: number, value: number) => void;
   onSetHint: (text: string) => void;
+  onOpenEditor: (channelId: number) => void;
 }
 
 const WAVE_NAMES = ["Saw", "Square", "Triangle", "Sine"];
@@ -16,6 +17,7 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
   plugin,
   onSetParam,
   onSetHint,
+  onOpenEditor,
 }) => {
   const [filter, setFilter] = useState("");
   if (!channel) return null;
@@ -56,6 +58,11 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
         <div className="device-rack-meta">
           {plugin ? `${plugin.name} · ${plugin.vendor}` : channel.plugin_id}
         </div>
+        {isVst && (
+          <button className="open-vst-ui-btn" onClick={() => onOpenEditor(channel.id)}>
+            Open plugin window
+          </button>
+        )}
         {allParams.length > 12 && (
           <input
             className="device-param-search"

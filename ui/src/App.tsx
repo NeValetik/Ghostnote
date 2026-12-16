@@ -253,6 +253,10 @@ export const App: React.FC = () => {
     void dawBridge.setPatternSteps(numSteps).then(setProject);
   };
 
+  const handleOpenPluginEditor = (channelId: number) => {
+    void dawBridge.openPluginEditor(channelId).catch((err) => setHintText(String(err)));
+  };
+
   const handleAddChannel = (pluginId: string, customName?: string) => {
     const isVst = pluginId.startsWith("ext.");
     if (isVst) setHintText(`Loading ${customName ?? "plugin"}…`);
@@ -585,6 +589,7 @@ export const App: React.FC = () => {
                     onSetChannelRoute={handleSetChannelRoute}
                     onAddSampleChannel={handleAddSampleChannel}
                     onAddChannel={handleAddChannel}
+                    onOpenPluginEditor={handleOpenPluginEditor}
                     onRemoveChannel={handleRemoveChannel}
                     onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
                     onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
@@ -641,6 +646,7 @@ export const App: React.FC = () => {
                 onSetChannelRoute={handleSetChannelRoute}
                 onAddSampleChannel={handleAddSampleChannel}
                 onAddChannel={handleAddChannel}
+                onOpenPluginEditor={handleOpenPluginEditor}
                 onRemoveChannel={handleRemoveChannel}
                 onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
                 onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
@@ -689,6 +695,7 @@ export const App: React.FC = () => {
               channel={selectedChannel}
               plugin={selectedPlugin}
               onSetParam={handleSetChannelParam}
+              onOpenEditor={handleOpenPluginEditor}
               onSetHint={setHintText}
             />
           )}
