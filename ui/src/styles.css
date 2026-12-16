@@ -1562,47 +1562,100 @@ button {
   height: 13px;
 }
 
-.playlist-grid-shell {
+/* Toolbar in the arrangement header */
+.pl-toolbar {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 4px;
   flex: 1;
   min-width: 0;
+  margin-left: 6px;
   overflow: hidden;
 }
 
-.playlist-ruler {
-  display: flex;
-  height: 22px;
-  border-bottom: 1px solid var(--line);
-  flex-shrink: 0;
+.pl-tools {
+  display: inline-flex;
+  gap: 1px;
+  padding: 2px;
+  background: var(--bg-0);
+  border-radius: 7px;
 }
 
-.playlist-track-head-spacer {
+.pl-tools .icon-btn.sm {
+  min-width: 24px;
+  height: 22px;
+}
+
+/* Scrolling timeline */
+.pl-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  position: relative;
+}
+
+.pl-scroll.tool-draw .pl-lane,
+.pl-scroll.tool-paint .pl-lane {
+  cursor: copy;
+}
+
+.pl-scroll.tool-delete .pl-lane,
+.pl-scroll.tool-delete .pl-clip {
+  cursor: not-allowed;
+}
+
+.pl-scroll.tool-slice .pl-clip {
+  cursor: col-resize;
+}
+
+.pl-scroll.tool-mute .pl-clip {
+  cursor: pointer;
+}
+
+.pl-scroll.tool-select .pl-clip,
+.pl-scroll.tool-draw .pl-clip,
+.pl-scroll.tool-paint .pl-clip {
+  cursor: grab;
+}
+
+.pl-content {
+  position: relative;
+  min-height: 100%;
+}
+
+.pl-ruler {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  height: 22px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.pl-corner {
+  position: sticky;
+  left: 0;
+  z-index: 5;
   width: 80px;
   flex-shrink: 0;
+  background: var(--bg-1);
   border-right: 1px solid var(--line);
 }
 
-.playlist-bars-ruler {
-  display: grid;
-  grid-template-columns: repeat(16, 1fr);
-  flex: 1;
-}
-
 .ruler-bar-num {
+  flex-shrink: 0;
   font-family: var(--mono);
   font-size: 9.5px;
   color: var(--text-dim);
   padding: 5px 5px;
+  border-left: 1px solid transparent;
+  overflow: hidden;
 }
 
-.ruler-bar-num:nth-child(4n + 1) {
+.ruler-bar-num.major {
   color: var(--text-sub);
-}
-
-.playlist-rows-scroll {
-  flex: 1;
-  overflow-y: auto;
+  border-left-color: var(--line);
 }
 
 .playlist-rows {
@@ -1613,7 +1666,6 @@ button {
 
 .pl-row {
   display: flex;
-  height: 50px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.045);
   transition: opacity var(--med) var(--ease);
 }
@@ -1623,12 +1675,16 @@ button {
 }
 
 .pl-track-header {
+  position: sticky;
+  left: 0;
+  z-index: 3;
   width: 80px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 10px;
+  background: var(--bg-1);
   border-right: 1px solid var(--line);
 }
 
@@ -1637,25 +1693,38 @@ button {
   color: var(--text-sub);
 }
 
+/* Bar lines every bar, stronger every 4 bars, alternate 4-bar shading */
 .pl-lane {
   position: relative;
-  display: grid;
-  grid-template-columns: repeat(16, 1fr);
-  flex: 1;
+  flex-shrink: 0;
+  background-image:
+    repeating-linear-gradient(
+      to right,
+      rgba(255, 255, 255, 0.09) 0 1px,
+      transparent 1px calc(var(--bar) * 4)
+    ),
+    repeating-linear-gradient(
+      to right,
+      rgba(255, 255, 255, 0.04) 0 1px,
+      transparent 1px var(--bar)
+    ),
+    repeating-linear-gradient(
+      to right,
+      transparent 0 calc(var(--bar) * 4),
+      rgba(255, 255, 255, 0.012) calc(var(--bar) * 4) calc(var(--bar) * 8)
+    );
 }
 
-.pl-cell {
-  border-left: 1px solid rgba(255, 255, 255, 0.035);
-  cursor: pointer;
-  transition: background var(--fast) var(--ease);
-}
-
-.pl-cell.bar-start {
-  border-left-color: rgba(255, 255, 255, 0.09);
-}
-
-.pl-cell:hover {
-  background: var(--accent-tint);
+.pl-ghost {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 6px;
+  border: 1px dashed rgba(154, 140, 236, 0.45);
+  background: rgba(154, 140, 236, 0.06);
+  pointer-events: none;
+  animation: fade-in var(--fast) var(--ease);
+  transition: left 80ms var(--ease);
 }
 
 .pl-clip {
@@ -1665,24 +1734,30 @@ button {
   display: flex;
   flex-direction: column;
   border-radius: 6px;
-  background: rgba(148, 134, 232, 0.1);
-  border: 1px solid rgba(148, 134, 232, 0.3);
+  background: rgba(154, 140, 236, 0.12);
+  border: 1px solid rgba(154, 140, 236, 0.32);
   overflow: hidden;
-  cursor: pointer;
   animation: pop-in var(--med) var(--ease-spring);
   transition:
     background var(--med) var(--ease),
     border-color var(--med) var(--ease),
-    transform var(--fast) var(--ease);
+    opacity var(--med) var(--ease),
+    box-shadow var(--med) var(--ease);
 }
 
 .pl-clip:hover {
-  background: rgba(148, 134, 232, 0.18);
-  border-color: rgba(148, 134, 232, 0.55);
+  background: rgba(154, 140, 236, 0.2);
+  border-color: rgba(154, 140, 236, 0.6);
 }
 
-.pl-clip:active {
-  transform: scale(0.98);
+.pl-clip.clip-selected {
+  border-color: var(--accent-hi);
+  box-shadow: 0 0 0 1px var(--accent-hi), 0 0 14px var(--accent-glow);
+}
+
+.pl-clip.clip-muted {
+  opacity: 0.35;
+  filter: saturate(0.2);
 }
 
 .pl-clip-head {
@@ -1694,21 +1769,46 @@ button {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.pl-clip-shadow {
+  pointer-events: none;
+}
+
+.pl-clip-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: ew-resize;
+  transition: background var(--fast) var(--ease);
+}
+
+.pl-clip:hover .pl-clip-resize {
+  background: linear-gradient(to right, transparent, rgba(154, 140, 236, 0.35));
+}
+
+.pl-scroll.tool-delete .pl-clip-resize,
+.pl-scroll.tool-mute .pl-clip-resize,
+.pl-scroll.tool-slice .pl-clip-resize {
+  display: none;
 }
 
 .pl-playhead-overlay {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 80px;
-  right: 0;
   pointer-events: none;
+  z-index: 2;
 }
 
 .pl-playhead-line {
   position: absolute;
   top: 0;
   bottom: 0;
+  left: 0;
   width: 1px;
   background: var(--accent-hi);
   box-shadow: 0 0 8px var(--accent-glow);
