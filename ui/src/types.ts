@@ -121,6 +121,16 @@ export interface BrowserNode {
   children: BrowserNode[];
 }
 
+/** Audio outputs the system offers. */
+export interface AudioOutputs {
+  devices: string[];
+  /** The device picked by name; null follows the system default. */
+  selected: string | null;
+  /** The device audio is going to right now. */
+  current: string;
+  sample_rate: number;
+}
+
 export interface Telemetry {
   playhead_step: number;
   is_playing: boolean;
@@ -129,6 +139,8 @@ export interface Telemetry {
   peak_left: number;
   peak_right: number;
   sample_rate: number;
+  /** The output device in use; changes when Windows switches the default or one is picked. */
+  device_name: string;
   scope: number[];
   channel_peaks: [number, number][];
   /** Peaks of mixer inserts 1..MIXER_INSERTS, in order. */

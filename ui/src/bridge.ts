@@ -1,8 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { MIXER_INSERTS, SAMPLER_ID } from "./types";
+
+const MOCK_DEVICE = "Browser Preview (WebAudio)";
 import type {
   ArrangementClip,
+  AudioOutputs,
   BrowserNode,
   ExportOptions,
   InitialState,
@@ -657,7 +660,7 @@ export const dawBridge = {
       project: structuredClone(mockProject),
       plugins: MOCK_PLUGINS,
       discovered_vst: MOCK_DISCOVERED_VST,
-      device_name: "Browser Preview (WebAudio)",
+      device_name: MOCK_DEVICE,
       sample_rate: 48000,
       plugins_dir: "plugins/",
       sample_trees: [
@@ -785,6 +788,7 @@ export const dawBridge = {
         peak_left: level,
         peak_right: level * 0.94,
         sample_rate: 48000,
+        device_name: MOCK_DEVICE,
         scope,
         channel_peaks: mockProject.channels.map((c) => [
           c.id,
@@ -1010,6 +1014,18 @@ export const dawBridge = {
       }
     }
     return structuredClone(mockProject);
+  },
+
+  /** Output devices, the one picked and the one in use. */
+  async listAudioOutputs(): Promise<AudioOutputs> {
+    if (isTauri) return invoke<AudioOutputs>("list_audio_outputs");
+    return { devices: [MOCK_DEVICE], selected: null, current: MOCK_DEVICE, sample_rate: 48000 };
+  },
+
+  /** Plays through `name`, or with null through the system default (following it). */
+  async setAudioOutput(name: string | null): Promise<AudioOutputs> {
+    if (isTauri) return invoke<AudioOutputs>("set_audio_output", { name });
+    return { devices: [MOCK_DEVICE], selected: name, current: MOCK_DEVICE, sample_rate: 48000 };
   },
 
   async removeChannel(channelId: number): Promise<Project> {

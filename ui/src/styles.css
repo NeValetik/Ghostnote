@@ -3305,3 +3305,112 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
   opacity: 0.35;
   pointer-events: none;
 }
+
+/* --------------------------------------------------------------------------
+   STATUS BAR — audio output picker
+   -------------------------------------------------------------------------- */
+.audio-out {
+  position: relative;
+}
+
+.audio-out-btn {
+  height: 20px;
+  padding: 0 7px;
+  margin-right: -7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+
+.audio-out-btn:hover,
+.audio-out-btn.open {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+
+.audio-out-menu {
+  position: absolute;
+  right: -7px;
+  bottom: calc(100% + 6px);
+  display: flex;
+  flex-direction: column;
+  min-width: 260px;
+  max-width: 380px;
+  padding: 4px;
+  background: rgba(36, 36, 44, 0.97);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line-hi);
+  border-radius: 9px;
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.3);
+  z-index: 150;
+  transform-origin: bottom right;
+  animation: pop-in var(--med) var(--ease);
+}
+
+.audio-out-menu.busy {
+  cursor: progress;
+}
+
+.audio-out-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px 6px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  text-align: left;
+  transition: background var(--fast) var(--ease);
+}
+
+.audio-out-menu button:hover:not(:disabled) {
+  background: var(--bg-3);
+}
+
+.audio-out-menu button.chosen {
+  color: var(--text-hi);
+}
+
+.audio-out-check {
+  display: inline-flex;
+  width: 14px;
+  flex-shrink: 0;
+  color: var(--accent-hi);
+}
+
+.audio-out-name {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audio-out-sub {
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.audio-out-playing {
+  flex-shrink: 0;
+  color: var(--accent-dim);
+}
+
+.audio-out-empty {
+  padding: 6px 9px 6px 28px;
+  font-size: 11px;
+  color: var(--text-dim);
+}

@@ -22,6 +22,7 @@ import type {
 import { PaneFocusContext, type PaneId } from "./paneFocus";
 import { EditorTabStrip, useEditorTabs } from "./components/EditorTabs";
 import { ExportDialog } from "./components/ExportDialog";
+import { AudioOutputMenu, savedAudioOutput } from "./components/AudioOutputMenu";
 
 const QWERTY_KEY_MAP: Record<string, number> = {
   KeyZ: 0,
@@ -60,6 +61,7 @@ const EMPTY_TELEMETRY: Telemetry = {
   peak_left: 0,
   peak_right: 0,
   sample_rate: 44100,
+  device_name: "",
   scope: [],
   channel_peaks: [],
   insert_peaks: [],
@@ -109,6 +111,13 @@ export const App: React.FC = () => {
       setSampleTrees(init.sample_trees);
       setDeviceName(init.device_name);
       setSampleRate(init.sample_rate);
+      // Reopen the output picked last time; if it's gone, the system default stays.
+      const saved = savedAudioOutput();
+      if (saved && isTauri) {
+        void dawBridge
+          .setAudioOutput(saved)
+          .catch(() => setHintText(`"${saved}" isn't connected · playing through the system default`));
+      }
       const bass = init.project.channels.find((c) => c.name.toLowerCase().includes("bass"));
       setSelectedChannelId(bass?.id ?? init.project.channels[0]?.id ?? 1);
       if (!isTauri) setHintText("Browser Preview");
@@ -117,6 +126,14 @@ export const App: React.FC = () => {
     const unsub = dawBridge.subscribeTelemetry((t) => {
       telemetryRef.current = t;
       setIsPlaying((prev) => (prev !== t.is_playing ? t.is_playing : prev));
+      // The output can change under us (Windows default switched, device unplugged).
+      if (t.device_name) {
+        setDeviceName((prev) => {
+          if (prev !== t.device_name && prev !== "Audio") setHintText(`Audio output: ${t.device_name}`);
+          return t.device_name;
+        });
+      }
+      setSampleRate((prev) => (prev !== t.sample_rate ? t.sample_rate : prev));
     });
 
     return () => {
@@ -840,10 +857,12 @@ export const App: React.FC = () => {
         <div className="status-right">
           {qwertyEnabled && <span className="status-item">OCT {qwertyOctave}</span>}
           <span className="status-item">{project.channels.length} CH</span>
-          <span className="status-item">
-            <span className={`status-dot ${isPlaying ? "live" : ""}`} />
-            {deviceName} · {(sampleRate / 1000).toFixed(1)} kHz
-          </span>
+          <AudioOutputMenu
+            deviceName={deviceName}
+            sampleRate={sampleRate}
+            live={isPlaying}
+            onSetHint={setHintText}
+          />
         </div>
       </footer>
       {exportFormat && (
