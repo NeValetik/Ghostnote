@@ -14,7 +14,8 @@ import { useEffect, useRef } from "react";
 export type DragPayload =
   | { kind: "plugin"; pluginId: string; name: string }
   | { kind: "sample"; path: string; name: string }
-  | { kind: "pattern"; index: number; name: string };
+  | { kind: "pattern"; index: number; name: string }
+  | { kind: "fx-slot"; bus: number; slot: number; name: string };
 
 export type DragKind = DragPayload["kind"];
 
@@ -42,6 +43,8 @@ const ICONS: Record<DragKind, string> = {
     '<svg viewBox="0 0 16 16" width="12" height="12"><path d="M1.5 8h1.5M4.5 5v6M7 2.5v11M9.5 5.5v5M12 4v8M14.5 8h-1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
   pattern:
     '<svg viewBox="0 0 16 16" width="12" height="12"><rect x="2" y="3" width="4" height="3" rx="1" fill="currentColor"/><rect x="7" y="7" width="7" height="3" rx="1" fill="currentColor"/><rect x="3" y="11" width="5" height="3" rx="1" fill="currentColor" opacity=".6"/></svg>',
+  "fx-slot":
+    '<svg viewBox="0 0 16 16" width="12" height="12"><circle cx="6" cy="4" r="1.25" fill="currentColor"/><circle cx="10" cy="4" r="1.25" fill="currentColor"/><circle cx="6" cy="8" r="1.25" fill="currentColor"/><circle cx="10" cy="8" r="1.25" fill="currentColor"/><circle cx="6" cy="12" r="1.25" fill="currentColor"/><circle cx="10" cy="12" r="1.25" fill="currentColor"/></svg>',
 };
 
 const findTarget = (x: number, y: number, kind: DragKind) => {

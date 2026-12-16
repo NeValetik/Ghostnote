@@ -60,12 +60,25 @@ export interface Channel {
 
 /** Plugin id of the built-in sampler that plays dropped audio files. */
 export const SAMPLER_ID = "org.depeche.sampler";
+/** Plugin id of the FL-style 7-band Depeche Equalizer. */
+export const DEPECHE_EQ_ID = "org.depeche.fx.depeche_eq";
+
+export const FX_SLOTS = 8;
+
+export interface EffectSlot {
+  plugin_id: string;
+  name: string;
+  enabled: boolean;
+  param_values: [number, number][];
+  plugin_path?: string | null;
+}
 
 export interface MixerInsert {
   volume: number;
   pan: number;
   muted: boolean;
   solo: boolean;
+  effects?: (EffectSlot | null)[];
 }
 
 export const MIXER_INSERTS = 16;
@@ -82,6 +95,8 @@ export interface Project {
   next_channel_id: number;
   next_note_id: number;
   mixer: MixerInsert[];
+  /** Stacked mastering FX slots on the Master bus (0..FX_SLOTS). */
+  master_effects?: (EffectSlot | null)[];
   /** The song: patterns placed on the playlist. */
   arrangement: ArrangementClip[];
   /** Muted playlist tracks (0-based). */
@@ -163,6 +178,8 @@ export interface Telemetry {
   channel_peaks: [number, number][];
   /** Peaks of mixer inserts 1..MIXER_INSERTS, in order. */
   insert_peaks: number[];
+  /** Log-spaced 20 Hz..20 kHz FFT spectrum magnitudes (0..1, -72..0 dB). */
+  spectrum?: number[];
 }
 
 export interface InitialState {

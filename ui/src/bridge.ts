@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { MIXER_INSERTS, SAMPLER_ID, patternLoopSteps } from "./types";
+import { DEPECHE_EQ_ID, MIXER_INSERTS, SAMPLER_ID, patternLoopSteps } from "./types";
 
 const MOCK_DEVICE = "Browser Preview (WebAudio)";
 import type {
@@ -397,6 +397,27 @@ const MOCK_PLUGINS: PluginDescriptor[] = [
       { id: 4, name: "One-shot", unit: "", min: 0, max: 1, default_value: 1 },
     ],
   },
+  {
+    id: DEPECHE_EQ_ID,
+    name: "Depeche Equalizer",
+    vendor: "Depeche Studio",
+    version: "1.0.0",
+    category: "Effect",
+    format: "builtin",
+    is_external: false,
+    loadable: true,
+    path: null,
+    params: [
+      ...[45, 125, 320, 800, 2000, 5500, 12000].flatMap((f, i) => [
+        { id: i * 5 + 0, name: `Band ${i + 1} Freq`, unit: "Hz", min: 20, max: 20000, default_value: f },
+        { id: i * 5 + 1, name: `Band ${i + 1} Gain`, unit: "dB", min: -18, max: 18, default_value: 0 },
+        { id: i * 5 + 2, name: `Band ${i + 1} Q`, unit: "", min: 0.2, max: 12, default_value: i === 0 || i === 6 ? 0.71 : 1.2 },
+        { id: i * 5 + 3, name: `Band ${i + 1} Type`, unit: "", min: 0, max: 7, default_value: i === 0 ? 5 : i === 6 ? 7 : 6 },
+        { id: i * 5 + 4, name: `Band ${i + 1} Order`, unit: "", min: 0, max: 3, default_value: 0 },
+      ]),
+      { id: 35, name: "Main Level", unit: "dB", min: -18, max: 18, default_value: 0 },
+    ],
+  },
 ];
 
 /** Mirrors the default synths from `npm run fetch-plugins`. */
@@ -781,6 +802,15 @@ export const dawBridge = {
           : 0
       );
 
+      const spectrum = Array.from({ length: 64 }, (_, i) => {
+        if (!mockPlaying) return 0;
+        const f = i / 64;
+        const bass = Math.exp(-Math.pow((f - 0.14) * 7, 2)) * level * 0.85;
+        const mid = Math.exp(-Math.pow((f - 0.48) * 5, 2)) * level * 0.52;
+        const hi = Math.exp(-Math.pow((f - 0.82) * 8, 2)) * level * 0.36;
+        return Math.min(1, bass + mid + hi + Math.abs(Math.sin(phase * 0.9 + i * 0.7)) * 0.08 * level);
+      });
+
       cb({
         playhead_step: mockPlayhead,
         is_playing: mockPlaying,
@@ -790,6 +820,7 @@ export const dawBridge = {
         sample_rate: 48000,
         device_name: MOCK_DEVICE,
         scope,
+        spectrum,
         channel_peaks: mockProject.channels.map((c) => [
           c.id,
           mockPlaying && !c.muted ? level * c.volume * 0.9 : 0,
@@ -992,6 +1023,114 @@ export const dawBridge = {
     return structuredClone(mockProject);
   },
 
+  async dropSampleToArrangement(
+    path: string,
+    customName: string | undefined,
+    track: number,
+    bar: number
+  ): Promise<Project> {
+    if (isTauri) return invoke<Project>("drop_sample_to_arrangement", { path, customName, track, bar });
+    const cleanName = (customName ?? path.split(/[\\/]/).pop() ?? "Sample")
+      .replace(/\.[^.]+$/, "")
+      .replace(/_/g, " ");
+    let ch = mockProject.channels.find((c) => c.sample_path === path);
+    if (!ch) {
+      await dawBridge.addSampleChannel(path, cleanName);
+      ch = mockProject.channels[mockProject.channels.length - 1];
+    }
+    let patIdx = mockProject.patterns.findIndex((p) => p.name === cleanName);
+    if (patIdx < 0) {
+      const noteId = mockProject.next_note_id++;
+      mockProject.patterns.push({
+        name: cleanName,
+        num_steps: 16,
+        tracks: mockProject.channels.map((c) => ({
+          channel_id: c.id,
+          steps: Array.from({ length: 16 }, () => ({ active: false, velocity: 0.85, note: 60 })),
+          notes: c.id === ch!.id ? [{ id: noteId, pitch: 60, start_step: 0, duration_steps: 4, velocity: 0.9 }] : [],
+        })),
+      });
+      patIdx = mockProject.patterns.length - 1;
+    }
+    const clipId = Math.max(0, ...mockProject.arrangement.map((c) => c.id)) + 1;
+    mockProject.arrangement.push({
+      id: clipId,
+      track,
+      bar: Math.max(0, bar),
+      pattern: patIdx,
+      length_bars: 1,
+      muted: false,
+    });
+    return structuredClone(mockProject);
+  },
+
+
+  async dropPluginToArrangement(
+    pluginId: string,
+    customName: string | undefined,
+    track: number,
+    bar: number
+  ): Promise<Project> {
+    if (isTauri) return invoke<Project>("drop_plugin_to_arrangement", { pluginId, customName, track, bar });
+    const cleanName = customName ?? pluginId;
+    let ch = mockProject.channels.find((c) => c.plugin_id === pluginId && c.name === cleanName);
+    if (!ch) {
+      await dawBridge.addChannel(pluginId, cleanName);
+      ch = mockProject.channels[mockProject.channels.length - 1];
+    }
+    let patIdx = mockProject.patterns.findIndex((p) => p.name === cleanName);
+    if (patIdx < 0) {
+      const noteId = mockProject.next_note_id++;
+      mockProject.patterns.push({
+        name: cleanName,
+        num_steps: 16,
+        tracks: mockProject.channels.map((c) => ({
+          channel_id: c.id,
+          steps: Array.from({ length: 16 }, () => ({ active: false, velocity: 0.85, note: 60 })),
+          notes: c.id === ch!.id ? [{ id: noteId, pitch: 60, start_step: 0, duration_steps: 4, velocity: 0.9 }] : [],
+        })),
+      });
+      patIdx = mockProject.patterns.length - 1;
+    }
+    const clipId = Math.max(0, ...mockProject.arrangement.map((c) => c.id)) + 1;
+    mockProject.arrangement.push({
+      id: clipId,
+      track,
+      bar: Math.max(0, bar),
+      pattern: patIdx,
+      length_bars: 1,
+      muted: false,
+    });
+    return structuredClone(mockProject);
+  },
+
+  async replaceChannelSample(channelId: number, path: string, customName?: string): Promise<Project> {
+    if (isTauri) return invoke<Project>("replace_channel_sample", { channelId, path, customName });
+    const cleanName = (customName ?? path.split(/[\\/]/).pop() ?? "Sample")
+      .replace(/\.[^.]+$/, "")
+      .replace(/_/g, " ");
+    const ch = mockProject.channels.find((c) => c.id === channelId);
+    if (ch) {
+      ch.name = cleanName;
+      ch.plugin_id = SAMPLER_ID;
+      ch.sample_path = path;
+      ch.param_values = [];
+    }
+    return structuredClone(mockProject);
+  },
+
+  async replaceChannelPlugin(channelId: number, pluginId: string, customName?: string): Promise<Project> {
+    if (isTauri) return invoke<Project>("replace_channel_plugin", { channelId, pluginId, customName });
+    const ch = mockProject.channels.find((c) => c.id === channelId);
+    if (ch) {
+      ch.name = customName ?? pluginId;
+      ch.plugin_id = pluginId;
+      ch.sample_path = null;
+      ch.param_values = [];
+    }
+    return structuredClone(mockProject);
+  },
+
   /** Copies channels (sound, mix, routing, steps and notes); each copy follows its source. */
   async duplicateChannels(channelIds: number[]): Promise<Project> {
     if (isTauri) return invoke<Project>("duplicate_channels", { channelIds });
@@ -1053,8 +1192,74 @@ export const dawBridge = {
   },
 
   async setInsertMix(track: number, insert: MixerInsert) {
-    if (isTauri) return invoke<void>("set_insert_mix", { track, ...insert });
-    mockProject.mixer[track - 1] = { ...insert };
+    if (isTauri) {
+      return invoke<void>("set_insert_mix", {
+        track,
+        volume: insert.volume,
+        pan: insert.pan,
+        muted: insert.muted,
+        solo: insert.solo,
+      });
+    }
+    const prev = mockProject.mixer[track - 1];
+    mockProject.mixer[track - 1] = { ...prev, ...insert };
+  },
+
+  async setFxSlot(bus: number, slot: number, pluginId: string | null, customName?: string): Promise<Project> {
+    if (isTauri) return invoke<Project>("set_fx_slot", { bus, slot, pluginId, customName });
+    const list =
+      bus === 0
+        ? (mockProject.master_effects ??= Array.from({ length: 8 }, () => null))
+        : (mockProject.mixer[bus - 1].effects ??= Array.from({ length: 8 }, () => null));
+    if (!pluginId) {
+      list[slot] = null;
+    } else {
+      const desc = MOCK_PLUGINS.find((p) => p.id === pluginId);
+      list[slot] = {
+        plugin_id: pluginId,
+        name: customName ?? desc?.name ?? pluginId,
+        enabled: true,
+        param_values: desc ? desc.params.map((p) => [p.id, p.default_value] as [number, number]) : [],
+        plugin_path: null,
+      };
+    }
+    return structuredClone(mockProject);
+  },
+
+  async setFxEnabled(bus: number, slot: number, enabled: boolean): Promise<Project> {
+    if (isTauri) return invoke<Project>("set_fx_enabled", { bus, slot, enabled });
+    const list = bus === 0 ? mockProject.master_effects : mockProject.mixer[bus - 1]?.effects;
+    if (list?.[slot]) list[slot]!.enabled = enabled;
+    return structuredClone(mockProject);
+  },
+
+  async setFxParam(bus: number, slot: number, paramId: number, value: number): Promise<void> {
+    if (isTauri) return invoke<void>("set_fx_param", { bus, slot, paramId, value });
+    const list = bus === 0 ? mockProject.master_effects : mockProject.mixer[bus - 1]?.effects;
+    const fx = list?.[slot];
+    if (fx) {
+      const idx = fx.param_values.findIndex(([id]) => id === paramId);
+      if (idx >= 0) fx.param_values[idx] = [paramId, value];
+      else fx.param_values.push([paramId, value]);
+    }
+  },
+
+  async moveFxSlot(bus: number, from: number, to: number): Promise<Project> {
+    if (isTauri) return invoke<Project>("move_fx_slot", { bus, from, to });
+    const list = bus === 0 ? mockProject.master_effects : mockProject.mixer[bus - 1]?.effects;
+    if (list && from >= 0 && to >= 0 && from < list.length && to < list.length) {
+      [list[from], list[to]] = [list[to], list[from]];
+    }
+    return structuredClone(mockProject);
+  },
+
+  async openFxEditor(bus: number, slot: number): Promise<void> {
+    if (isTauri) return invoke<void>("open_fx_editor", { bus, slot });
+    throw new Error("Plugin windows open in the desktop app (npm run tauri:dev), not the browser preview");
+  },
+
+  async setSpectrumBus(bus: number): Promise<void> {
+    if (isTauri) return invoke<void>("set_spectrum_bus", { bus });
   },
 
   /** Opens the plugin's own editor window (VST channels, desktop app only). */
