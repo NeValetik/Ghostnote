@@ -9,8 +9,8 @@ use std::time::Duration;
 use dspf_api::DspfCategory;
 use dspf_host::{ParamInfo, PluginRegistry};
 use engine::{
-    AudioChannelInit, AudioEngine, AudioTelemetry, Channel, EngineCommand, Pattern, PianoNote,
-    Project, SCOPE_LEN,
+    AudioChannelInit, AudioEngine, AudioTelemetry, Channel, EngineCommand, MIXER_INSERTS,
+    MixerInsert, Pattern, PianoNote, Project, SCOPE_LEN,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
@@ -81,6 +81,8 @@ pub struct TelemetryDto {
     pub sample_rate: u32,
     pub scope: Vec<f32>,
     pub channel_peaks: Vec<(u32, f32)>,
+    /// Peaks of mixer inserts 1..=MIXER_INSERTS, in order.
+    pub insert_peaks: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,6 +236,7 @@ impl DawState {
                     pan: ch.pan,
                     muted: ch.muted,
                     solo: ch.solo,
+                    mixer_track: ch.mixer_track,
                 })
             }
             Err(err) => {
@@ -252,6 +255,12 @@ impl DawState {
             }
         }
         self.engine.send(EngineCommand::ReplaceAllChannels(inits));
+        for (index, insert) in self.project.mixer.iter().enumerate() {
+            self.engine.send(EngineCommand::SetInsertMix {
+                index,
+                insert: insert.clone(),
+            });
+        }
         self.engine
             .send(EngineCommand::UpdatePattern(self.project.active_pattern().clone()));
     }
@@ -366,6 +375,7 @@ fn snapshot_telemetry(
         sample_rate: telemetry.sample_rate(),
         scope: scope_arr.to_vec(),
         channel_peaks: ch_peaks,
+        insert_peaks: (1..=MIXER_INSERTS).map(|t| telemetry.insert_peak(t)).collect(),
     }
 }
 
@@ -494,6 +504,7 @@ fn add_channel(
         muted: false,
         solo: false,
         param_values,
+        mixer_track: daw.project.free_mixer_track(),
     };
 
     if let Some(init) = daw.instantiate_for_channel(&ch) {
@@ -553,6 +564,61 @@ fn set_channel_mix(
             solo,
         });
     }
+    Ok(())
+}
+
+/// Route a channel to mixer insert `mixer_track` (1-based), or straight to master with `None`.
+#[tauri::command]
+fn set_channel_route(
+    state: State<AppState>,
+    channel_id: u32,
+    mixer_track: Option<u32>,
+) -> Result<Project, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    if let Some(t) = mixer_track {
+        if t == 0 || t as usize > MIXER_INSERTS {
+            return Err(format!("Mixer track must be 1–{MIXER_INSERTS}"));
+        }
+    }
+    let ch = daw
+        .project
+        .channels
+        .iter_mut()
+        .find(|c| c.id == channel_id)
+        .ok_or("No such channel")?;
+    ch.mixer_track = mixer_track;
+    daw.engine.send(EngineCommand::SetChannelRoute {
+        channel_id,
+        mixer_track,
+    });
+    Ok(daw.project.clone())
+}
+
+/// Set a mixer insert's fader, pan, mute and solo. `track` is 1-based.
+#[tauri::command]
+fn set_insert_mix(
+    state: State<AppState>,
+    track: usize,
+    volume: f32,
+    pan: f32,
+    muted: bool,
+    solo: bool,
+) -> Result<(), String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    if track == 0 || track > MIXER_INSERTS {
+        return Err(format!("Mixer track must be 1–{MIXER_INSERTS}"));
+    }
+    let insert = MixerInsert {
+        volume: volume.clamp(0.0, 1.5),
+        pan: pan.clamp(-1.0, 1.0),
+        muted,
+        solo,
+    };
+    daw.project.mixer[track - 1] = insert.clone();
+    daw.engine.send(EngineCommand::SetInsertMix {
+        index: track - 1,
+        insert,
+    });
     Ok(())
 }
 
@@ -1092,6 +1158,8 @@ fn main() {
             add_channel,
             remove_channel,
             set_channel_mix,
+            set_channel_route,
+            set_insert_mix,
             set_channel_param,
             toggle_step,
             fill_steps,

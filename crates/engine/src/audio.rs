@@ -9,7 +9,7 @@ use dspf_api::{DspfEvent, DspfHostInfo};
 use dspf_host::PluginInstance;
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::model::Pattern;
+use crate::model::{MixerInsert, Pattern, MIXER_INSERTS};
 
 pub const SCOPE_LEN: usize = 128;
 const MAX_CHANNEL_METERS: usize = 32;
@@ -24,6 +24,7 @@ pub struct AudioTelemetry {
     scope_samples: [AtomicU32; SCOPE_LEN],
     scope_cursor: AtomicU32,
     channel_peaks: [AtomicU32; MAX_CHANNEL_METERS],
+    insert_peaks: [AtomicU32; MIXER_INSERTS],
 }
 
 impl AudioTelemetry {
@@ -37,6 +38,7 @@ impl AudioTelemetry {
             scope_samples: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             scope_cursor: AtomicU32::new(0),
             channel_peaks: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            insert_peaks: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
         }
     }
 
@@ -64,6 +66,14 @@ impl AudioTelemetry {
         f32::from_bits(self.channel_peaks[slot].load(Ordering::Relaxed))
     }
 
+    /// Peak of mixer insert `track` (1-based), after its fader and pan.
+    pub fn insert_peak(&self, track: usize) -> f32 {
+        if track == 0 || track > MIXER_INSERTS {
+            return 0.0;
+        }
+        f32::from_bits(self.insert_peaks[track - 1].load(Ordering::Relaxed))
+    }
+
     pub fn read_scope(&self, out: &mut [f32; SCOPE_LEN]) {
         let cursor = self.scope_cursor.load(Ordering::Relaxed) as usize;
         for (i, dst) in out.iter_mut().enumerate() {
@@ -81,6 +91,8 @@ pub struct AudioChannelInit {
     pub pan: f32,
     pub muted: bool,
     pub solo: bool,
+    /// Mixer insert (1-based) or `None` for straight to master.
+    pub mixer_track: Option<u32>,
 }
 
 /// Commands sent from the UI thread to the audio thread over a lock-free ring buffer.
@@ -107,6 +119,16 @@ pub enum EngineCommand {
         param_id: u32,
         value: f32,
     },
+    /// Route a channel to a mixer insert (1-based), or to master with `None`.
+    SetChannelRoute {
+        channel_id: u32,
+        mixer_track: Option<u32>,
+    },
+    /// Set one mixer insert's fader/pan/mute/solo; `index` is 0-based.
+    SetInsertMix {
+        index: usize,
+        insert: MixerInsert,
+    },
     PreviewNoteOn {
         channel_id: u32,
         note: u8,
@@ -125,6 +147,7 @@ struct AudioChannel {
     pan: f32,
     muted: bool,
     solo: bool,
+    mixer_track: Option<u32>,
     events: Vec<DspfEvent>,
     pending_preview: Vec<DspfEvent>,
 }
@@ -185,6 +208,9 @@ struct AudioState {
     ch_right: Vec<f32>,
     mix_left: Vec<f32>,
     mix_right: Vec<f32>,
+    inserts: [MixerInsert; MIXER_INSERTS],
+    bus_left: Vec<Vec<f32>>,
+    bus_right: Vec<Vec<f32>>,
 }
 
 impl AudioState {
@@ -229,6 +255,7 @@ impl AudioState {
                         pan: init.pan,
                         muted: init.muted,
                         solo: init.solo,
+                        mixer_track: init.mixer_track,
                         events: Vec::with_capacity(64),
                         pending_preview: Vec::with_capacity(16),
                     });
@@ -246,6 +273,7 @@ impl AudioState {
                             pan: init.pan,
                             muted: init.muted,
                             solo: init.solo,
+                            mixer_track: init.mixer_track,
                             events: Vec::with_capacity(64),
                             pending_preview: Vec::with_capacity(16),
                         });
@@ -274,6 +302,26 @@ impl AudioState {
                     if let Some(ch) = self.channels.iter_mut().find(|c| c.channel_id == channel_id)
                     {
                         ch.plugin.set_param(param_id, value);
+                    }
+                }
+                EngineCommand::SetChannelRoute {
+                    channel_id,
+                    mixer_track,
+                } => {
+                    if let Some(ch) = self.channels.iter_mut().find(|c| c.channel_id == channel_id)
+                    {
+                        ch.mixer_track =
+                            mixer_track.filter(|t| *t >= 1 && (*t as usize) <= MIXER_INSERTS);
+                    }
+                }
+                EngineCommand::SetInsertMix { index, insert } => {
+                    if let Some(slot) = self.inserts.get_mut(index) {
+                        *slot = MixerInsert {
+                            volume: insert.volume.clamp(0.0, 1.5),
+                            pan: insert.pan.clamp(-1.0, 1.0),
+                            muted: insert.muted,
+                            solo: insert.solo,
+                        };
                     }
                 }
                 EngineCommand::PreviewNoteOn {
@@ -305,6 +353,9 @@ impl AudioState {
             self.mix_right.resize(frames, 0.0);
             self.ch_left.resize(frames, 0.0);
             self.ch_right.resize(frames, 0.0);
+            for bus in self.bus_left.iter_mut().chain(self.bus_right.iter_mut()) {
+                bus.resize(frames, 0.0);
+            }
         }
 
         self.mix_left[..frames].fill(0.0);
@@ -403,6 +454,7 @@ impl AudioState {
         }
 
         let any_solo = self.channels.iter().any(|c| c.solo);
+        let mut bus_used = [false; MIXER_INSERTS];
         let host_info = DspfHostInfo {
             sample_rate: self.sample_rate,
             bpm: self.bpm,
@@ -432,17 +484,53 @@ impl AudioState {
             let pan_l = ((1.0 - ch.pan) * 0.5).sqrt() * ch.volume;
             let pan_r = ((1.0 + ch.pan) * 0.5).sqrt() * ch.volume;
 
+            // Channel output goes into its mixer insert, or straight to master.
+            let bus = ch.mixer_track.map(|t| t as usize - 1);
+            let (out_l, out_r) = match bus {
+                Some(b) => {
+                    if !bus_used[b] {
+                        self.bus_left[b][..frames].fill(0.0);
+                        self.bus_right[b][..frames].fill(0.0);
+                        bus_used[b] = true;
+                    }
+                    (&mut self.bus_left[b], &mut self.bus_right[b])
+                }
+                None => (&mut self.mix_left, &mut self.mix_right),
+            };
+
             let mut ch_peak = 0.0_f32;
             for i in 0..frames {
                 let sl = self.ch_left[i] * pan_l;
                 let sr = self.ch_right[i] * pan_r;
-                self.mix_left[i] += sl;
-                self.mix_right[i] += sr;
+                out_l[i] += sl;
+                out_r[i] += sr;
                 ch_peak = ch_peak.max(sl.abs()).max(sr.abs());
             }
             let slot = (ch.channel_id as usize) % MAX_CHANNEL_METERS;
             self.telemetry.channel_peaks[slot]
                 .store(ch_peak.to_bits(), Ordering::Relaxed);
+        }
+
+        // Insert buses: fader, pan, mute/solo, then into master.
+        let any_insert_solo = self.inserts.iter().any(|ins| ins.solo);
+        for b in 0..MIXER_INSERTS {
+            let ins = &self.inserts[b];
+            let audible = if any_insert_solo { ins.solo } else { !ins.muted };
+            if !bus_used[b] || !audible {
+                self.telemetry.insert_peaks[b].store(0.0_f32.to_bits(), Ordering::Relaxed);
+                continue;
+            }
+            let gain_l = ((1.0 - ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
+            let gain_r = ((1.0 + ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
+            let mut peak = 0.0_f32;
+            for i in 0..frames {
+                let l = self.bus_left[b][i] * gain_l;
+                let r = self.bus_right[b][i] * gain_r;
+                self.mix_left[i] += l;
+                self.mix_right[i] += r;
+                peak = peak.max(l.abs()).max(r.abs());
+            }
+            self.telemetry.insert_peaks[b].store(peak.to_bits(), Ordering::Relaxed);
         }
 
         // Mix metronome + master gain + soft clip + peak & scope telemetry
@@ -578,6 +666,9 @@ impl AudioEngine {
             ch_right: vec![0.0; 2048],
             mix_left: vec![0.0; 2048],
             mix_right: vec![0.0; 2048],
+            inserts: std::array::from_fn(|_| MixerInsert::default()),
+            bus_left: vec![vec![0.0; 2048]; MIXER_INSERTS],
+            bus_right: vec![vec![0.0; 2048]; MIXER_INSERTS],
         };
 
         let config: cpal::StreamConfig = supported.clone().into();

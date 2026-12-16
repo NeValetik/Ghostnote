@@ -4,4 +4,6 @@ pub mod audio;
 pub mod model;
 
 pub use audio::{AudioChannelInit, AudioEngine, AudioTelemetry, EngineCommand, SCOPE_LEN};
-pub use model::{Channel, ChannelPattern, Pattern, PianoNote, Project, StepCell};
+pub use model::{
+    Channel, ChannelPattern, MixerInsert, Pattern, PianoNote, Project, StepCell, MIXER_INSERTS,
+};

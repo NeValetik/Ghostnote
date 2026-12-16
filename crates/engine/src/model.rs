@@ -103,6 +103,30 @@ impl Pattern {
     }
 }
 
+/// Number of mixer insert tracks (numbered 1..=MIXER_INSERTS).
+pub const MIXER_INSERTS: usize = 16;
+
+/// One mixer insert track: a bus that channels can be routed into.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MixerInsert {
+    pub volume: f32,
+    pub pan: f32,
+    pub muted: bool,
+    #[serde(default)]
+    pub solo: bool,
+}
+
+impl Default for MixerInsert {
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            pan: 0.0,
+            muted: false,
+            solo: false,
+        }
+    }
+}
+
 /// An instrument channel in the Channel Rack.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Channel {
@@ -115,6 +139,9 @@ pub struct Channel {
     pub muted: bool,
     pub solo: bool,
     pub param_values: Vec<(u32, f32)>,
+    /// Mixer insert this channel feeds (1..=MIXER_INSERTS); `None` goes straight to master.
+    #[serde(default)]
+    pub mixer_track: Option<u32>,
 }
 
 impl Channel {
@@ -147,6 +174,9 @@ pub struct Project {
     pub active_pattern: usize,
     pub next_channel_id: u32,
     pub next_note_id: u64,
+    /// Mixer insert tracks; older project files have none and get defaults.
+    #[serde(default)]
+    pub mixer: Vec<MixerInsert>,
 }
 
 impl Project {
@@ -163,6 +193,7 @@ impl Project {
                 pan: 0.0,
                 muted: false,
                 solo: false,
+                mixer_track: None,
                 param_values: vec![(0, 48.0), (1, 175.0), (2, 260.0), (3, 28.0)],
             },
             Channel {
@@ -174,6 +205,7 @@ impl Project {
                 pan: 0.0,
                 muted: false,
                 solo: false,
+                mixer_track: None,
                 param_values: vec![(0, 185.0), (1, 75.0), (2, 165.0), (3, 22.0)],
             },
             Channel {
@@ -185,6 +217,7 @@ impl Project {
                 pan: -0.18,
                 muted: false,
                 solo: false,
+                mixer_track: None,
                 param_values: vec![(0, 48.0), (1, 72.0), (2, 48.0)],
             },
             Channel {
@@ -196,6 +229,7 @@ impl Project {
                 pan: 0.16,
                 muted: false,
                 solo: false,
+                mixer_track: None,
                 param_values: vec![(0, 175.0), (1, 10.0), (2, 58.0)],
             },
             Channel {
@@ -207,6 +241,7 @@ impl Project {
                 pan: 0.0,
                 muted: false,
                 solo: false,
+                mixer_track: None,
                 param_values: vec![
                     (0, 0.0),    // Saw
                     (1, 1100.0), // Cutoff
@@ -227,6 +262,7 @@ impl Project {
                 pan: 0.12,
                 muted: false,
                 solo: false,
+                mixer_track: None,
                 param_values: vec![
                     (0, 1.0),    // Square
                     (1, 3600.0), // Cutoff
@@ -318,7 +354,7 @@ impl Project {
         let pat3 = Pattern::new("Pattern 3", 16, &ids);
         let pat4 = Pattern::new("Pattern 4", 16, &ids);
 
-        Self {
+        let mut project = Self {
             name: "Untitled Beat".into(),
             bpm: 122.0,
             swing: 0.0,
@@ -329,7 +365,35 @@ impl Project {
             active_pattern: 0,
             next_channel_id: 7,
             next_note_id,
+            mixer: Vec::new(),
+        };
+        project.normalize();
+        project
+    }
+
+    /// Fills in mixer inserts for projects that predate them and drops invalid routes.
+    /// Channels in such projects are routed to inserts 1, 2, 3… in rack order.
+    pub fn normalize(&mut self) {
+        if self.mixer.is_empty() {
+            for (i, ch) in self.channels.iter_mut().enumerate() {
+                if ch.mixer_track.is_none() && i < MIXER_INSERTS {
+                    ch.mixer_track = Some(i as u32 + 1);
+                }
+            }
         }
+        self.mixer.resize(MIXER_INSERTS, MixerInsert::default());
+        for ch in &mut self.channels {
+            if let Some(t) = ch.mixer_track {
+                if t == 0 || t as usize > MIXER_INSERTS {
+                    ch.mixer_track = None;
+                }
+            }
+        }
+    }
+
+    /// Lowest insert no channel is routed to yet.
+    pub fn free_mixer_track(&self) -> Option<u32> {
+        (1..=MIXER_INSERTS as u32).find(|t| !self.channels.iter().any(|c| c.mixer_track == Some(*t)))
     }
 
     pub fn active_pattern(&self) -> &Pattern {
@@ -360,7 +424,9 @@ impl Project {
     }
 
     pub fn from_json(data: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(data)
+        let mut project: Self = serde_json::from_str(data)?;
+        project.normalize();
+        Ok(project)
     }
 }
 
@@ -376,5 +442,25 @@ mod tests {
         assert_eq!(parsed.channels.len(), proj.channels.len());
         assert_eq!(parsed.patterns.len(), proj.patterns.len());
         assert_eq!(parsed.bpm, proj.bpm);
+        assert_eq!(parsed.mixer.len(), MIXER_INSERTS);
+    }
+
+    #[test]
+    fn legacy_project_gets_sequential_routing() {
+        let mut proj = Project::starter();
+        proj.mixer.clear();
+        for ch in &mut proj.channels {
+            ch.mixer_track = None;
+        }
+        let mut value: serde_json::Value = serde_json::from_str(&proj.to_json().unwrap()).unwrap();
+        value.as_object_mut().unwrap().remove("mixer");
+        for ch in value["channels"].as_array_mut().unwrap() {
+            ch.as_object_mut().unwrap().remove("mixer_track");
+        }
+        let loaded = Project::from_json(&value.to_string()).unwrap();
+        let routes: Vec<_> = loaded.channels.iter().map(|c| c.mixer_track).collect();
+        assert_eq!(routes[0], Some(1));
+        assert_eq!(routes[2], Some(3));
+        assert_eq!(loaded.mixer.len(), MIXER_INSERTS);
     }
 }
