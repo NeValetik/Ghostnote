@@ -1477,7 +1477,7 @@ button {
 
 .picker-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 7px;
   background: transparent;
   border: none;
@@ -1499,6 +1499,52 @@ button {
 .picker-item.active {
   background: var(--accent-tint);
   color: var(--text-hi);
+}
+
+.picker-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Pattern "shadows": miniature of each pattern's steps and notes */
+.picker-shadow,
+.pl-clip-shadow {
+  display: block;
+  width: 100%;
+  fill: var(--accent);
+  animation: fade-in var(--slow) var(--ease);
+}
+
+.picker-shadow {
+  height: 14px;
+  opacity: 0.5;
+  transition: opacity var(--med) var(--ease);
+}
+
+.picker-item:hover .picker-shadow,
+.picker-item.active .picker-shadow {
+  opacity: 0.9;
+}
+
+.pl-clip-shadow {
+  flex: 1;
+  min-height: 0;
+  padding: 1px 5px 3px;
+  opacity: 0.75;
+  transition: opacity var(--med) var(--ease);
+}
+
+.pl-clip:hover .pl-clip-shadow {
+  opacity: 1;
 }
 
 .picker-bar {
@@ -1567,7 +1613,7 @@ button {
 
 .pl-row {
   display: flex;
-  height: 36px;
+  height: 50px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.045);
   transition: opacity var(--med) var(--ease);
 }
@@ -1616,6 +1662,8 @@ button {
   position: absolute;
   top: 4px;
   bottom: 4px;
+  display: flex;
+  flex-direction: column;
   border-radius: 6px;
   background: rgba(148, 134, 232, 0.1);
   border: 1px solid rgba(148, 134, 232, 0.3);
@@ -1638,9 +1686,10 @@ button {
 }
 
 .pl-clip-head {
+  flex-shrink: 0;
   font-size: 9.5px;
   font-weight: 500;
-  padding: 2px 7px;
+  padding: 2px 7px 1px;
   color: var(--accent-hi);
   white-space: nowrap;
   overflow: hidden;

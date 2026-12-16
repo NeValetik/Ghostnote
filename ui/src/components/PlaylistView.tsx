@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { Project, Telemetry } from "../types";
+import { PatternShadow } from "./PatternShadow";
 
 interface PlaylistClip {
   id: number;
@@ -110,7 +111,14 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                 onClick={() => onSelectPattern(idx)}
               >
                 <span className="picker-bar" />
-                <span>{pat.name}</span>
+                <span className="picker-main">
+                  <span className="picker-name">{pat.name}</span>
+                  <PatternShadow
+                    pattern={pat}
+                    channels={project.channels}
+                    className="picker-shadow"
+                  />
+                </span>
               </button>
             ))}
           </div>
@@ -175,6 +183,14 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                             title="Click to select pattern · Right-click to remove clip"
                           >
                             <div className="pl-clip-head">{pat?.name ?? "Pattern"}</div>
+                            {pat && (
+                              <PatternShadow
+                                pattern={pat}
+                                channels={project.channels}
+                                lengthSteps={clip.lengthBars * 16}
+                                className="pl-clip-shadow"
+                              />
+                            )}
                           </div>
                         );
                       })}
