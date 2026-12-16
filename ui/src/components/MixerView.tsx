@@ -1,26 +1,34 @@
-import React, { useEffect, useRef, useState } from "react";
-import { MIXER_INSERTS } from "../types";
-import type { Channel, MixerInsert, Telemetry } from "../types";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { GripVertical, X, Sliders, ExternalLink } from "lucide-react";
+import { DEPECHE_EQ_ID, FX_SLOTS, MIXER_INSERTS } from "../types";
+import type { Channel, EffectSlot, MixerInsert, PluginDescriptor, Telemetry } from "../types";
 import { Fader } from "./Fader";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
 import { usePaneFocus } from "../paneFocus";
+import { beginDrag, useDropTarget } from "../dnd";
 
 interface MixerViewProps {
   channels: Channel[];
   mixer: MixerInsert[];
+  masterEffects: (EffectSlot | null)[];
   masterVolume: number;
   selectedChannelId: number;
+  effectPlugins: PluginDescriptor[];
+  vstPlugins: PluginDescriptor[];
   telemetryRef: React.MutableRefObject<Telemetry>;
   onSelectChannel: (id: number) => void;
   onSetInsertMix: (track: number, insert: MixerInsert) => void;
   onSetChannelRoute: (channelId: number, mixerTrack: number | null) => void;
   onMasterVolumeChange: (vol: number) => void;
+  onSetFxSlot: (bus: number, slot: number, pluginId: string | null, customName?: string) => void;
+  onSetFxEnabled: (bus: number, slot: number, enabled: boolean) => void;
+  onSetFxParam: (bus: number, slot: number, paramId: number, value: number) => void;
+  onMoveFxSlot: (bus: number, from: number, to: number) => void;
+  onOpenFxEditor: (bus: number, slot: number) => void;
+  onOpenDepecheEq: (bus: number, slot: number) => void;
+  openEq: { bus: number; slot: number } | null;
   onSetHint: (text: string) => void;
 }
-
-const FX_SLOTS = 8;
-const EQ_W = 140;
-const EQ_H = 62;
 
 const FADER_MAX = 1.25;
 
@@ -44,6 +52,9 @@ const DB_MARKS: { label: string; gain: number }[] = [
 /** Same inset the fader cap uses, so ticks line up with the cap's center line. */
 const markTop = (gain: number) => `calc(5px + (100% - 10px) * ${(1 - gain / FADER_MAX).toFixed(4)})`;
 
+const isMasteringFx = (id: string) =>
+  id === DEPECHE_EQ_ID || id === "org.depeche.fx.limiter" || id === "org.depeche.fx.master_tone";
+
 interface StripProps {
   index: string;
   name: string;
@@ -51,6 +62,7 @@ interface StripProps {
   pan: number;
   muted?: boolean;
   solo?: boolean;
+  hasFx?: boolean;
   selected: boolean;
   empty?: boolean;
   master?: boolean;
@@ -72,6 +84,7 @@ const ChannelStrip: React.FC<StripProps> = ({
   pan,
   muted = false,
   solo = false,
+  hasFx = false,
   selected,
   empty = false,
   master = false,
@@ -92,7 +105,10 @@ const ChannelStrip: React.FC<StripProps> = ({
     onClick={onSelect}
     onContextMenu={onContextMenu}
   >
-    <div className="strip-num">{index}</div>
+    <div className="strip-num">
+      {index}
+      {hasFx && <span className="strip-fx-dot" title="Has active effects" />}
+    </div>
 
     <div className="strip-knob-well">
       <Knob
@@ -179,22 +195,35 @@ const ChannelStrip: React.FC<StripProps> = ({
 export const MixerView: React.FC<MixerViewProps> = ({
   channels,
   mixer,
+  masterEffects,
   masterVolume,
   selectedChannelId,
+  effectPlugins,
+  vstPlugins,
   telemetryRef,
   onSelectChannel,
   onSetInsertMix,
   onSetChannelRoute,
   onMasterVolumeChange,
+  onSetFxSlot,
+  onSetFxEnabled,
+  onSetFxParam,
+  onMoveFxSlot,
+  onOpenFxEditor,
+  onOpenDepecheEq,
+  openEq,
   onSetHint,
 }) => {
   const pane = usePaneFocus("mixer");
   const barRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const eqCanvasRef = useRef<HTMLCanvasElement>(null);
-  const eqDrawnRef = useRef<[number, number, number]>([0, 0, 0]);
   const [selectedMaster, setSelectedMaster] = useState(true);
   const [selectedInsert, setSelectedInsert] = useState<number | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; track: number } | null>(null);
+  const [fxPicker, setFxPicker] = useState<{ x: number; y: number; bus: number; slot: number } | null>(null);
+  const [fxCtx, setFxCtx] = useState<{ x: number; y: number; bus: number; slot: number } | null>(null);
+  const [editingSlot, setEditingSlot] = useState<{ bus: number; slot: number } | null>(null);
+  const [dropSlotIdx, setDropSlotIdx] = useState<number | null>(null);
+  const [draggingSlotIdx, setDraggingSlotIdx] = useState<number | null>(null);
 
   // Follow the rack: selecting a channel highlights the insert it feeds.
   const selectedCh = channels.find((c) => c.id === selectedChannelId);
@@ -206,10 +235,17 @@ export const MixerView: React.FC<MixerViewProps> = ({
     }
   }, [selectedChannelId, selectedTrack]);
 
+  // Close popups on outside click / Escape.
   useEffect(() => {
-    if (!ctxMenu) return;
-    const close = () => setCtxMenu(null);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    if (!ctxMenu && !fxPicker && !fxCtx) return;
+    const close = () => {
+      setCtxMenu(null);
+      setFxPicker(null);
+      setFxCtx(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
     window.addEventListener("pointerdown", close);
     window.addEventListener("keydown", onKey);
     window.addEventListener("blur", close);
@@ -218,11 +254,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", close);
     };
-  }, [ctxMenu]);
-  const [eqBands, setEqBands] = useState<[number, number, number]>([0, 0, 0]);
-  const [slotEnabled, setSlotEnabled] = useState<boolean[]>(() =>
-    Array.from({ length: FX_SLOTS }, (_, i) => i === FX_SLOTS - 1)
-  );
+  }, [ctxMenu, fxPicker, fxCtx]);
 
   useEffect(() => {
     let raf = 0;
@@ -247,79 +279,119 @@ export const MixerView: React.FC<MixerViewProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [telemetryRef]);
 
-  // EQ curve eases toward the target bands instead of snapping.
-  useEffect(() => {
-    let raf = 0;
-    const draw = () => {
-      const canvas = eqCanvasRef.current;
-      const ctx = canvas?.getContext("2d");
-      if (!canvas || !ctx) return;
-
-      const cur = eqDrawnRef.current;
-      let settled = true;
-      for (let i = 0; i < 3; i++) {
-        const d = eqBands[i] - cur[i];
-        if (Math.abs(d) > 0.002) settled = false;
-        cur[i] += d * 0.25;
-      }
-
-      const dpr = window.devicePixelRatio || 1;
-      const w = canvas.clientWidth || EQ_W;
-      const h = canvas.clientHeight || EQ_H;
-      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-        canvas.width = Math.round(w * dpr);
-        canvas.height = Math.round(h * dpr);
-      }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, h);
-
-      ctx.strokeStyle = "rgba(255,255,255,0.08)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, Math.floor(h / 2) + 0.5);
-      ctx.lineTo(w, Math.floor(h / 2) + 0.5);
-      ctx.stroke();
-
-      const [low, mid, high] = cur;
-      const yAt = (x: number) => {
-        const t = x / w;
-        const g =
-          low * Math.exp(-Math.pow((t - 0.16) / 0.22, 2)) +
-          mid * Math.exp(-Math.pow((t - 0.5) / 0.22, 2)) +
-          high * Math.exp(-Math.pow((t - 0.84) / 0.22, 2));
-        return h / 2 - g * (h * 0.34);
-      };
-
-      ctx.beginPath();
-      ctx.moveTo(0, h / 2);
-      for (let x = 0; x <= w; x++) ctx.lineTo(x, yAt(x));
-      ctx.lineTo(w, h / 2);
-      ctx.closePath();
-      ctx.fillStyle = "rgba(148,134,232,0.12)";
-      ctx.fill();
-
-      ctx.beginPath();
-      for (let x = 0; x <= w; x++) {
-        if (x === 0) ctx.moveTo(x, yAt(x));
-        else ctx.lineTo(x, yAt(x));
-      }
-      ctx.strokeStyle = "#a99ff0";
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-
-      if (!settled) raf = requestAnimationFrame(draw);
-    };
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-  }, [eqBands]);
-
   const anyInsertSolo = mixer.some((ins) => ins.solo);
   const insertName = (track: number) => {
     const fed = channels.filter((c) => c.mixer_track === track);
     if (fed.length === 0) return `Insert ${track}`;
     return fed.length === 1 ? fed[0].name : `${fed[0].name} +${fed.length - 1}`;
   };
-  const activeLabel = selectedMaster || selectedInsert == null ? "Master" : insertName(selectedInsert);
+
+  const activeBus = selectedMaster || selectedInsert == null ? 0 : selectedInsert;
+  const activeLabel = activeBus === 0 ? "Master" : insertName(activeBus);
+  const activeSlots: (EffectSlot | null)[] = useMemo(() => {
+    const raw = activeBus === 0 ? masterEffects : mixer[activeBus - 1]?.effects ?? [];
+    return Array.from({ length: FX_SLOTS }, (_, i) => raw[i] ?? null);
+  }, [activeBus, masterEffects, mixer]);
+
+  const activeFxCount = activeSlots.filter(Boolean).length;
+
+  // Group effects cleanly in the picker: Mastering, Built-in Mixing FX, VST3/VST2 Effects.
+  const masteringBuiltins = useMemo(
+    () => effectPlugins.filter((p) => isMasteringFx(p.id)),
+    [effectPlugins]
+  );
+  const mixingBuiltins = useMemo(
+    () => effectPlugins.filter((p) => !isMasteringFx(p.id)),
+    [effectPlugins]
+  );
+  // Show VST plugins that are detected effects or not yet classified as instruments.
+  const vstEffects = useMemo(
+    () =>
+      vstPlugins.filter((p) => {
+        if (p.category.toLowerCase() === "instrument") return false;
+        // Heuristic for known synths before first load so FX picker stays focused on FX.
+        const n = p.name.toLowerCase();
+        if (
+          n === "dexed" ||
+          n === "surge xt" ||
+          n === "moniquemonosynth" ||
+          n === "jc303" ||
+          n === "string-machine-vst"
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    [vstPlugins]
+  );
+
+  // Dragging a plugin from Browser onto an FX slot loads it there; dragging an FX slot reorders the stack.
+  const fxListRef = useDropTarget<HTMLDivElement>({
+    accepts: ["plugin", "fx-slot"],
+    onOver: ({ payload, clientX, clientY }) => {
+      const el = document.elementFromPoint(clientX, clientY)?.closest("[data-fx-slot]") as HTMLElement | null;
+      const idx = el ? Number(el.dataset.fxSlot) : null;
+      if (payload.kind === "fx-slot") {
+        setDraggingSlotIdx(payload.bus === activeBus ? payload.slot : null);
+      }
+      setDropSlotIdx(idx != null && Number.isFinite(idx) ? idx : null);
+    },
+    onLeave: () => {
+      setDropSlotIdx(null);
+      setDraggingSlotIdx(null);
+    },
+    onDrop: ({ payload, clientX, clientY }) => {
+      setDropSlotIdx(null);
+      setDraggingSlotIdx(null);
+      const el = document.elementFromPoint(clientX, clientY)?.closest("[data-fx-slot]") as HTMLElement | null;
+      if (payload.kind === "fx-slot") {
+        if (payload.bus !== activeBus || !el) return;
+        const targetSlot = Number(el.dataset.fxSlot);
+        if (!Number.isFinite(targetSlot) || targetSlot < 0 || targetSlot >= FX_SLOTS) return;
+        if (targetSlot === payload.slot) return;
+        onMoveFxSlot(activeBus, payload.slot, targetSlot);
+        setEditingSlot((cur) => {
+          if (!cur || cur.bus !== activeBus) return cur;
+          if (cur.slot === payload.slot) return { bus: activeBus, slot: targetSlot };
+          if (cur.slot === targetSlot) return { bus: activeBus, slot: payload.slot };
+          return cur;
+        });
+        return;
+      }
+      if (payload.kind !== "plugin") return;
+      const targetSlot = el ? Number(el.dataset.fxSlot) : activeSlots.findIndex((s) => s === null);
+      if (targetSlot < 0 || targetSlot >= FX_SLOTS) return;
+      onSetFxSlot(activeBus, targetSlot, payload.pluginId, payload.name);
+      if (payload.pluginId === DEPECHE_EQ_ID) {
+        setEditingSlot(null);
+      } else if (!payload.pluginId.startsWith("ext.")) {
+        setEditingSlot({ bus: activeBus, slot: targetSlot });
+      }
+    },
+  });
+
+  // Currently inspected built-in FX slot (for inline parameter knobs).
+  const inspectedFx =
+    editingSlot && editingSlot.bus === activeBus ? activeSlots[editingSlot.slot] : null;
+  const inspectedDesc = useMemo(() => {
+    if (!inspectedFx) return null;
+    return (
+      effectPlugins.find((p) => p.id === inspectedFx.plugin_id) ??
+      vstPlugins.find((p) => p.id === inspectedFx.plugin_id) ??
+      null
+    );
+  }, [inspectedFx, effectPlugins, vstPlugins]);
+
+  const openPickerAt = (e: React.MouseEvent, slot: number) => {
+    e.stopPropagation();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const menuW = 210;
+    const menuH = 310;
+    const x = Math.max(8, Math.min(window.innerWidth - menuW - 8, rect.left - menuW - 4));
+    const y = Math.max(8, Math.min(window.innerHeight - menuH - 8, rect.top));
+    setFxCtx(null);
+    setFxPicker({ x, y, bus: activeBus, slot });
+  };
 
   return (
     <section className="pane mixer-window" {...pane.paneProps}>
@@ -337,6 +409,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
           index="M"
           name="Master"
           master
+          hasFx={masterEffects.some((f) => f && f.enabled)}
           volume={masterVolume}
           pan={0}
           selected={selectedMaster}
@@ -351,9 +424,10 @@ export const MixerView: React.FC<MixerViewProps> = ({
         <div className="mixer-strips-scroll">
           {Array.from({ length: MIXER_INSERTS }, (_, idx) => {
             const track = idx + 1;
-            const ins = mixer[idx] ?? { volume: 1, pan: 0, muted: false, solo: false };
+            const ins = mixer[idx] ?? { volume: 1, pan: 0, muted: false, solo: false, effects: [] };
             const fed = channels.filter((c) => c.mixer_track === track);
             const audible = anyInsertSolo ? ins.solo : !ins.muted;
+            const hasFx = (ins.effects ?? []).some((f) => f && f.enabled);
             const set = (patch: Partial<MixerInsert>) => onSetInsertMix(track, { ...ins, ...patch });
             return (
               <ChannelStrip
@@ -361,6 +435,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
                 index={String(track)}
                 name={insertName(track)}
                 empty={fed.length === 0}
+                hasFx={hasFx}
                 volume={ins.volume}
                 pan={ins.pan}
                 muted={!audible}
@@ -391,28 +466,109 @@ export const MixerView: React.FC<MixerViewProps> = ({
 
         <div className="mixer-fx-rack">
           <div className="fx-head">
-            <span>Effects</span>
-            <span key={activeLabel}>{activeLabel}</span>
+            <span>{activeBus === 0 ? "Master FX" : "Effects"}</span>
+            <span key={activeLabel}>
+              {activeLabel}
+              {activeFxCount > 0 ? ` · ${activeFxCount}/${FX_SLOTS}` : ""}
+            </span>
           </div>
 
-          <div className="fx-slots-list">
-            {Array.from({ length: FX_SLOTS }, (_, idx) => {
-              const isLimiter = selectedMaster && idx === FX_SLOTS - 1;
+          <div className="fx-slots-list" ref={fxListRef}>
+            {activeSlots.map((fx, idx) => {
+              const isVst = !!fx && fx.plugin_id.startsWith("ext.");
+              const isDepecheEq = !!fx && fx.plugin_id === DEPECHE_EQ_ID;
+              const isEditing =
+                (editingSlot?.bus === activeBus && editingSlot?.slot === idx && !!fx) ||
+                (isDepecheEq && openEq?.bus === activeBus && openEq?.slot === idx);
               return (
                 <div
                   key={idx}
-                  className="fx-slot-row"
-                  onClick={() => onSetHint(`${activeLabel} · slot ${idx + 1} — FX hosting coming soon`)}
+                  data-fx-slot={idx}
+                  className={`fx-slot-row ${fx ? "has-fx" : ""} ${isEditing ? "editing" : ""} ${
+                    dropSlotIdx === idx && draggingSlotIdx !== idx ? "drop-over" : ""
+                  } ${draggingSlotIdx === idx ? "is-dragging" : ""}`}
+                  onClick={(e) => {
+                    if (!fx) {
+                      openPickerAt(e, idx);
+                    } else if (isDepecheEq) {
+                      setEditingSlot(null);
+                      onOpenDepecheEq(activeBus, idx);
+                    } else if (isVst) {
+                      onOpenFxEditor(activeBus, idx);
+                    } else {
+                      setEditingSlot((cur) =>
+                        cur?.bus === activeBus && cur.slot === idx ? null : { bus: activeBus, slot: idx }
+                      );
+                    }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!fx) {
+                      openPickerAt(e, idx);
+                    } else {
+                      setFxPicker(null);
+                      setFxCtx({
+                        x: Math.min(window.innerWidth - 170, e.clientX),
+                        y: Math.min(window.innerHeight - 170, e.clientY),
+                        bus: activeBus,
+                        slot: idx,
+                      });
+                    }
+                  }}
+                  title={
+                    fx
+                      ? isDepecheEq
+                        ? `${fx.name} — click to open 7-band graphical EQ · right-click for options`
+                        : isVst
+                          ? `${fx.name} — click to open VST window · right-click for options`
+                          : `${fx.name} — click to tweak parameters · right-click for options`
+                      : `Slot ${idx + 1} — click to add effect (or drag from Browser)`
+                  }
                 >
                   <span className="fx-slot-idx">{idx + 1}</span>
-                  <span className={`fx-slot-label ${isLimiter ? "loaded" : ""}`}>
-                    {isLimiter ? "Soft Limiter" : "Empty"}
+                  <span className={`fx-slot-label ${fx ? "loaded" : ""} ${fx && !fx.enabled ? "bypassed" : ""}`}>
+                    {fx ? fx.name : "Empty"}
                   </span>
+                  {fx && (
+                    <>
+                      <span
+                        className="fx-drag-handle"
+                        title="Drag to reorder effect in stack"
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          beginDrag(e, {
+                            kind: "fx-slot",
+                            bus: activeBus,
+                            slot: idx,
+                            name: fx.name,
+                          });
+                        }}
+                      >
+                        <GripVertical size={12} />
+                      </span>
+                      <span className="fx-slot-actions" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          className="fx-mini-btn"
+                          title="Remove effect"
+                          onClick={() => {
+                            if (isEditing) setEditingSlot(null);
+                            onSetFxSlot(activeBus, idx, null);
+                          }}
+                        >
+                          <X size={10} />
+                        </button>
+                      </span>
+                    </>
+                  )}
                   <button
-                    className={`mute-led ${slotEnabled[idx] ? "on" : "off"}`}
+                    className={`mute-led ${fx?.enabled ? "on" : "off"}`}
+                    disabled={!fx}
+                    title={fx ? (fx.enabled ? "Bypass effect" : "Enable effect") : "Empty slot"}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setSlotEnabled((prev) => prev.map((v, i) => (i === idx ? !v : v)));
+                      if (fx) onSetFxEnabled(activeBus, idx, !fx.enabled);
                     }}
                   />
                 </div>
@@ -420,35 +576,210 @@ export const MixerView: React.FC<MixerViewProps> = ({
             })}
           </div>
 
-          <div className="mixer-eq-box">
-            <div className="eq-canvas-wrap">
-              <canvas ref={eqCanvasRef} className="eq-canvas" />
-              <span className="eq-title">EQ</span>
+          {inspectedFx && inspectedDesc && editingSlot ? (
+            <div className="fx-param-panel">
+              <div className="fx-param-head">
+                <span className="fx-param-title">
+                  <Sliders size={10} /> {inspectedFx.name}
+                </span>
+                <button
+                  className="fx-mini-btn"
+                  title="Close parameters"
+                  onClick={() => setEditingSlot(null)}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+              <div className="fx-param-grid">
+                {inspectedDesc.params.map((p) => {
+                  const curVal =
+                    inspectedFx.param_values.find(([id]) => id === p.id)?.[1] ?? p.default_value;
+                  return (
+                    <div className="fx-param-cell" key={p.id}>
+                      <Knob
+                        value={curVal}
+                        min={p.min}
+                        max={p.max}
+                        defaultValue={p.default_value}
+                        size={22}
+                        bipolar={p.min < 0 && p.max > 0}
+                        onChange={(v) => onSetFxParam(editingSlot.bus, editingSlot.slot, p.id, v)}
+                        onHint={(h) =>
+                          onSetHint(h || `${inspectedFx.name} · ${p.name}: ${curVal.toFixed(1)} ${p.unit}`)
+                        }
+                      />
+                      <span className="fx-param-name">{p.name}</span>
+                      <span className="fx-param-val">
+                        {Math.abs(curVal) >= 100 ? Math.round(curVal) : curVal.toFixed(1)}
+                        {p.unit}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            <div className="eq-sliders">
-              {([0, 1, 2] as const).map((bandIdx) => (
-                <Fader
-                  key={bandIdx}
-                  value={eqBands[bandIdx]}
-                  min={-1}
-                  max={1}
-                  defaultValue={0}
-                  height={EQ_H}
-                  onChange={(v) =>
-                    setEqBands((prev) => {
-                      const next: [number, number, number] = [...prev];
-                      next[bandIdx] = v;
-                      return next;
-                    })
-                  }
-                />
-              ))}
+          ) : (
+            <div className="fx-footer-hint">
+              {activeBus === 0
+                ? "Click a slot to stack mastering FX · chain runs 1 → 8"
+                : "Click a slot to stack channel FX · chain runs 1 → 8"}
             </div>
-          </div>
+          )}
 
           <div className="fx-out">Out 1–2</div>
         </div>
       </div>
+
+      {/* Effect Picker dropdown */}
+      {fxPicker && (
+        <div
+          className="context-menu fx-picker-menu"
+          style={{ left: fxPicker.x, top: fxPicker.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="menu-group-lbl">Equalizer &amp; Mastering</div>
+          {masteringBuiltins.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => {
+                onSetFxSlot(fxPicker.bus, fxPicker.slot, p.id, p.name);
+                if (p.id === DEPECHE_EQ_ID) setEditingSlot(null);
+                else setEditingSlot({ bus: fxPicker.bus, slot: fxPicker.slot });
+                setFxPicker(null);
+              }}
+            >
+              <span>{p.name}</span>
+              <span className="menu-meta">{p.id === DEPECHE_EQ_ID ? "EQ" : "FX"}</span>
+            </button>
+          ))}
+
+          <div className="menu-sep" />
+          <div className="menu-group-lbl">Mixing &amp; Creative FX</div>
+          {mixingBuiltins.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => {
+                onSetFxSlot(fxPicker.bus, fxPicker.slot, p.id, p.name);
+                setEditingSlot({ bus: fxPicker.bus, slot: fxPicker.slot });
+                setFxPicker(null);
+              }}
+            >
+              <span>{p.name}</span>
+              <span className="menu-meta">FX</span>
+            </button>
+          ))}
+
+          {vstEffects.length > 0 && (
+            <>
+              <div className="menu-sep" />
+              <div className="menu-group-lbl">VST3 / VST2 Effects</div>
+              {vstEffects.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => {
+                    onSetFxSlot(fxPicker.bus, fxPicker.slot, p.id, p.name);
+                    setEditingSlot(null);
+                    setFxPicker(null);
+                  }}
+                >
+                  <span>{p.name}</span>
+                  <span className="menu-meta">{p.format.toUpperCase()}</span>
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Loaded FX slot context menu */}
+      {fxCtx && (
+        <div
+          className="context-menu"
+          style={{ left: fxCtx.x, top: fxCtx.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {(() => {
+            const fx = (fxCtx.bus === 0 ? masterEffects : mixer[fxCtx.bus - 1]?.effects ?? [])[fxCtx.slot];
+            if (!fx) return null;
+            const isVst = fx.plugin_id.startsWith("ext.");
+            const isDepecheEq = fx.plugin_id === DEPECHE_EQ_ID;
+            return (
+              <>
+                <button
+                  onClick={() => {
+                    if (isDepecheEq) onOpenDepecheEq(fxCtx.bus, fxCtx.slot);
+                    else if (isVst) onOpenFxEditor(fxCtx.bus, fxCtx.slot);
+                    else setEditingSlot({ bus: fxCtx.bus, slot: fxCtx.slot });
+                    setFxCtx(null);
+                  }}
+                >
+                  {isDepecheEq ? (
+                    <>
+                      <Sliders size={11} /> Open Depeche Equalizer
+                    </>
+                  ) : isVst ? (
+                    <>
+                      <ExternalLink size={11} /> Open VST window
+                    </>
+                  ) : (
+                    <>
+                      <Sliders size={11} /> Edit parameters
+                    </>
+                  )}
+                </button>
+                <button
+                  onClick={() => {
+                    const { x, y, bus, slot } = fxCtx;
+                    setFxCtx(null);
+                    setFxPicker({
+                      x: Math.max(8, Math.min(window.innerWidth - 220, x)),
+                      y: Math.max(8, Math.min(window.innerHeight - 320, y)),
+                      bus,
+                      slot,
+                    });
+                  }}
+                >
+                  Replace effect…
+                </button>
+                <div className="menu-sep" />
+                {fxCtx.slot > 0 && (
+                  <button
+                    onClick={() => {
+                      onMoveFxSlot(fxCtx.bus, fxCtx.slot, fxCtx.slot - 1);
+                      setFxCtx(null);
+                    }}
+                  >
+                    Move up
+                  </button>
+                )}
+                {fxCtx.slot < FX_SLOTS - 1 && (
+                  <button
+                    onClick={() => {
+                      onMoveFxSlot(fxCtx.bus, fxCtx.slot, fxCtx.slot + 1);
+                      setFxCtx(null);
+                    }}
+                  >
+                    Move down
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    if (editingSlot?.bus === fxCtx.bus && editingSlot?.slot === fxCtx.slot) {
+                      setEditingSlot(null);
+                    }
+                    onSetFxSlot(fxCtx.bus, fxCtx.slot, null);
+                    setFxCtx(null);
+                  }}
+                >
+                  Remove
+                </button>
+              </>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Insert strip context menu */}
       {ctxMenu && (
         <div
           className="context-menu"
