@@ -20,6 +20,8 @@ const MAGIC: i32 = i32::from_be_bytes(*b"VstP");
 const EFF_OPEN: i32 = 0;
 const EFF_CLOSE: i32 = 1;
 const EFF_GET_PARAM_NAME: i32 = 8;
+const EFF_GET_CHUNK: i32 = 23;
+const EFF_SET_CHUNK: i32 = 24;
 const EFF_EDIT_GET_RECT: i32 = 13;
 const EFF_EDIT_OPEN: i32 = 14;
 const EFF_EDIT_CLOSE: i32 = 15;
@@ -56,6 +58,7 @@ const AM_END_EDIT: i32 = 44;
 
 const FLAG_HAS_EDITOR: i32 = 1;
 const FLAG_CAN_REPLACING: i32 = 1 << 4;
+const FLAG_PROGRAM_CHUNKS: i32 = 1 << 5;
 const FLAG_IS_SYNTH: i32 = 1 << 8;
 
 const MIDI_EVENT_TYPE: i32 = 1;
@@ -574,6 +577,45 @@ impl Vst2Editor {
             match (*self.effect).dispatcher {
                 Some(d) => d(self.effect, opcode, 0, value, ptr, 0.0),
                 None => 0,
+            }
+        }
+    }
+
+    /// The plugin's state: its own chunk when it supports one, else every parameter value.
+    pub fn get_state(&self) -> Option<crate::PluginState> {
+        unsafe {
+            let fx = &*self.effect;
+            if fx.flags & FLAG_PROGRAM_CHUNKS != 0 {
+                let mut ptr: *mut c_void = std::ptr::null_mut();
+                let len = self.dispatch(EFF_GET_CHUNK, 0, &mut ptr as *mut *mut c_void as *mut c_void);
+                if len > 0 && !ptr.is_null() {
+                    let bytes = std::slice::from_raw_parts(ptr as *const u8, len as usize).to_vec();
+                    return Some(crate::PluginState::Vst2Chunk(bytes));
+                }
+            }
+            let get = fx.get_parameter?;
+            let values = (0..fx.num_params.max(0)).map(|i| get(self.effect, i)).collect();
+            Some(crate::PluginState::Vst2Params(values))
+        }
+    }
+
+    pub fn set_state(&self, state: &crate::PluginState) -> bool {
+        unsafe {
+            match state {
+                crate::PluginState::Vst2Chunk(bytes) => {
+                    let Some(d) = (*self.effect).dispatcher else { return false };
+                    d(self.effect, EFF_SET_CHUNK, 0, bytes.len() as isize, bytes.as_ptr() as *mut c_void, 0.0);
+                    true
+                }
+                crate::PluginState::Vst2Params(values) => {
+                    let Some(set) = (*self.effect).set_parameter else { return false };
+                    let n = (*self.effect).num_params.max(0) as usize;
+                    for (i, v) in values.iter().take(n).enumerate() {
+                        set(self.effect, i as i32, *v);
+                    }
+                    true
+                }
+                crate::PluginState::Vst3(_) => false,
             }
         }
     }

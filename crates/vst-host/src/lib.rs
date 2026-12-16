@@ -64,7 +64,33 @@ pub enum EditorHandle {
     None,
 }
 
+/// A loaded plugin's complete state (preset), to copy it into another instance.
+#[derive(Debug, Clone)]
+pub enum PluginState {
+    Vst3(Vec<u8>),
+    Vst2Chunk(Vec<u8>),
+    Vst2Params(Vec<f32>),
+}
+
 impl EditorHandle {
+    /// The plugin's current state, including edits made in its own window.
+    pub fn get_state(&self) -> Option<PluginState> {
+        match self {
+            EditorHandle::Vst3(ed) => ed.get_state().map(PluginState::Vst3),
+            EditorHandle::Vst2(ed) => ed.get_state(),
+            EditorHandle::None => None,
+        }
+    }
+
+    /// Loads a state taken from another instance of the same plugin.
+    pub fn set_state(&self, state: &PluginState) -> bool {
+        match (self, state) {
+            (EditorHandle::Vst3(ed), PluginState::Vst3(bytes)) => ed.set_state(bytes),
+            (EditorHandle::Vst2(ed), s) => ed.set_state(s),
+            _ => false,
+        }
+    }
+
     /// Mirror a parameter change made in the app into the plugin's editor.
     pub fn set_param(&self, id: u32, value: f32) {
         if let EditorHandle::Vst3(ed) = self {

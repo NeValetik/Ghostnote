@@ -616,9 +616,42 @@ impl IBStreamTrait for MemoryStream {
 /// The plugin's edit controller, kept on the main thread for its editor window.
 pub struct Vst3Editor {
     pub(crate) controller: Option<ComPtr<IEditController>>,
+    component: ComPtr<IComponent>,
+    separate_controller: bool,
 }
 
 impl Vst3Editor {
+    /// The plugin's full state (its preset, including edits made in its window). Hosts call
+    /// this from the main thread while audio runs; that's how every DAW saves projects.
+    pub fn get_state(&self) -> Option<Vec<u8>> {
+        let stream = ComWrapper::new(MemoryStream {
+            data: Cell::new((Vec::new(), 0)),
+        });
+        let s = stream.as_com_ref::<IBStream>()?;
+        if unsafe { self.component.getState(s.as_ptr()) } != kResultOk {
+            return None;
+        }
+        Some(std::mem::take(&mut stream.data.get().0))
+    }
+
+    /// Loads a state from [`get_state`](Self::get_state) into this plugin and its controller.
+    pub fn set_state(&self, bytes: &[u8]) -> bool {
+        let stream = ComWrapper::new(MemoryStream {
+            data: Cell::new((bytes.to_vec(), 0)),
+        });
+        let Some(s) = stream.as_com_ref::<IBStream>() else { return false };
+        if unsafe { self.component.setState(s.as_ptr()) } != kResultOk {
+            return false;
+        }
+        if self.separate_controller {
+            if let Some(ctrl) = &self.controller {
+                stream.data.get().1 = 0;
+                unsafe { ctrl.setComponentState(s.as_ptr()) };
+            }
+        }
+        true
+    }
+
     /// Mirror a parameter change made in the app into the plugin's editor.
     pub fn set_param(&self, id: u32, value: f32) {
         if let Some(ctrl) = &self.controller {
@@ -891,6 +924,8 @@ impl Vst3Plugin {
     pub fn editor_handle(&self) -> Vst3Editor {
         Vst3Editor {
             controller: self.controller.clone(),
+            component: self.component.clone(),
+            separate_controller: self.separate_controller,
         }
     }
 
