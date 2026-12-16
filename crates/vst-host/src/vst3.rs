@@ -11,7 +11,8 @@ use dspf_host::{ParamInfo, PluginInstance};
 use libloading::Library;
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, BusDirections_, BusInfo, Event, Event__type0,
-    IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandlerTrait,
+    IAttributeList, IAttributeList_, IAttributeList_iid, IAttributeListTrait, IMessage,
+    IMessage_iid, IMessageTrait, TChar, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandlerTrait,
     IComponentTrait, IConnectionPoint, IConnectionPointTrait, IEditController, IEditControllerTrait,
     IEventList, IEventListTrait, IHostApplication, IHostApplicationTrait, IParamValueQueue,
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, MediaTypes_, NoteOffEvent,
@@ -19,9 +20,9 @@ use vst3::Steinberg::Vst::{
     ProcessSetup, SpeakerArr, SpeakerArrangement, String128, SymbolicSampleSizes_,
 };
 use vst3::Steinberg::{
-    FUnknown, IBStream, IBStreamTrait, IBStream_, IPluginBaseTrait, IPluginFactory,
+    FIDString, FUnknown, IBStream, IBStreamTrait, IBStream_, IPluginBaseTrait, IPluginFactory,
     IPluginFactory2, IPluginFactory2Trait, IPluginFactoryTrait, PClassInfo, PClassInfo2, TUID,
-    int32, int64, kInvalidArgument, kNotImplemented, kResultFalse, kResultOk, tresult,
+    int32, int64, kInvalidArgument, kResultFalse, kResultOk, tresult,
 };
 use vst3::{Class, ComPtr, ComWrapper, Interface};
 
@@ -135,11 +136,217 @@ impl IHostApplicationTrait for HostApplication {
         kResultOk
     }
 
-    unsafe fn createInstance(&self, _cid: *mut TUID, _iid: *mut TUID, obj: *mut *mut c_void) -> tresult {
-        if !obj.is_null() {
-            unsafe { *obj = std::ptr::null_mut() };
+    /// Plugins whose editor and audio parts are separate objects talk through `IMessage`s
+    /// that the host must create. Many plugins don't check for failure here, so refusing
+    /// crashes them (typically as soon as their editor opens).
+    unsafe fn createInstance(&self, cid: *mut TUID, iid: *mut TUID, obj: *mut *mut c_void) -> tresult {
+        if obj.is_null() {
+            return kInvalidArgument;
         }
-        kNotImplemented
+        unsafe { *obj = std::ptr::null_mut() };
+        if cid.is_null() || iid.is_null() {
+            return kInvalidArgument;
+        }
+        let (cid, iid) = unsafe { (*cid, *iid) };
+        let wants = |id: &TUID| cid == *id && iid == *id;
+        if wants(&IMessage_iid) {
+            if let Some(ptr) = ComWrapper::new(HostMessage::default()).to_com_ptr::<IMessage>() {
+                unsafe { *obj = ptr.into_raw() as *mut c_void };
+                return kResultOk;
+            }
+        } else if wants(&IAttributeList_iid) {
+            if let Some(ptr) = ComWrapper::new(AttributeList::default()).to_com_ptr::<IAttributeList>() {
+                unsafe { *obj = ptr.into_raw() as *mut c_void };
+                return kResultOk;
+            }
+        }
+        kResultFalse
+    }
+}
+
+// --------------------------------------------------------------------------------------------
+// Messages between a plugin's controller and processor
+
+enum Attr {
+    Int(i64),
+    Float(f64),
+    Str(Vec<u16>),
+    Bin(Vec<u8>),
+}
+
+/// Typed key/value storage attached to a message.
+#[derive(Default)]
+struct AttributeList {
+    values: Mutex<HashMap<Vec<u8>, Attr>>,
+}
+
+impl Class for AttributeList {
+    type Interfaces = (IAttributeList,);
+}
+
+fn attr_key(id: IAttributeList_::AttrID) -> Option<Vec<u8>> {
+    if id.is_null() {
+        return None;
+    }
+    Some(unsafe { std::ffi::CStr::from_ptr(id) }.to_bytes().to_vec())
+}
+
+impl AttributeList {
+    fn set(&self, id: IAttributeList_::AttrID, value: Attr) -> tresult {
+        let (Some(key), Ok(mut map)) = (attr_key(id), self.values.lock()) else {
+            return kInvalidArgument;
+        };
+        map.insert(key, value);
+        kResultOk
+    }
+
+    fn with<R>(&self, id: IAttributeList_::AttrID, f: impl FnOnce(&Attr) -> Option<R>) -> Option<R> {
+        let key = attr_key(id)?;
+        let map = self.values.lock().ok()?;
+        f(map.get(&key)?)
+    }
+}
+
+impl IAttributeListTrait for AttributeList {
+    unsafe fn setInt(&self, id: IAttributeList_::AttrID, value: int64) -> tresult {
+        self.set(id, Attr::Int(value))
+    }
+
+    unsafe fn getInt(&self, id: IAttributeList_::AttrID, value: *mut int64) -> tresult {
+        match (value.is_null(), self.with(id, |a| if let Attr::Int(v) = a { Some(*v) } else { None })) {
+            (false, Some(v)) => {
+                unsafe { *value = v };
+                kResultOk
+            }
+            _ => kResultFalse,
+        }
+    }
+
+    unsafe fn setFloat(&self, id: IAttributeList_::AttrID, value: f64) -> tresult {
+        self.set(id, Attr::Float(value))
+    }
+
+    unsafe fn getFloat(&self, id: IAttributeList_::AttrID, value: *mut f64) -> tresult {
+        match (value.is_null(), self.with(id, |a| if let Attr::Float(v) = a { Some(*v) } else { None })) {
+            (false, Some(v)) => {
+                unsafe { *value = v };
+                kResultOk
+            }
+            _ => kResultFalse,
+        }
+    }
+
+    unsafe fn setString(&self, id: IAttributeList_::AttrID, string: *const TChar) -> tresult {
+        if string.is_null() {
+            return kInvalidArgument;
+        }
+        let mut text = Vec::new();
+        let mut i = 0;
+        while text.len() < 1 << 20 {
+            let c = unsafe { *string.add(i) };
+            if c == 0 {
+                break;
+            }
+            text.push(c);
+            i += 1;
+        }
+        self.set(id, Attr::Str(text))
+    }
+
+    unsafe fn getString(&self, id: IAttributeList_::AttrID, string: *mut TChar, size_in_bytes: u32) -> tresult {
+        let cap = size_in_bytes as usize / 2;
+        if string.is_null() || cap == 0 {
+            return kInvalidArgument;
+        }
+        self.with(id, |a| {
+            let Attr::Str(text) = a else { return None };
+            let n = text.len().min(cap - 1);
+            unsafe {
+                std::ptr::copy_nonoverlapping(text.as_ptr(), string, n);
+                *string.add(n) = 0;
+            }
+            Some(kResultOk)
+        })
+        .unwrap_or(kResultFalse)
+    }
+
+    unsafe fn setBinary(&self, id: IAttributeList_::AttrID, data: *const c_void, size_in_bytes: u32) -> tresult {
+        let bytes = if data.is_null() || size_in_bytes == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(data as *const u8, size_in_bytes as usize) }.to_vec()
+        };
+        self.set(id, Attr::Bin(bytes))
+    }
+
+    unsafe fn getBinary(
+        &self,
+        id: IAttributeList_::AttrID,
+        data: *mut *const c_void,
+        size_in_bytes: *mut u32,
+    ) -> tresult {
+        if data.is_null() || size_in_bytes.is_null() {
+            return kInvalidArgument;
+        }
+        // The pointer stays valid while the list lives and the value isn't replaced, as the
+        // SDK's own implementation guarantees.
+        self.with(id, |a| {
+            let Attr::Bin(bytes) = a else { return None };
+            unsafe {
+                *data = bytes.as_ptr() as *const c_void;
+                *size_in_bytes = bytes.len() as u32;
+            }
+            Some(kResultOk)
+        })
+        .unwrap_or(kResultFalse)
+    }
+}
+
+struct HostMessage {
+    id: Mutex<std::ffi::CString>,
+    attributes: ComWrapper<AttributeList>,
+}
+
+impl Default for HostMessage {
+    fn default() -> Self {
+        Self {
+            id: Mutex::new(std::ffi::CString::default()),
+            attributes: ComWrapper::new(AttributeList::default()),
+        }
+    }
+}
+
+impl Class for HostMessage {
+    type Interfaces = (IMessage,);
+}
+
+impl IMessageTrait for HostMessage {
+    unsafe fn getMessageID(&self) -> FIDString {
+        // The CString's buffer doesn't move when the guard drops; it lives until the next
+        // setMessageID, matching the SDK.
+        match self.id.lock() {
+            Ok(id) => id.as_ptr(),
+            Err(_) => std::ptr::null(),
+        }
+    }
+
+    unsafe fn setMessageID(&self, id: FIDString) {
+        let value = if id.is_null() {
+            std::ffi::CString::default()
+        } else {
+            unsafe { std::ffi::CStr::from_ptr(id) }.to_owned()
+        };
+        if let Ok(mut slot) = self.id.lock() {
+            *slot = value;
+        }
+    }
+
+    /// Not reference-counted for the caller, as in the SDK.
+    unsafe fn getAttributes(&self) -> *mut IAttributeList {
+        self.attributes
+            .as_com_ref::<IAttributeList>()
+            .map(|r| r.as_ptr())
+            .unwrap_or(std::ptr::null_mut())
     }
 }
 
@@ -953,5 +1160,52 @@ impl Drop for Vst3Plugin {
             }
             self.component.terminate();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vst3::ComRef;
+
+    #[test]
+    fn host_creates_messages_with_working_attributes() {
+        let host = ComWrapper::new(HostApplication);
+        let mut obj: *mut c_void = std::ptr::null_mut();
+        let (mut cid, mut iid) = (IMessage_iid, IMessage_iid);
+        let res = unsafe { host.createInstance(&mut cid, &mut iid, &mut obj) };
+        assert_eq!(res, kResultOk);
+        let msg = unsafe { ComPtr::from_raw(obj as *mut IMessage) }.expect("message");
+
+        unsafe {
+            msg.setMessageID(c"hello".as_ptr());
+            assert_eq!(std::ffi::CStr::from_ptr(msg.getMessageID()).to_bytes(), b"hello");
+
+            let attrs = ComRef::from_raw(msg.getAttributes()).expect("attributes");
+            assert_eq!(attrs.setInt(c"n".as_ptr(), 42), kResultOk);
+            let mut n = 0;
+            assert_eq!(attrs.getInt(c"n".as_ptr(), &mut n), kResultOk);
+            assert_eq!(n, 42);
+
+            let blob = [1u8, 2, 3];
+            attrs.setBinary(c"b".as_ptr(), blob.as_ptr() as *const c_void, 3);
+            let (mut ptr, mut len): (*const c_void, u32) = (std::ptr::null(), 0);
+            assert_eq!(attrs.getBinary(c"b".as_ptr(), &mut ptr, &mut len), kResultOk);
+            assert_eq!(std::slice::from_raw_parts(ptr as *const u8, len as usize), &blob);
+
+            let text: Vec<u16> = "Serum".encode_utf16().chain([0]).collect();
+            attrs.setString(c"s".as_ptr(), text.as_ptr());
+            let mut out = [0u16; 8];
+            assert_eq!(attrs.getString(c"s".as_ptr(), out.as_mut_ptr(), 16), kResultOk);
+            assert_eq!(&out[..6], &text[..]);
+
+            let mut missing = 0;
+            assert_eq!(attrs.getInt(c"nope".as_ptr(), &mut missing), kResultFalse);
+        }
+
+        let (mut cid, mut iid) = (IMessage_iid, IAttributeList_iid);
+        let mut obj: *mut c_void = std::ptr::null_mut();
+        assert_eq!(unsafe { host.createInstance(&mut cid, &mut iid, &mut obj) }, kResultFalse);
+        assert!(obj.is_null());
     }
 }
