@@ -8,6 +8,7 @@ members = [
     "crates/app",
     "crates/example-plugin",
     "crates/tauri-app",
+    "crates/vst-host",
 ]
 default-members = ["crates/app"]
 
@@ -35,3 +36,4 @@ dspf-api = { path = "crates/dspf-api" }
 dspf-host = { path = "crates/dspf-host" }
 plugins-builtin = { path = "crates/plugins-builtin" }
 engine = { path = "crates/engine" }
+vst-host = { path = "crates/vst-host" }

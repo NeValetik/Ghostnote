@@ -1,0 +1,147 @@
+//! VST2 and VST3 plugin hosting for Depeche Studio.
+//!
+//! Loaded plugins implement [`dspf_host::PluginInstance`], so the engine treats them like any
+//! other instrument: DSPF note events in, stereo audio out, parameters as normalized `0..=1`.
+//!
+//! Threading: create (and drop) plugins on the app's main thread. Many plugins, JUCE-based ones
+//! in particular, expect their setup and teardown on the thread that runs the GUI message loop.
+//! `process` may then be called from the audio thread.
+
+use std::path::{Path, PathBuf};
+
+use dspf_host::PluginInstance;
+
+pub mod vst2;
+pub mod vst3;
+
+/// Largest block passed to a plugin in one call; longer engine blocks are split.
+pub const MAX_BLOCK: usize = 4096;
+
+/// Most parameters exposed per plugin. Big synths have hundreds; the rest stay at their
+/// defaults (or whatever the plugin's own editor sets).
+pub const MAX_EXPOSED_PARAMS: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VstFormat {
+    Vst2,
+    Vst3,
+}
+
+impl VstFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VstFormat::Vst2 => "vst2",
+            VstFormat::Vst3 => "vst3",
+        }
+    }
+}
+
+/// What a loaded plugin reports about itself.
+#[derive(Debug, Clone)]
+pub struct VstInfo {
+    pub name: String,
+    pub vendor: String,
+    pub is_instrument: bool,
+}
+
+/// A plugin file found on disk (not loaded yet).
+#[derive(Debug, Clone)]
+pub struct VstFile {
+    pub format: VstFormat,
+    pub name: String,
+    pub path: PathBuf,
+}
+
+/// Loads the plugin at `path` and prepares it for processing at `sample_rate`.
+pub fn load(
+    format: VstFormat,
+    path: &Path,
+    sample_rate: f32,
+) -> Result<(Box<dyn PluginInstance>, VstInfo), String> {
+    match format {
+        VstFormat::Vst3 => {
+            let plugin = vst3::Vst3Plugin::load(path, sample_rate)?;
+            let info = plugin.info().clone();
+            Ok((Box::new(plugin), info))
+        }
+        VstFormat::Vst2 => {
+            let plugin = vst2::Vst2Plugin::load(path, sample_rate)?;
+            let info = plugin.info().clone();
+            Ok((Box::new(plugin), info))
+        }
+    }
+}
+
+/// Finds `.vst3` bundles under `dir` (without loading them).
+pub fn scan_vst3(dir: &Path, out: &mut Vec<VstFile>) {
+    scan(dir, 0, 4, &mut |path| {
+        let is_vst3 = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("vst3"));
+        // Skip leftover bundles with no binary inside (e.g. after an uninstall).
+        (is_vst3 && vst3::has_binary(path)).then_some(VstFormat::Vst3)
+    }, out);
+}
+
+/// Finds VST2 libraries under `dir`. On Windows any `.dll` may be one, so files are checked
+/// for the VST2 entry point by name in the export table, without loading them.
+pub fn scan_vst2(dir: &Path, out: &mut Vec<VstFile>) {
+    scan(dir, 0, 3, &mut |path| {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        let candidate = if cfg!(target_os = "windows") {
+            ext == "dll" && path.is_file()
+        } else if cfg!(target_os = "macos") {
+            ext == "vst"
+        } else {
+            ext == "so" && path.is_file()
+        };
+        (candidate && vst2::looks_like_vst2(path)).then_some(VstFormat::Vst2)
+    }, out);
+}
+
+fn scan(
+    dir: &Path,
+    depth: usize,
+    max_depth: usize,
+    matcher: &mut dyn FnMut(&Path) -> Option<VstFormat>,
+    out: &mut Vec<VstFile>,
+) {
+    if depth > max_depth || out.len() >= 500 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for path in entries {
+        if let Some(format) = matcher(&path) {
+            let name = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "Plugin".into());
+            out.push(VstFile { format, name, path });
+            // A `.vst3` bundle is a folder; don't look inside it for more plugins.
+            continue;
+        }
+        if path.is_dir() {
+            scan(&path, depth + 1, max_depth, matcher, out);
+        }
+    }
+}
+
+/// Converts a fixed-size, NUL-terminated C string buffer to a `String`.
+pub(crate) fn c_buf_to_string(buf: &[std::ffi::c_char]) -> String {
+    let bytes: Vec<u8> = buf
+        .iter()
+        .take_while(|&&c| c != 0)
+        .map(|&c| c as u8)
+        .collect();
+    String::from_utf8_lossy(&bytes).trim().to_string()
+}
+
+/// Converts a NUL-terminated UTF-16 buffer to a `String`.
+pub(crate) fn utf16_to_string(buf: &[u16]) -> String {
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len]).trim().to_string()
+}

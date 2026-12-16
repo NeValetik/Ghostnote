@@ -1,0 +1,12 @@
+[package]
+name = "vst-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VST2 and VST3 plugin hosting for Depeche Studio"
+
+[dependencies]
+dspf-api.workspace = true
+dspf-host.workspace = true
+libloading.workspace = true
+vst3 = "0.3"
