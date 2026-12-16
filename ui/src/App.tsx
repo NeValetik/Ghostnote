@@ -88,6 +88,7 @@ export const App: React.FC = () => {
   const [browserSide, setBrowserSide] = useState<"left" | "right">("left");
   const [showMixer, setShowMixer] = useState(true);
   const [showDeviceRack, setShowDeviceRack] = useState(false);
+  const [editorExpanded, setEditorExpanded] = useState(false);
   const [qwertyEnabled, setQwertyEnabled] = useState(true);
   const [focusedPane, setFocusedPane] = useState<PaneId | null>("rack");
   const paneFocus = useMemo(() => ({ focused: focusedPane, setFocused: setFocusedPane }), [focusedPane]);
@@ -159,6 +160,36 @@ export const App: React.FC = () => {
     void dawBridge.setSongMode(song);
   }, []);
 
+  /** Play/pause the active pattern directly from the Piano Roll (exits song mode if needed). */
+  const handleTogglePlayPattern = useCallback(() => {
+    if (telemetryRef.current.is_playing && !songMode) {
+      setIsPlaying(false);
+      void dawBridge.setPlaying(false);
+    } else {
+      if (songMode) {
+        setSongMode(false);
+        void dawBridge.setSongMode(false);
+      }
+      setIsPlaying(true);
+      void dawBridge.setPlaying(true);
+    }
+  }, [songMode]);
+
+  /** Play/pause the arrangement directly from Playlist (enters song mode if needed). */
+  const handleTogglePlaySong = useCallback(() => {
+    if (telemetryRef.current.is_playing && songMode) {
+      setIsPlaying(false);
+      void dawBridge.setPlaying(false);
+    } else {
+      if (!songMode) {
+        setSongMode(true);
+        void dawBridge.setSongMode(true);
+      }
+      setIsPlaying(true);
+      void dawBridge.setPlaying(true);
+    }
+  }, [songMode]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -183,14 +214,20 @@ export const App: React.FC = () => {
       }
       if (e.code === "F6") {
         e.preventDefault();
+        setEditorExpanded(false);
         setView((v) => (v === "rack" ? "studio" : "rack"));
         return;
       }
       if (e.code === "F7") {
         e.preventDefault();
         setView("studio");
-        if (editors.active === "playlist") editors.openRoll(selectedChannelId);
-        else editors.showPlaylist();
+        if (editors.active === "playlist") {
+          editors.openRoll(selectedChannelId);
+          setFocusedPane("roll");
+        } else {
+          editors.showPlaylist();
+          setFocusedPane("playlist");
+        }
         return;
       }
       if (e.code === "KeyL" && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -200,7 +237,12 @@ export const App: React.FC = () => {
       }
       if (e.code === "F9") {
         e.preventDefault();
-        setShowMixer((v) => !v);
+        if (editorExpanded) {
+          setEditorExpanded(false);
+          setShowMixer(true);
+        } else {
+          setShowMixer((v) => !v);
+        }
         return;
       }
       if (e.altKey && e.code === "F8") {
@@ -210,7 +252,11 @@ export const App: React.FC = () => {
       }
 
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      noteKey(e.code, true, e.repeat, selectedChannelId);
+      const keyChannelId =
+        focusedPane === "roll" && view === "studio" && typeof editors.active === "number"
+          ? editors.active
+          : selectedChannelId;
+      noteKey(e.code, true, e.repeat, keyChannelId);
     };
 
     const onKeyUp = (e: KeyboardEvent) => noteKey(e.code, false, false, selectedChannelId);
@@ -271,6 +317,9 @@ export const App: React.FC = () => {
     qwertyEnabled,
     qwertyOctave,
     selectedChannelId,
+    focusedPane,
+    view,
+    editorExpanded,
   ]);
 
   if (!project) {
@@ -673,14 +722,26 @@ export const App: React.FC = () => {
         editorMode={view === "rack" ? null : view === "roll" ? "roll" : rightPaneMode}
         onSetEditorMode={(mode) => {
           setView("studio");
-          if (mode === "playlist") editors.showPlaylist();
-          else editors.openRoll(selectedChannelId);
+          if (mode === "playlist") {
+            editors.showPlaylist();
+            setFocusedPane("playlist");
+          } else {
+            editors.openRoll(selectedChannelId);
+            setFocusedPane("roll");
+          }
         }}
         onExport={setExportFormat}
         songMode={songMode}
         onSetSongMode={handleSetSongMode}
         onToggleBrowser={() => setShowBrowser((v) => !v)}
-        onToggleMixer={() => setShowMixer((v) => !v)}
+        onToggleMixer={() => {
+          if (editorExpanded) {
+            setEditorExpanded(false);
+            setShowMixer(true);
+          } else {
+            setShowMixer((v) => !v);
+          }
+        }}
         onToggleDeviceRack={() => setShowDeviceRack((v) => !v)}
         onToggleQwerty={() => setQwertyEnabled((v) => !v)}
       />
@@ -692,51 +753,64 @@ export const App: React.FC = () => {
           <div
             className="workspace-top-area"
             style={{
-              flex: showMixer ? `0 0 ${(topHeightRatio * 100).toFixed(1)}%` : "1 1 0%",
+              flex: showMixer && !editorExpanded ? `0 0 ${(topHeightRatio * 100).toFixed(1)}%` : "1 1 0%",
             }}
             ref={topRowRef}
           >
             {view === "studio" && (
               <>
-                <div
-                  className="top-left-pane"
-                  style={{ flex: `0 0 ${(rackWidthRatio * 100).toFixed(1)}%` }}
-                >
-                  <ChannelRack
-                    channels={project.channels}
-                    {...rackPatternProps}
-                    plugins={addablePlugins}
-                    vstPlugins={discoveredVst}
-                    selectedChannelId={selectedChannelId}
-                    telemetryRef={telemetryRef}
-                    onSelectChannel={selectChannel}
-                    onOpenPianoRoll={(id) => editors.openRoll(id, true)}
-                    onPreviewPianoRoll={(id) => editors.openRoll(id)}
-                    onToggleStep={handleToggleStep}
-                    onSetChannelMix={handleSetChannelMix}
-                    onSetChannelRoute={handleSetChannelRoute}
-                    onAddSampleChannel={handleAddSampleChannel}
-                    onAddChannel={handleAddChannel}
-                    onOpenPluginEditor={handleOpenPluginEditor}
-                    onRemoveChannel={handleRemoveChannel}
-                    onRemoveChannels={handleRemoveChannels}
-                    onDuplicateChannels={handleDuplicateChannels}
-                    onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
-                    onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
-                    onSetPatternSteps={handleSetPatternSteps}
-                    onAuditionChannel={handleAuditionChannel}
-                    onSetHint={setHintText}
-                  />
-                </div>
+                {!editorExpanded && (
+                  <>
+                    <div
+                      className="top-left-pane"
+                      style={{ flex: `0 0 ${(rackWidthRatio * 100).toFixed(1)}%` }}
+                    >
+                      <ChannelRack
+                        channels={project.channels}
+                        {...rackPatternProps}
+                        plugins={addablePlugins}
+                        vstPlugins={discoveredVst}
+                        selectedChannelId={selectedChannelId}
+                        telemetryRef={telemetryRef}
+                        onSelectChannel={selectChannel}
+                        onOpenPianoRoll={(id) => {
+                          editors.openRoll(id, true);
+                          setFocusedPane("roll");
+                        }}
+                        onPreviewPianoRoll={(id) => {
+                          editors.openRoll(id);
+                          setFocusedPane("roll");
+                        }}
+                        onToggleStep={handleToggleStep}
+                        onSetChannelMix={handleSetChannelMix}
+                        onSetChannelRoute={handleSetChannelRoute}
+                        onAddSampleChannel={handleAddSampleChannel}
+                        onAddChannel={handleAddChannel}
+                        onOpenPluginEditor={handleOpenPluginEditor}
+                        onRemoveChannel={handleRemoveChannel}
+                        onRemoveChannels={handleRemoveChannels}
+                        onDuplicateChannels={handleDuplicateChannels}
+                        onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
+                        onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
+                        onSetPatternSteps={handleSetPatternSteps}
+                        onAuditionChannel={handleAuditionChannel}
+                        onSetHint={setHintText}
+                      />
+                    </div>
 
-                <div className="v-split-divider" onPointerDown={startHorizontalResize} />
+                    <div className="v-split-divider" onPointerDown={startHorizontalResize} />
+                  </>
+                )}
 
                 <div className="top-right-pane">
                   <EditorTabStrip
                     tabs={editors.tabs}
                     active={editors.active}
                     channels={project.channels}
-                    onActivate={editors.activate}
+                    onActivate={(ed) => {
+                      editors.activate(ed);
+                      setFocusedPane(ed === "playlist" ? "playlist" : "roll");
+                    }}
                     onPin={editors.pin}
                     onClose={editors.close}
                   />
@@ -744,6 +818,10 @@ export const App: React.FC = () => {
                     <PlaylistView
                       project={project}
                       telemetryRef={telemetryRef}
+                      isPlayingSong={isPlaying && songMode}
+                      onTogglePlaySong={handleTogglePlaySong}
+                      isExpanded={editorExpanded}
+                      onToggleExpand={() => setEditorExpanded((v) => !v)}
                       onSelectPattern={handleSelectPattern}
                       onSetHint={setHintText}
                       onArrangementChange={handleArrangementChange}
@@ -756,6 +834,10 @@ export const App: React.FC = () => {
                       pattern={activePattern}
                       nextNoteId={project.next_note_id}
                       telemetryRef={telemetryRef}
+                      isPlayingPattern={isPlaying && !songMode}
+                      onTogglePlayPattern={handleTogglePlayPattern}
+                      isExpanded={editorExpanded}
+                      onToggleExpand={() => setEditorExpanded((v) => !v)}
                       onUpdateNotes={handleUpdateNotes}
                       onPreviewNoteOn={(id, pitch, vel) =>
                         void dawBridge.previewNoteOn(id, pitch, vel)
@@ -809,6 +891,10 @@ export const App: React.FC = () => {
                 pattern={activePattern}
                 nextNoteId={project.next_note_id}
                 telemetryRef={telemetryRef}
+                isPlayingPattern={isPlaying && !songMode}
+                onTogglePlayPattern={handleTogglePlayPattern}
+                isExpanded={editorExpanded}
+                onToggleExpand={() => setEditorExpanded((v) => !v)}
                 onUpdateNotes={handleUpdateNotes}
                 onPreviewNoteOn={(id, pitch, vel) => void dawBridge.previewNoteOn(id, pitch, vel)}
                 onPreviewNoteOff={(id, pitch) => void dawBridge.previewNoteOff(id, pitch)}
@@ -818,7 +904,7 @@ export const App: React.FC = () => {
             )}
           </div>
 
-          {showMixer && (
+          {showMixer && !editorExpanded && (
             <>
               <div className="h-split-divider" onPointerDown={startVerticalResize} />
               <div className="workspace-mixer-area">
