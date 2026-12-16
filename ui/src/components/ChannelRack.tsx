@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Plus, Music, ChevronLeft, ChevronRight, Copy } from "lucide-react";
-import { MIXER_INSERTS } from "../types";
+import { MIXER_INSERTS, patternLoopSteps } from "../types";
 import type { Channel, Pattern, PluginDescriptor, Telemetry } from "../types";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
 import { useDropTarget, type DragPayload } from "../dnd";
@@ -560,18 +560,21 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                     onDoubleClick={() => onOpenPianoRoll(ch.id)}
                     title="Open in piano roll (double-click keeps the tab)"
                   >
-                    {notes.map((n) => {
-                      const leftPct = (n.start_step / pattern.num_steps) * 100;
-                      const widthPct = Math.max(2, (n.duration_steps / pattern.num_steps) * 100);
-                      const topPct = Math.max(8, Math.min(82, ((84 - n.pitch) / 48) * 100));
-                      return (
-                        <div
-                          key={n.id}
-                          className="mini-piano-note"
-                          style={{ left: `${leftPct}%`, width: `${widthPct}%`, top: `${topPct}%` }}
-                        />
-                      );
-                    })}
+                    {(() => {
+                      const loopSteps = patternLoopSteps(pattern);
+                      return notes.map((n) => {
+                        const leftPct = (n.start_step / loopSteps) * 100;
+                        const widthPct = Math.max(2, (n.duration_steps / loopSteps) * 100);
+                        const topPct = Math.max(8, Math.min(82, ((84 - n.pitch) / 48) * 100));
+                        return (
+                          <div
+                            key={n.id}
+                            className="mini-piano-note"
+                            style={{ left: `${leftPct}%`, width: `${widthPct}%`, top: `${topPct}%` }}
+                          />
+                        );
+                      });
+                    })()}
                   </div>
                 ) : (
                   <div className="steps-grid">
