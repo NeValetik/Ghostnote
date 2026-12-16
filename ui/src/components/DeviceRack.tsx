@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import type { Channel, PluginDescriptor } from "../types";
 import { Knob } from "./Knob";
+import { usePaneFocus } from "../paneFocus";
 
 interface DeviceRackProps {
   channel: Channel | undefined;
@@ -20,6 +21,7 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
   onOpenEditor,
 }) => {
   const [filter, setFilter] = useState("");
+  const pane = usePaneFocus("device");
   if (!channel) return null;
 
   const allParams = plugin?.params ?? [];
@@ -47,7 +49,7 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
   };
 
   return (
-    <footer className="device-rack">
+    <footer className="device-rack" {...pane.paneProps}>
       <div className="device-rack-info">
         <div className="device-rack-title" key={channel.id}>
           <span>{channel.name}</span>

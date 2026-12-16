@@ -12,6 +12,7 @@ import {
 import type { Project, Telemetry } from "../types";
 import { PatternShadow } from "./PatternShadow";
 import { beginDrag, useDropTarget } from "../dnd";
+import { isTypingTarget, usePaneFocus } from "../paneFocus";
 
 interface PlaylistClip {
   id: number;
@@ -71,6 +72,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const [clipLen, setClipLen] = useState<number | "auto">("auto");
   const [barPx, setBarPx] = useState(44);
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const pane = usePaneFocus("playlist");
   const [hover, setHover] = useState<{ track: number; bar: number } | null>(null);
 
   const playheadRef = useRef<HTMLDivElement>(null);
@@ -97,12 +99,19 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [telemetryRef, barPx]);
 
-  // Delete/Backspace removes the selection; Escape clears it.
+  // While focused: Ctrl+A selects every clip, Delete / Ctrl+Delete removes the selection,
+  // Escape clears it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (isTypingTarget(e) || !pane.focusedRef.current) return;
+      if ((e.ctrlKey || e.metaKey) && e.code === "KeyA") {
+        e.preventDefault();
+        setSelected(new Set(clipsRef.current.map((c) => c.id)));
+        if (clipsRef.current.length > 0) onSetHint(`${clipsRef.current.length} clips selected · Delete removes them`);
+        return;
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && selected.size > 0) {
+        e.preventDefault();
         setClips((prev) => prev.filter((c) => !selected.has(c.id)));
         setSelected(new Set());
       } else if (e.key === "Escape") {
@@ -111,7 +120,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected]);
+  }, [selected, pane.focusedRef, onSetHint]);
 
   // End any drag on release, wherever the pointer is.
   useEffect(() => {
@@ -364,7 +373,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     hover !== null && (tool === "draw" || tool === "paint") && !clipAt(hover.track, ghostBar, clips);
 
   return (
-    <section className="pane playlist-window">
+    <section className="pane playlist-window" {...pane.paneProps}>
       <div className="pane-head">
         <div className="pane-title-group">
           <span className="pane-title">Arrangement</span>

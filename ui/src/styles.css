@@ -787,6 +787,17 @@ button {
   border-radius: var(--radius);
   overflow: hidden;
   animation: fade-up var(--slow) var(--ease);
+  transition:
+    border-color var(--med) var(--ease),
+    box-shadow var(--med) var(--ease);
+}
+
+/* The focused panel: a soft accent outline. Ctrl+A / Delete act on it. */
+.pane[data-focused],
+.browser[data-focused],
+.device-rack[data-focused] {
+  border-color: rgba(154, 140, 236, 0.42);
+  box-shadow: 0 0 0 1px rgba(154, 140, 236, 0.12);
 }
 
 .pane-head {
@@ -1248,6 +1259,11 @@ button {
 
 .rack-row.selected {
   background: var(--bg-2);
+}
+
+.rack-row.marked {
+  background: var(--accent-tint);
+  box-shadow: inset 0 0 0 1px rgba(154, 140, 236, 0.3);
 }
 
 .rack-row.muted-row {

@@ -4,6 +4,7 @@ import { MIXER_INSERTS } from "../types";
 import type { Channel, Pattern, PluginDescriptor, Telemetry } from "../types";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
 import { useDropTarget, type DragPayload } from "../dnd";
+import { isTypingTarget, usePaneFocus } from "../paneFocus";
 
 interface ChannelRackProps {
   channels: Channel[];
@@ -29,6 +30,7 @@ interface ChannelRackProps {
   onOpenPluginEditor: (channelId: number) => void;
   onAddSampleChannel: (path: string, name?: string) => void;
   onRemoveChannel: (channelId: number) => void;
+  onRemoveChannels: (channelIds: number[]) => void;
   onFillSteps: (channelId: number, everyN: number) => void;
   onClearChannelSteps: (channelId: number) => void;
   onSetPatternSteps: (numSteps: number) => void;
@@ -198,6 +200,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onOpenPluginEditor,
   onAddSampleChannel,
   onRemoveChannel,
+  onRemoveChannels,
   onFillSteps,
   onClearChannelSteps,
   onSetPatternSteps,
@@ -208,6 +211,50 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onSetHint,
 }) => {
   const [addOpen, setAddOpen] = useState(false);
+  // Channels marked with Ctrl+A or Ctrl+click, for deleting several at once.
+  const [marked, setMarked] = useState<Set<number>>(new Set());
+  const pane = usePaneFocus("rack");
+  const markedRef = useRef(marked);
+  markedRef.current = marked;
+  const channelsRef = useRef(channels);
+  channelsRef.current = channels;
+
+  // Forget marks for channels that no longer exist.
+  useEffect(() => {
+    setMarked((prev) => {
+      const next = new Set([...prev].filter((id) => channels.some((c) => c.id === id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [channels]);
+
+  // While focused: Ctrl+A marks every channel, Delete / Ctrl+Delete removes the marked ones
+  // (Ctrl+Delete removes the selected channel when none are marked), Escape clears marks.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e) || !pane.focusedRef.current) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.code === "KeyA") {
+        e.preventDefault();
+        const all = channelsRef.current.map((c) => c.id);
+        setMarked(new Set(all));
+        onSetHint(`${all.length} channels selected · Delete removes them`);
+        return;
+      }
+      if (e.key === "Escape") {
+        setMarked(new Set());
+        return;
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        const ids = markedRef.current.size > 0 ? [...markedRef.current] : ctrl ? [selectedChannelId] : [];
+        if (ids.length === 0) return;
+        e.preventDefault();
+        setMarked(new Set());
+        onRemoveChannels(ids);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pane.focusedRef, selectedChannelId, onRemoveChannels, onSetHint]);
   const [dropPreview, setDropPreview] = useState<DragPayload | null>(null);
   const dropRef = useDropTarget<HTMLElement>({
     accepts: ["plugin", "sample"],
@@ -287,7 +334,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   };
 
   return (
-    <section className="pane channel-rack-window" ref={dropRef}>
+    <section className="pane channel-rack-window" ref={dropRef} {...pane.paneProps}>
       <div className="pane-head">
         <div className="pane-title-group">
           <span className="pane-title">Rack</span>
@@ -364,7 +411,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
             return (
               <div
                 key={ch.id}
-                className={`rack-row ${isSelected ? "selected" : ""} ${!audible ? "muted-row" : ""}`}
+                className={`rack-row ${isSelected ? "selected" : ""} ${marked.has(ch.id) ? "marked" : ""} ${!audible ? "muted-row" : ""}`}
                 style={{ animationDelay: `${Math.min(idx, 12) * 25}ms` }}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -407,7 +454,18 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
 
                 <button
                   className={`channel-pill ${isSelected ? "selected" : ""}`}
-                  onClick={() => {
+                  onClick={(e) => {
+                    if (e.ctrlKey || e.metaKey) {
+                      // Ctrl+click adds or removes this channel from the marked set.
+                      setMarked((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(ch.id)) next.delete(ch.id);
+                        else next.add(ch.id);
+                        return next;
+                      });
+                      return;
+                    }
+                    setMarked(new Set());
                     onSelectChannel(ch.id);
                     onAuditionChannel(ch.id);
                   }}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dawBridge, isTauri } from "./bridge";
 import { ChannelRack } from "./components/ChannelRack";
 import { DeviceRack } from "./components/DeviceRack";
@@ -16,6 +16,7 @@ import type {
   Telemetry,
   WorkspaceView,
 } from "./types";
+import { PaneFocusContext, type PaneId } from "./paneFocus";
 
 const QWERTY_KEY_MAP: Record<string, number> = {
   KeyZ: 0,
@@ -74,6 +75,8 @@ export const App: React.FC = () => {
   const [showMixer, setShowMixer] = useState(true);
   const [showDeviceRack, setShowDeviceRack] = useState(false);
   const [qwertyEnabled, setQwertyEnabled] = useState(true);
+  const [focusedPane, setFocusedPane] = useState<PaneId | null>("rack");
+  const paneFocus = useMemo(() => ({ focused: focusedPane, setFocused: setFocusedPane }), [focusedPane]);
   const [qwertyOctave, setQwertyOctave] = useState(3);
   const [topHeightRatio, setTopHeightRatio] = useState(0.43);
   const [rackWidthRatio, setRackWidthRatio] = useState(0.39);
@@ -125,6 +128,12 @@ export const App: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+
+      // Ctrl+A belongs to the focused panel; never select the whole page's text.
+      if ((e.ctrlKey || e.metaKey) && e.code === "KeyA") {
+        e.preventDefault();
+        return;
+      }
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -318,6 +327,24 @@ export const App: React.FC = () => {
         }
       })
       .catch((err) => setHintText(String(err)));
+  };
+
+  /** Removes several channels, one after another, then shows the final project once. */
+  const handleRemoveChannels = (channelIds: number[]) => {
+    void (async () => {
+      let proj: Project | null = null;
+      for (const id of channelIds) {
+        try {
+          proj = await dawBridge.removeChannel(id);
+        } catch (err) {
+          setHintText(String(err));
+        }
+      }
+      if (!proj) return;
+      setProject(proj);
+      if (channelIds.includes(selectedChannelId)) setSelectedChannelId(proj.channels[0]?.id ?? 1);
+      setHintText(`Removed ${channelIds.length} channel${channelIds.length === 1 ? "" : "s"}`);
+    })();
   };
 
   const handleSetChannelMix = (
@@ -525,6 +552,7 @@ export const App: React.FC = () => {
   ) : null;
 
   return (
+    <PaneFocusContext.Provider value={paneFocus}>
     <div className="daw-root">
       <TopMenuBar
         project={project}
@@ -607,6 +635,7 @@ export const App: React.FC = () => {
                     onAddChannel={handleAddChannel}
                     onOpenPluginEditor={handleOpenPluginEditor}
                     onRemoveChannel={handleRemoveChannel}
+                    onRemoveChannels={handleRemoveChannels}
                     onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
                     onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
                     onSetPatternSteps={handleSetPatternSteps}
@@ -664,6 +693,7 @@ export const App: React.FC = () => {
                 onAddChannel={handleAddChannel}
                 onOpenPluginEditor={handleOpenPluginEditor}
                 onRemoveChannel={handleRemoveChannel}
+                onRemoveChannels={handleRemoveChannels}
                 onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
                 onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
                 onSetPatternSteps={handleSetPatternSteps}
@@ -734,5 +764,6 @@ export const App: React.FC = () => {
         </div>
       </footer>
     </div>
+    </PaneFocusContext.Provider>
   );
 };

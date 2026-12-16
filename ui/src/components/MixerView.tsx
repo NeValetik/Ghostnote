@@ -3,6 +3,7 @@ import { MIXER_INSERTS } from "../types";
 import type { Channel, MixerInsert, Telemetry } from "../types";
 import { Fader } from "./Fader";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
+import { usePaneFocus } from "../paneFocus";
 
 interface MixerViewProps {
   channels: Channel[];
@@ -187,6 +188,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
   onMasterVolumeChange,
   onSetHint,
 }) => {
+  const pane = usePaneFocus("mixer");
   const barRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const eqCanvasRef = useRef<HTMLCanvasElement>(null);
   const eqDrawnRef = useRef<[number, number, number]>([0, 0, 0]);
@@ -320,7 +322,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
   const activeLabel = selectedMaster || selectedInsert == null ? "Master" : insertName(selectedInsert);
 
   return (
-    <section className="pane mixer-window">
+    <section className="pane mixer-window" {...pane.paneProps}>
       <div className="pane-head">
         <div className="pane-title-group">
           <span className="pane-title">Mixer</span>

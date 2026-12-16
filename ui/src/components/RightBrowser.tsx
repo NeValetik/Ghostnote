@@ -19,6 +19,7 @@ import {
 import { WaveThumb, drawPeaks, sizeCanvas, usePeaks, type WaveSource } from "./Waveform";
 import type { BrowserNode, PluginDescriptor, Project } from "../types";
 import { beginDrag } from "../dnd";
+import { usePaneFocus } from "../paneFocus";
 
 interface RightBrowserProps {
   project: Project;
@@ -73,6 +74,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
   onAddSampleFolder,
   onSetHint,
 }) => {
+  const pane = usePaneFocus("browser");
   const [tab, setTab] = useState<BrowserTab>("all");
   const [query, setQuery] = useState("");
   const [activeItem, setActiveItem] = useState<{
@@ -260,7 +262,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
   };
 
   return (
-    <aside className={`browser dock-${dockSide}`}>
+    <aside className={`browser dock-${dockSide}`} {...pane.paneProps}>
       <div className="browser-head">
         <div className="browser-search">
           <Search size={12} />

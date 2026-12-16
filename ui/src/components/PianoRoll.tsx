@@ -12,6 +12,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import type { Channel, Pattern, PianoNote, Telemetry } from "../types";
+import { isTypingTarget, usePaneFocus } from "../paneFocus";
 
 interface PianoRollProps {
   channel: Channel | undefined;
@@ -86,6 +87,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [tool, setTool] = useState<Tool>("draw");
   const [snapSteps, setSnapSteps] = useState<number>(1);
+  const pane = usePaneFocus("roll");
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
   // View + interaction state lives in refs: the canvas redraws every frame and
@@ -406,11 +408,11 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     clampView();
   };
 
-  // Keyboard: Delete, Ctrl+A, Esc, arrows transpose / nudge the selection.
+  // Keyboard (while this panel is focused): Ctrl+A, Delete / Ctrl+Delete, Esc, and arrows
+  // transpose / nudge the selection.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
+      if (isTypingTarget(e) || !pane.focusedRef.current) return;
       if (!channel) return;
       const sel = selectedRef.current;
 
@@ -786,7 +788,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   };
 
   return (
-    <section className="pane piano-roll-window">
+    <section className="pane piano-roll-window" {...pane.paneProps}>
       <div className="pane-head">
         <div className="pane-title-group">
           <span className="pane-title">Piano roll</span>
