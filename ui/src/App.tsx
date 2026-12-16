@@ -762,6 +762,7 @@ export const App: React.FC = () => {
                       }
                       onPreviewNoteOff={(id, pitch) => void dawBridge.previewNoteOff(id, pitch)}
                       onSetHint={setHintText}
+                      heldNotesRef={heldNotesRef}
                     />
                   )}
                 </div>
@@ -812,6 +813,7 @@ export const App: React.FC = () => {
                 onPreviewNoteOn={(id, pitch, vel) => void dawBridge.previewNoteOn(id, pitch, vel)}
                 onPreviewNoteOff={(id, pitch) => void dawBridge.previewNoteOff(id, pitch)}
                 onSetHint={setHintText}
+                heldNotesRef={heldNotesRef}
               />
             )}
           </div>

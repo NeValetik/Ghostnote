@@ -24,7 +24,13 @@ interface PianoRollProps {
   onPreviewNoteOff: (channelId: number, pitch: number) => void;
   onSwitchToPlaylist?: () => void;
   onSetHint: (text: string) => void;
+  /** Notes held on the computer keyboard: midi -> channel id. Lit on the keyboard. */
+  heldNotesRef?: React.MutableRefObject<Map<number, number>>;
 }
+
+/** Fade-in and fade-out of a pressed key's glow, in ms. */
+const PRESS_ATTACK = 40;
+const PRESS_RELEASE = 260;
 
 const MIN_PITCH = 36; // C2
 const MAX_PITCH = 84; // C6
@@ -82,6 +88,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   onPreviewNoteOff,
   onSwitchToPlaylist,
   onSetHint,
+  heldNotesRef,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -93,6 +100,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   // View + interaction state lives in refs: the canvas redraws every frame and
   // the pointer handlers need the latest values without re-rendering React.
   const viewRef = useRef({ scrollX: 0, scrollY: 180, zoomX: 1 });
+  // Pressed keys: when each went down or up, for the glow.
+  const pressRef = useRef(new Map<number, { down: boolean; t: number; from: number }>());
   const hoverPitchRef = useRef<number | null>(null);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -173,6 +182,47 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const stepW = (gridW / Math.max(1, numSteps)) * viewRef.current.zoomX;
         const hoverPitch = hoverPitchRef.current;
         const sel = selectedRef.current;
+
+        // Keys held right now: typed on the computer keyboard for this channel, or clicked.
+        const now = performance.now();
+        const held = new Set<number>();
+        if (channel) {
+          heldNotesRef?.current.forEach((chId, midi) => {
+            if (chId === channel.id) held.add(midi);
+          });
+        }
+        const pianoDrag = dragRef.current;
+        if (pianoDrag?.type === "piano") held.add(pianoDrag.pitch);
+        const presses = pressRef.current;
+        const level = (p: { down: boolean; t: number; from: number }) =>
+          p.down
+            ? Math.min(1, p.from + (now - p.t) / PRESS_ATTACK)
+            : Math.max(0, p.from * (1 - (now - p.t) / PRESS_RELEASE));
+        for (const midi of held) {
+          const p = presses.get(midi);
+          if (p?.down) continue;
+          presses.set(midi, { down: true, t: now, from: p ? level(p) : 0 });
+          // A note played outside the visible range scrolls it into view.
+          const y = pitchToY(midi);
+          if (midi >= MIN_PITCH && midi <= MAX_PITCH && (y < RULER_H || y + ROW_H > ch - VEL_LANE_H)) {
+            viewRef.current.scrollY += y - (RULER_H + (ch - RULER_H - VEL_LANE_H) / 2);
+            clampView();
+          }
+        }
+        const glow = new Map<number, number>();
+        for (const [midi, p] of presses) {
+          if (p.down && !held.has(midi)) {
+            const released = { down: false, t: now, from: level(p) };
+            presses.set(midi, released);
+            glow.set(midi, released.from);
+            continue;
+          }
+          const g = level(p);
+          // Only a released key that has faded out goes; a key just pressed starts at 0.
+          if (!p.down && g <= 0) presses.delete(midi);
+          else glow.set(midi, Math.max(g, 0.05));
+        }
+        const [cr, cg, cb] = channel?.color ?? [154, 140, 236];
         const noteFill = "#9a8cec";
 
         ctx.fillStyle = "#1a1a20";
@@ -189,6 +239,12 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           if (y + ROW_H < RULER_H || y > RULER_H + gridH) continue;
           ctx.fillStyle = hoverPitch === pitch ? "#2a283d" : isBlackKey(pitch) ? "#1c1c22" : "#222229";
           ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
+          const g = glow.get(pitch);
+          if (g) {
+            // The played note's row lights faintly, so you see where it would go.
+            ctx.fillStyle = `rgba(${cr},${cg},${cb},${0.13 * g})`;
+            ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
+          }
           ctx.fillStyle = pitch % 12 === 0 ? "#3a3a45" : "#17171c";
           ctx.fillRect(KEY_WIDTH, y + ROW_H - 1, gridW, 1);
         }
@@ -273,6 +329,18 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           const hov = hoverPitch === pitch;
           ctx.fillStyle = black ? (hov ? "#433d5e" : "#202026") : hov ? "#565078" : "#3a3a43";
           ctx.fillRect(0, y, KEY_WIDTH - 1, ROW_H - 1);
+          const g = glow.get(pitch);
+          if (g) {
+            // Pressed: the key fills with the channel's colour and shows the note's name.
+            ctx.fillStyle = `rgba(${cr},${cg},${cb},${0.9 * g})`;
+            ctx.fillRect(0, y, KEY_WIDTH - 1, ROW_H - 1);
+            ctx.fillStyle = `rgba(255,255,255,${0.5 * g})`;
+            ctx.fillRect(KEY_WIDTH - 3, y, 2, ROW_H - 1);
+            ctx.fillStyle = `rgba(18,16,28,${g})`;
+            ctx.font = "600 9.5px Inter, system-ui, sans-serif";
+            ctx.fillText(midiLabel(pitch), 6, y + ROW_H - 4);
+            continue;
+          }
           if (pitch % 12 === 0) {
             ctx.fillStyle = "#a4a4b0";
             ctx.font = "500 9.5px Inter, system-ui, sans-serif";
