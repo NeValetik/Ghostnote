@@ -11,8 +11,9 @@ use dspf_host::{ParamInfo, PluginInstance, PluginRegistry};
 use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance};
 use vst_host::{EditorHandle, EditorWindow, VstFile, VstFormat, VstInfo};
 use engine::{
-    AudioChannelInit, AudioEngine, AudioTelemetry, Channel, EngineCommand, MIXER_INSERTS,
-    MixerInsert, Pattern, PianoNote, PluginGarbage, Project, SCOPE_LEN,
+    ArrangementClip, AudioChannelInit, AudioEngine, AudioTelemetry, Channel, EngineCommand,
+    ExportFormat, MIXER_INSERTS, MixerInsert, Pattern, PianoNote, PluginGarbage, Project,
+    RenderChannel, SCOPE_LEN, SongSchedule,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
@@ -78,6 +79,8 @@ pub struct BrowserNodeDto {
 pub struct TelemetryDto {
     pub playhead_step: f32,
     pub is_playing: bool,
+    /// Playing the arrangement; `playhead_step` is then a song position.
+    pub song_mode: bool,
     pub peak_left: f32,
     pub peak_right: f32,
     pub sample_rate: u32,
@@ -171,6 +174,10 @@ struct DawState {
     editor_windows: HashMap<u32, EditorWindow>,
     /// Decoded audio for sampler channels, by file path.
     sample_cache: HashMap<String, SampleData>,
+    /// A song export is rendering in the background.
+    exporting: bool,
+    /// Set to stop the running export.
+    export_cancel: Arc<AtomicBool>,
 }
 
 struct AppState {
@@ -212,6 +219,8 @@ impl DawState {
             editors: HashMap::new(),
             editor_windows: HashMap::new(),
             sample_cache: HashMap::new(),
+            exporting: false,
+            export_cancel: Arc::new(AtomicBool::new(false)),
         };
 
         state.sync_all_channels_to_engine();
@@ -387,11 +396,54 @@ impl DawState {
         }
         self.engine
             .send(EngineCommand::UpdatePattern(self.project.active_pattern().clone()));
+        self.sync_song();
     }
 
     fn sync_active_pattern(&self) {
         self.engine
             .send(EngineCommand::UpdatePattern(self.project.active_pattern().clone()));
+        // Pattern edits change what the arrangement plays too.
+        self.sync_song();
+    }
+
+    /// Sends the arrangement's notes to the engine for song-mode playback.
+    fn sync_song(&self) {
+        self.engine
+            .send(EngineCommand::UpdateSong(Arc::new(SongSchedule::build(&self.project))));
+    }
+
+    /// A second instance of a channel's plugin for offline rendering, set up like the live one:
+    /// for VSTs a copy of the live plugin's full state (including edits made in its window),
+    /// otherwise the channel's parameter values.
+    fn render_instance(&mut self, ch: &Channel, sample_rate: f32) -> Result<Box<dyn PluginInstance>, String> {
+        if ch.plugin_id == SAMPLER_ID {
+            let path = ch.sample_path.as_deref().ok_or("Sampler channel has no sample")?;
+            let data = self.load_sample(path)?;
+            let mut inst: Box<dyn PluginInstance> = Box::new(SamplerInstance::new(data, sample_rate));
+            for &(pid, val) in &ch.param_values {
+                inst.set_param(pid, val);
+            }
+            return Ok(inst);
+        }
+        if let Some((format, path)) = self.vst_location(ch) {
+            let (mut inst, _info, copy) = vst_host::load(format, &path, sample_rate)?;
+            let state = self.editors.get(&ch.id).and_then(|live| live.get_state());
+            let restored = state.is_some_and(|st| copy.set_state(&st));
+            if !restored {
+                for &(pid, val) in &ch.param_values {
+                    inst.set_param(pid, val);
+                }
+            }
+            return Ok(inst);
+        }
+        let mut inst = self
+            .registry
+            .instantiate(&ch.plugin_id, sample_rate)
+            .map_err(|e| e.to_string())?;
+        for &(pid, val) in &ch.param_values {
+            inst.set_param(pid, val);
+        }
+        Ok(inst)
     }
 
     fn plugin_descriptors(&mut self) -> Vec<PluginDescriptorDto> {
@@ -508,6 +560,7 @@ fn snapshot_telemetry(
     TelemetryDto {
         playhead_step: telemetry.playhead_step(),
         is_playing: telemetry.is_playing(),
+        song_mode: telemetry.song_mode(),
         peak_left,
         peak_right,
         sample_rate: telemetry.sample_rate(),
@@ -910,6 +963,158 @@ fn set_channel_param(
             editor.set_param(param_id, value);
         }
     }
+    Ok(())
+}
+
+/// Stores the playlist and rebuilds song-mode playback from it.
+#[tauri::command]
+fn set_arrangement(
+    state: State<AppState>,
+    arrangement: Vec<ArrangementClip>,
+    muted_tracks: Vec<u32>,
+) -> Result<(), String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    daw.project.arrangement = arrangement;
+    daw.project.muted_tracks = muted_tracks;
+    daw.sync_song();
+    Ok(())
+}
+
+/// Song mode plays the arrangement; pattern mode loops the current pattern.
+#[tauri::command]
+fn set_song_mode(state: State<AppState>, song: bool) -> Result<(), String> {
+    let daw = state.daw.lock().map_err(|e| e.to_string())?;
+    daw.engine.send(EngineCommand::SetSongMode(song));
+    Ok(())
+}
+
+/// Moves the playhead, in steps (16ths).
+#[tauri::command]
+fn set_position(state: State<AppState>, step: f64) -> Result<(), String> {
+    let daw = state.daw.lock().map_err(|e| e.to_string())?;
+    daw.engine.send(EngineCommand::SetPosition(step));
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+struct ExportOptionsDto {
+    /// "wav" or "mp3".
+    format: String,
+    /// WAV bit depth: 16, 24, or 32 (float).
+    bits: Option<u16>,
+    /// MP3 bitrate.
+    kbps: Option<u16>,
+    sample_rate: Option<u32>,
+}
+
+#[derive(Clone, Serialize)]
+struct ExportDoneDto {
+    path: String,
+    seconds: f32,
+}
+
+/// Asks where to save, then renders the arrangement in the background. Progress arrives as
+/// `export-progress` (0..1) events, then `export-done` or `export-failed`. Returns the chosen
+/// path, or `None` if the dialog was cancelled.
+#[tauri::command]
+fn export_song(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    options: ExportOptionsDto,
+) -> Result<Option<String>, String> {
+    let (format, ext, label) = match options.format.as_str() {
+        "mp3" => (ExportFormat::Mp3 { kbps: options.kbps.unwrap_or(320) }, "mp3", "MP3 audio"),
+        _ => (ExportFormat::Wav { bits: options.bits.unwrap_or(24) }, "wav", "WAV audio"),
+    };
+    let file_name = {
+        let daw = state.daw.lock().map_err(|e| e.to_string())?;
+        if daw.exporting {
+            return Err("An export is already running".into());
+        }
+        if SongSchedule::build(&daw.project).length_steps <= 0.0 {
+            return Err("The arrangement is empty: place some patterns on the playlist first".into());
+        }
+        let stem: String = daw
+            .project
+            .name
+            .chars()
+            .map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c })
+            .collect();
+        format!("{}.{ext}", stem.trim())
+    };
+    // The lock is released while the dialog is open.
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Export song")
+        .add_filter(label, &[ext])
+        .set_file_name(&file_name)
+        .save_file()
+    else {
+        return Ok(None);
+    };
+
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    let sample_rate = options
+        .sample_rate
+        .filter(|sr| (22_050..=192_000).contains(sr))
+        .unwrap_or(daw.engine.sample_rate as u32) as f32;
+    let project = daw.project.clone();
+    let mut channels = Vec::with_capacity(project.channels.len());
+    for ch in &project.channels {
+        match daw.render_instance(ch, sample_rate) {
+            Ok(plugin) => channels.push(RenderChannel { channel_id: ch.id, plugin }),
+            Err(err) => log::warn!("Export: skipping {}: {err}", ch.name),
+        }
+    }
+    daw.exporting = true;
+    let cancel = Arc::clone(&daw.export_cancel);
+    cancel.store(false, Ordering::Relaxed);
+    drop(daw);
+
+    let shown = path.display().to_string();
+    std::thread::Builder::new()
+        .name("depeche-export".into())
+        .spawn(move || {
+            let mut last = -1.0f32;
+            let result = engine::render_song(&project, &mut channels, sample_rate, |p| {
+                if p - last >= 0.01 || p >= 1.0 {
+                    last = p;
+                    let _ = app.emit("export-progress", p);
+                }
+                !cancel.load(Ordering::Relaxed)
+            })
+            .and_then(|audio| {
+                engine::write_audio(&path, &audio, format)?;
+                Ok(audio.left.len() as f32 / audio.sample_rate as f32)
+            });
+            // Plugin instances are torn down on the main thread, like the live ones.
+            let _ = app.run_on_main_thread(move || drop(channels));
+            if let Ok(mut daw) = app.state::<AppState>().daw.lock() {
+                daw.exporting = false;
+            }
+            match result {
+                Ok(seconds) => {
+                    let _ = app.emit(
+                        "export-done",
+                        ExportDoneDto {
+                            path: path.display().to_string(),
+                            seconds,
+                        },
+                    );
+                }
+                Err(err) => {
+                    let _ = std::fs::remove_file(&path);
+                    let _ = app.emit("export-failed", err);
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(Some(shown))
+}
+
+#[tauri::command]
+fn cancel_export(state: State<AppState>) -> Result<(), String> {
+    let daw = state.daw.lock().map_err(|e| e.to_string())?;
+    daw.export_cancel.store(true, Ordering::Relaxed);
     Ok(())
 }
 
@@ -1458,6 +1663,11 @@ fn main() {
             set_insert_mix,
             set_channel_param,
             open_plugin_editor,
+            set_arrangement,
+            set_song_mode,
+            set_position,
+            export_song,
+            cancel_export,
             toggle_step,
             fill_steps,
             clear_channel_steps,
