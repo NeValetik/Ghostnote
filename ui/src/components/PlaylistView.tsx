@@ -317,8 +317,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           <span className="pane-title">Arrangement</span>
         </div>
 
-        <div className="pl-toolbar">
-          <div className="pl-tools">
+        <div className="edit-toolbar">
+          <div className="edit-tools">
             {TOOLS.map((t) => (
               <button
                 key={t.id}
