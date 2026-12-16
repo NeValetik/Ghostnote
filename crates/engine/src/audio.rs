@@ -10,9 +10,12 @@ use dspf_host::PluginInstance;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::render::SongSchedule;
-use crate::model::{MixerInsert, Pattern, MIXER_INSERTS};
+use crate::model::{MixerInsert, Pattern, FX_SLOTS, MIXER_INSERTS};
 
 pub const SCOPE_LEN: usize = 128;
+pub const SPECTRUM_BINS: usize = 64;
+const FFT_SIZE: usize = 1024;
+const FFT_HOP: usize = 512;
 const MAX_CHANNEL_METERS: usize = 32;
 
 /// Live lock-free telemetry read by the UI thread at 60 FPS.
@@ -29,6 +32,10 @@ pub struct AudioTelemetry {
     scope_cursor: AtomicU32,
     channel_peaks: [AtomicU32; MAX_CHANNEL_METERS],
     insert_peaks: [AtomicU32; MIXER_INSERTS],
+    /// Log-spaced 20 Hz..20 kHz FFT spectrum magnitudes normalized to `0.0..=1.0` (-72..0 dB).
+    spectrum_bins: [AtomicU32; SPECTRUM_BINS],
+    /// Bus tapped by the spectrum analyzer (`0` = Master, `1..=16` = Insert).
+    spectrum_bus: AtomicU32,
 }
 
 impl AudioTelemetry {
@@ -45,6 +52,8 @@ impl AudioTelemetry {
             scope_cursor: AtomicU32::new(0),
             channel_peaks: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             insert_peaks: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            spectrum_bins: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+            spectrum_bus: AtomicU32::new(0),
         }
     }
 
@@ -97,6 +106,17 @@ impl AudioTelemetry {
             *dst = f32::from_bits(self.scope_samples[idx].load(Ordering::Relaxed));
         }
     }
+
+    pub fn set_spectrum_bus(&self, bus: u32) {
+        self.spectrum_bus
+            .store(bus.min(MIXER_INSERTS as u32), Ordering::Relaxed);
+    }
+
+    pub fn read_spectrum(&self, out: &mut [f32; SPECTRUM_BINS]) {
+        for (i, dst) in out.iter_mut().enumerate() {
+            *dst = f32::from_bits(self.spectrum_bins[i].load(Ordering::Relaxed));
+        }
+    }
 }
 
 /// Initialization payload for adding a channel to the audio thread.
@@ -145,6 +165,30 @@ pub enum EngineCommand {
         index: usize,
         insert: MixerInsert,
     },
+    /// Load or clear an effect slot. `bus == 0` is Master; `1..=MIXER_INSERTS` are mixer inserts.
+    SetFxSlot {
+        bus: usize,
+        slot: usize,
+        plugin: Option<Box<dyn PluginInstance>>,
+        enabled: bool,
+    },
+    SetFxEnabled {
+        bus: usize,
+        slot: usize,
+        enabled: bool,
+    },
+    SetFxParam {
+        bus: usize,
+        slot: usize,
+        param_id: u32,
+        value: f32,
+    },
+    MoveFxSlot {
+        bus: usize,
+        from: usize,
+        to: usize,
+    },
+    ClearAllFx,
     PreviewNoteOn {
         channel_id: u32,
         note: u8,
@@ -215,6 +259,11 @@ impl MetronomeClick {
     }
 }
 
+struct FxSlotRuntime {
+    plugin: Box<dyn PluginInstance>,
+    enabled: bool,
+}
+
 struct AudioState {
     sample_rate: f32,
     bpm: f32,
@@ -238,6 +287,14 @@ struct AudioState {
     inserts: [MixerInsert; MIXER_INSERTS],
     bus_left: Vec<Vec<f32>>,
     bus_right: Vec<Vec<f32>>,
+    insert_fx: Vec<Vec<Option<FxSlotRuntime>>>,
+    master_fx: Vec<Option<FxSlotRuntime>>,
+    fft_ring: [f32; FFT_SIZE],
+    fft_pos: usize,
+    fft_hop: usize,
+    fft_re: [f32; FFT_SIZE],
+    fft_im: [f32; FFT_SIZE],
+    fft_smooth: [f32; SPECTRUM_BINS],
 }
 
 impl AudioState {
@@ -407,12 +464,87 @@ impl AudioState {
                 }
                 EngineCommand::SetInsertMix { index, insert } => {
                     if let Some(slot) = self.inserts.get_mut(index) {
-                        *slot = MixerInsert {
-                            volume: insert.volume.clamp(0.0, 1.5),
-                            pan: insert.pan.clamp(-1.0, 1.0),
-                            muted: insert.muted,
-                            solo: insert.solo,
+                        slot.volume = insert.volume.clamp(0.0, 1.5);
+                        slot.pan = insert.pan.clamp(-1.0, 1.0);
+                        slot.muted = insert.muted;
+                        slot.solo = insert.solo;
+                    }
+                }
+                EngineCommand::SetFxSlot {
+                    bus,
+                    slot,
+                    plugin,
+                    enabled,
+                } => {
+                    if slot < FX_SLOTS {
+                        let old = if bus == 0 {
+                            self.master_fx
+                                .get_mut(slot)
+                                .and_then(|c| std::mem::replace(c, plugin.map(|p| FxSlotRuntime { plugin: p, enabled })))
+                        } else {
+                            self.insert_fx
+                                .get_mut(bus - 1)
+                                .and_then(|v| v.get_mut(slot))
+                                .and_then(|c| std::mem::replace(c, plugin.map(|p| FxSlotRuntime { plugin: p, enabled })))
                         };
+                        if let Some(old) = old {
+                            self.discard(old.plugin);
+                        }
+                    }
+                }
+                EngineCommand::SetFxEnabled { bus, slot, enabled } => {
+                    let target = if bus == 0 {
+                        self.master_fx.get_mut(slot)
+                    } else {
+                        self.insert_fx
+                            .get_mut(bus - 1)
+                            .and_then(|v| v.get_mut(slot))
+                    };
+                    if let Some(Some(fx)) = target {
+                        fx.enabled = enabled;
+                    }
+                }
+                EngineCommand::SetFxParam {
+                    bus,
+                    slot,
+                    param_id,
+                    value,
+                } => {
+                    let target = if bus == 0 {
+                        self.master_fx.get_mut(slot)
+                    } else {
+                        self.insert_fx
+                            .get_mut(bus - 1)
+                            .and_then(|v| v.get_mut(slot))
+                    };
+                    if let Some(Some(fx)) = target {
+                        fx.plugin.set_param(param_id, value);
+                    }
+                }
+                EngineCommand::MoveFxSlot { bus, from, to } => {
+                    if from < FX_SLOTS && to < FX_SLOTS && from != to {
+                        let list = if bus == 0 {
+                            Some(&mut self.master_fx)
+                        } else {
+                            self.insert_fx.get_mut(bus - 1)
+                        };
+                        if let Some(slots) = list {
+                            slots.swap(from, to);
+                        }
+                    }
+                }
+                EngineCommand::ClearAllFx => {
+                    for s in 0..self.master_fx.len() {
+                        if let Some(old) = self.master_fx[s].take() {
+                            self.discard(old.plugin);
+                        }
+                    }
+                    for b in 0..self.insert_fx.len() {
+                        for s in 0..self.insert_fx[b].len() {
+                            if let Some(old) = self.insert_fx[b][s].take() {
+                                self.discard(old.plugin);
+                            }
+                        }
                     }
                 }
                 EngineCommand::PreviewNoteOn {
@@ -669,14 +801,38 @@ impl AudioState {
                 .store(ch_peak.to_bits(), Ordering::Relaxed);
         }
 
-        // Insert buses: fader, pan, mute/solo, then into master.
+        // Insert buses: stacked FX chain, fader, pan, mute/solo, then into master.
+        let spectrum_bus = self.telemetry.spectrum_bus.load(Ordering::Relaxed) as usize;
+        let mut spectrum_fed = false;
         let any_insert_solo = self.inserts.iter().any(|ins| ins.solo);
         for b in 0..MIXER_INSERTS {
             let ins = &self.inserts[b];
             let audible = if any_insert_solo { ins.solo } else { !ins.muted };
-            if !bus_used[b] || !audible {
+            let has_fx = self.insert_fx[b].iter().any(|s| s.as_ref().is_some_and(|f| f.enabled));
+            if (!bus_used[b] && !has_fx) || !audible {
                 self.telemetry.insert_peaks[b].store(0.0_f32.to_bits(), Ordering::Relaxed);
+                if spectrum_bus == b + 1 {
+                    self.feed_spectrum_silence(frames);
+                    spectrum_fed = true;
+                }
                 continue;
+            }
+            if !bus_used[b] {
+                self.bus_left[b][..frames].fill(0.0);
+                self.bus_right[b][..frames].fill(0.0);
+            }
+            // Process stacked effects 0..FX_SLOTS in series.
+            for slot in &mut self.insert_fx[b] {
+                if let Some(fx) = slot {
+                    if fx.enabled {
+                        fx.plugin.process(
+                            &mut self.bus_left[b][..frames],
+                            &mut self.bus_right[b][..frames],
+                            &[],
+                            &host_info,
+                        );
+                    }
+                }
             }
             let gain_l = ((1.0 - ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
             let gain_r = ((1.0 + ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
@@ -688,7 +844,28 @@ impl AudioState {
                 self.mix_right[i] += r;
                 peak = peak.max(l.abs()).max(r.abs());
             }
+            if spectrum_bus == b + 1 {
+                self.feed_spectrum_bus(b, frames, gain_l, gain_r);
+                spectrum_fed = true;
+            }
             self.telemetry.insert_peaks[b].store(peak.to_bits(), Ordering::Relaxed);
+        }
+
+        // Master bus: process stacked mastering effects 0..FX_SLOTS in series.
+        for slot in &mut self.master_fx {
+            if let Some(fx) = slot {
+                if fx.enabled {
+                    fx.plugin.process(
+                        &mut self.mix_left[..frames],
+                        &mut self.mix_right[..frames],
+                        &[],
+                        &host_info,
+                    );
+                }
+            }
+        }
+        if !spectrum_fed {
+            self.feed_spectrum_master(frames);
         }
 
         // Mix metronome + master gain + soft clip + peak & scope telemetry
@@ -722,6 +899,139 @@ impl AudioState {
         self.telemetry
             .peak_right_bits
             .store(peak_r.to_bits(), Ordering::Relaxed);
+    }
+
+    fn feed_spectrum_silence(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.fft_ring[self.fft_pos] = 0.0;
+            self.fft_pos = (self.fft_pos + 1) & (FFT_SIZE - 1);
+            self.fft_hop += 1;
+            if self.fft_hop >= FFT_HOP {
+                self.fft_hop = 0;
+                self.compute_spectrum();
+            }
+        }
+    }
+
+    fn feed_spectrum_bus(&mut self, bus: usize, frames: usize, gain_l: f32, gain_r: f32) {
+        for i in 0..frames {
+            let mono = 0.5 * (self.bus_left[bus][i] * gain_l + self.bus_right[bus][i] * gain_r);
+            self.fft_ring[self.fft_pos] = mono;
+            self.fft_pos = (self.fft_pos + 1) & (FFT_SIZE - 1);
+            self.fft_hop += 1;
+            if self.fft_hop >= FFT_HOP {
+                self.fft_hop = 0;
+                self.compute_spectrum();
+            }
+        }
+    }
+
+    fn feed_spectrum_master(&mut self, frames: usize) {
+        let mv = self.master_volume;
+        for i in 0..frames {
+            let mono = 0.5 * (self.mix_left[i] + self.mix_right[i]) * mv;
+            self.fft_ring[self.fft_pos] = mono;
+            self.fft_pos = (self.fft_pos + 1) & (FFT_SIZE - 1);
+            self.fft_hop += 1;
+            if self.fft_hop >= FFT_HOP {
+                self.fft_hop = 0;
+                self.compute_spectrum();
+            }
+        }
+    }
+
+    fn compute_spectrum(&mut self) {
+        let n = FFT_SIZE;
+        let start = self.fft_pos;
+        for i in 0..n {
+            let w = 0.5 * (1.0 - (TAU * i as f32 / (n - 1) as f32).cos());
+            self.fft_re[i] = self.fft_ring[(start + i) & (n - 1)] * w;
+            self.fft_im[i] = 0.0;
+        }
+        fft_in_place(&mut self.fft_re, &mut self.fft_im);
+
+        let sr = self.sample_rate.max(8000.0);
+        let half = n / 2;
+        let inv_n = 2.0 / (n as f32 * 0.5); // compensate for Hann window coherent gain
+        let f_min = 20.0_f32;
+        let f_max = (sr * 0.48).min(20000.0);
+        let ratio = (f_max / f_min).ln();
+
+        for b in 0..SPECTRUM_BINS {
+            let t0 = b as f32 / SPECTRUM_BINS as f32;
+            let t1 = (b + 1) as f32 / SPECTRUM_BINS as f32;
+            let f0 = f_min * (ratio * t0).exp();
+            let f1 = f_min * (ratio * t1).exp();
+            let k0 = ((f0 * n as f32 / sr).floor() as usize).clamp(1, half - 1);
+            let k1 = ((f1 * n as f32 / sr).ceil() as usize).clamp(k0, half - 1);
+
+            let mut peak_sq = 0.0_f32;
+            for k in k0..=k1 {
+                let re = self.fft_re[k];
+                let im = self.fft_im[k];
+                let mag_sq = re * re + im * im;
+                if mag_sq > peak_sq {
+                    peak_sq = mag_sq;
+                }
+            }
+            let mag = peak_sq.sqrt() * inv_n;
+            let db = 20.0 * (mag + 1e-6).log10();
+            let norm = ((db + 72.0) / 72.0).clamp(0.0, 1.0);
+            let prev = self.fft_smooth[b];
+            let next = if norm > prev {
+                prev + (norm - prev) * 0.65
+            } else {
+                prev * 0.84 + norm * 0.16
+            };
+            self.fft_smooth[b] = next;
+            self.telemetry.spectrum_bins[b].store(next.to_bits(), Ordering::Relaxed);
+        }
+    }
+}
+
+/// Zero-allocation in-place radix-2 Cooley-Tukey FFT (`len` must be a power of two).
+fn fft_in_place(re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    // Bit-reversal permutation
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2usize;
+    while len <= n {
+        let half = len >> 1;
+        let ang = -TAU / len as f32;
+        let wlen_re = ang.cos();
+        let wlen_im = ang.sin();
+        let mut i = 0;
+        while i < n {
+            let mut w_re = 1.0_f32;
+            let mut w_im = 0.0_f32;
+            for k in 0..half {
+                let u_re = re[i + k];
+                let u_im = im[i + k];
+                let v_re = re[i + k + half] * w_re - im[i + k + half] * w_im;
+                let v_im = re[i + k + half] * w_im + im[i + k + half] * w_re;
+                re[i + k] = u_re + v_re;
+                im[i + k] = u_im + v_im;
+                re[i + k + half] = u_re - v_re;
+                im[i + k + half] = u_im - v_im;
+                let next_re = w_re * wlen_re - w_im * wlen_im;
+                w_im = w_re * wlen_im + w_im * wlen_re;
+                w_re = next_re;
+            }
+            i += len;
+        }
+        len <<= 1;
     }
 }
 
@@ -836,6 +1146,16 @@ impl AudioEngine {
             inserts: std::array::from_fn(|_| MixerInsert::default()),
             bus_left: vec![vec![0.0; 2048]; MIXER_INSERTS],
             bus_right: vec![vec![0.0; 2048]; MIXER_INSERTS],
+            insert_fx: (0..MIXER_INSERTS)
+                .map(|_| (0..FX_SLOTS).map(|_| None).collect())
+                .collect(),
+            master_fx: (0..FX_SLOTS).map(|_| None).collect(),
+            fft_ring: [0.0; FFT_SIZE],
+            fft_pos: 0,
+            fft_hop: 0,
+            fft_re: [0.0; FFT_SIZE],
+            fft_im: [0.0; FFT_SIZE],
+            fft_smooth: [0.0; SPECTRUM_BINS],
         };
 
         let mut engine = Self {
@@ -948,6 +1268,14 @@ impl AudioEngine {
         st.sample_rate = sample_rate as f32;
         for ch in &mut st.channels {
             ch.plugin.reset(sample_rate as f32);
+        }
+        for bus in &mut st.insert_fx {
+            for slot in bus.iter_mut().flatten() {
+                slot.plugin.reset(sample_rate as f32);
+            }
+        }
+        for slot in st.master_fx.iter_mut().flatten() {
+            slot.plugin.reset(sample_rate as f32);
         }
     }
 
