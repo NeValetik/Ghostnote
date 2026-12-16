@@ -23,6 +23,8 @@ pub struct AudioTelemetry {
     peak_left_bits: AtomicU32,
     peak_right_bits: AtomicU32,
     sample_rate: AtomicU32,
+    /// The output device in use. Only written when the stream is (re)opened.
+    device_name: std::sync::Mutex<String>,
     scope_samples: [AtomicU32; SCOPE_LEN],
     scope_cursor: AtomicU32,
     channel_peaks: [AtomicU32; MAX_CHANNEL_METERS],
@@ -38,6 +40,7 @@ impl AudioTelemetry {
             peak_left_bits: AtomicU32::new(0.0_f32.to_bits()),
             peak_right_bits: AtomicU32::new(0.0_f32.to_bits()),
             sample_rate: AtomicU32::new(sample_rate),
+            device_name: std::sync::Mutex::new(String::new()),
             scope_samples: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             scope_cursor: AtomicU32::new(0),
             channel_peaks: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
@@ -67,6 +70,11 @@ impl AudioTelemetry {
 
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate.load(Ordering::Relaxed)
+    }
+
+    /// Name of the output device audio is going to.
+    pub fn device_name(&self) -> String {
+        self.device_name.lock().map(|n| n.clone()).unwrap_or_default()
     }
 
     pub fn channel_peak(&self, channel_id: u32) -> f32 {
@@ -755,7 +763,16 @@ fn event_sample_offset(
 pub type PluginGarbage = Arc<std::sync::Mutex<Consumer<Box<dyn PluginInstance>>>>;
 
 pub struct AudioEngine {
-    _stream: Option<cpal::Stream>,
+    stream: Option<cpal::Stream>,
+    /// The engine's state. The stream's callback renders it; when the output device changes the
+    /// old stream is dropped and a new one takes it over, so channels and plugins survive.
+    state: Arc<std::sync::Mutex<AudioState>>,
+    /// Set by the stream's error callback (for example the device was unplugged).
+    stream_failed: Arc<AtomicBool>,
+    /// The device the user chose by name; `None` follows the system's default output.
+    requested_device: Option<String>,
+    /// The system default when the stream was opened, to notice when it changes.
+    default_at_open: Option<String>,
     producer: Producer<EngineCommand>,
     garbage: PluginGarbage,
     telemetry: Arc<AudioTelemetry>,
@@ -763,51 +780,39 @@ pub struct AudioEngine {
     pub sample_rate: f32,
 }
 
+/// Name of the system's default output device.
+fn default_output_name(host: &cpal::Host) -> Option<String> {
+    host.default_output_device().and_then(|d| d.name().ok())
+}
+
+/// Output devices the system offers, by name.
+pub fn output_device_names() -> Vec<String> {
+    let host = cpal::default_host();
+    let mut names: Vec<String> = host
+        .output_devices()
+        .map(|devs| devs.filter_map(|d| d.name().ok()).collect())
+        .unwrap_or_default();
+    names.dedup();
+    names
+}
+
 impl AudioEngine {
-    /// Start the real-time CPAL audio output stream.
-    /// Falls back cleanly to a silent offline handle if no output device is available.
+    /// Start the real-time CPAL audio output on the system's default output device.
+    /// Falls back cleanly to a silent handle if no output device is available.
     pub fn start(initial_pattern: Pattern, bpm: f32, master_volume: f32) -> Self {
         let (producer, consumer) = RingBuffer::<EngineCommand>::new(512);
         let (garbage_tx, garbage_rx) = RingBuffer::<Box<dyn PluginInstance>>::new(256);
         let garbage_rx: PluginGarbage = Arc::new(std::sync::Mutex::new(garbage_rx));
 
-        let host = cpal::default_host();
-        let Some(device) = host.default_output_device() else {
-            log::warn!("No default audio output device found; running in silent mode.");
-            let telemetry = Arc::new(AudioTelemetry::new(44100));
-            return Self {
-                _stream: None,
-                producer,
-                garbage: Arc::clone(&garbage_rx),
-                telemetry,
-                device_name: "No Audio Device".into(),
-                sample_rate: 44100.0,
-            };
-        };
+        // The device's rate replaces this once a stream opens.
+        let sample_rate = cpal::default_host()
+            .default_output_device()
+            .and_then(|d| d.default_output_config().ok())
+            .map_or(44100, |c| c.sample_rate().0);
+        let telemetry = Arc::new(AudioTelemetry::new(sample_rate));
 
-        let device_name = device.name().unwrap_or_else(|_| "Default Output".into());
-        let supported = match device.default_output_config() {
-            Ok(cfg) => cfg,
-            Err(err) => {
-                log::error!("Failed to query default output config: {err}");
-                let telemetry = Arc::new(AudioTelemetry::new(44100));
-                return Self {
-                    _stream: None,
-                    producer,
-                    garbage: Arc::clone(&garbage_rx),
-                    telemetry,
-                    device_name: format!("{device_name} (unavailable)"),
-                    sample_rate: 44100.0,
-                };
-            }
-        };
-
-        let sample_rate = supported.sample_rate().0 as f32;
-        let channels = supported.channels() as usize;
-        let telemetry = Arc::new(AudioTelemetry::new(supported.sample_rate().0));
-
-        let mut state = AudioState {
-            sample_rate,
+        let state = AudioState {
+            sample_rate: sample_rate as f32,
             bpm,
             swing: 0.0,
             master_volume,
@@ -831,101 +836,116 @@ impl AudioEngine {
             bus_right: vec![vec![0.0; 2048]; MIXER_INSERTS],
         };
 
-        let config: cpal::StreamConfig = supported.clone().into();
-        let err_fn = |err| log::error!("Audio stream error: {err}");
-
-        let stream_res = match supported.sample_format() {
-            cpal::SampleFormat::F32 => device.build_output_stream(
-                &config,
-                move |data: &mut [f32], _| {
-                    let frames = data.len() / channels.max(1);
-                    state.render_block(frames);
-                    write_interleaved_f32(data, channels, &state.mix_left[..frames], &state.mix_right[..frames]);
-                },
-                err_fn,
-                None,
-            ),
-            cpal::SampleFormat::I16 => device.build_output_stream(
-                &config,
-                move |data: &mut [i16], _| {
-                    let frames = data.len() / channels.max(1);
-                    state.render_block(frames);
-                    for i in 0..frames {
-                        let l = (state.mix_left[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-                        let r = (state.mix_right[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-                        if channels == 1 {
-                            data[i] = ((l as i32 + r as i32) / 2) as i16;
-                        } else {
-                            let base = i * channels;
-                            data[base] = l;
-                            data[base + 1] = r;
-                            for c in 2..channels {
-                                data[base + c] = 0;
-                            }
-                        }
-                    }
-                },
-                err_fn,
-                None,
-            ),
-            cpal::SampleFormat::U16 => device.build_output_stream(
-                &config,
-                move |data: &mut [u16], _| {
-                    let frames = data.len() / channels.max(1);
-                    state.render_block(frames);
-                    for i in 0..frames {
-                        let l = ((state.mix_left[i].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
-                        let r = ((state.mix_right[i].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
-                        if channels == 1 {
-                            data[i] = ((l as u32 + r as u32) / 2) as u16;
-                        } else {
-                            let base = i * channels;
-                            data[base] = l;
-                            data[base + 1] = r;
-                            for c in 2..channels {
-                                data[base + c] = u16::MAX / 2;
-                            }
-                        }
-                    }
-                },
-                err_fn,
-                None,
-            ),
-            other => {
-                log::error!("Unsupported sample format: {other:?}");
-                return Self {
-                    _stream: None,
-                    producer,
-                    garbage: Arc::clone(&garbage_rx),
-                    telemetry,
-                    device_name: format!("{device_name} (unsupported format)"),
-                    sample_rate,
-                };
-            }
+        let mut engine = Self {
+            stream: None,
+            state: Arc::new(std::sync::Mutex::new(state)),
+            stream_failed: Arc::new(AtomicBool::new(false)),
+            requested_device: None,
+            default_at_open: None,
+            producer,
+            garbage: garbage_rx,
+            telemetry,
+            device_name: "No Audio Device".into(),
+            sample_rate: sample_rate as f32,
         };
+        engine.open_output();
+        engine
+    }
 
-        let stream = match stream_res {
-            Ok(s) => {
-                if let Err(err) = s.play() {
-                    log::error!("Failed to start audio stream: {err}");
-                    None
-                } else {
-                    Some(s)
-                }
+    /// Sends audio to the named device, or with `None` to whatever the system's default
+    /// output is (following it when it changes).
+    pub fn set_output_device(&mut self, name: Option<String>) -> Result<(), String> {
+        if let Some(n) = &name {
+            if !output_device_names().iter().any(|d| d == n) {
+                return Err(format!("Audio output '{n}' was not found"));
+            }
+        }
+        self.requested_device = name;
+        self.open_output();
+        Ok(())
+    }
+
+    /// The device chosen by name, if any (`None` means the system default).
+    pub fn requested_output_device(&self) -> Option<&str> {
+        self.requested_device.as_deref()
+    }
+
+    /// Call every second or so: reopens the output when the stream failed (the device went
+    /// away) or, when following the system default, when the default changed. Returns true
+    /// when the output was reopened.
+    pub fn poll_output(&mut self) -> bool {
+        let failed = self.stream_failed.swap(false, Ordering::Relaxed);
+        let default_now = default_output_name(&cpal::default_host());
+        let default_changed =
+            self.requested_device.is_none() && default_now.is_some() && default_now != self.default_at_open;
+        // With no stream, retry once a device exists, so plugging one in brings sound back.
+        let retry = self.stream.is_none() && default_now.is_some();
+        if failed || default_changed || retry {
+            let before = (self.stream.is_some(), self.device_name.clone());
+            self.open_output();
+            return (self.stream.is_some(), self.device_name.clone()) != before || failed;
+        }
+        false
+    }
+
+    /// (Re)opens the output stream on the requested device, or the default one.
+    fn open_output(&mut self) {
+        // Stop the old stream first: its callback holds the state lock while it renders.
+        self.stream = None;
+        self.stream_failed.store(false, Ordering::Relaxed);
+
+        let host = cpal::default_host();
+        self.default_at_open = default_output_name(&host);
+        let device = match &self.requested_device {
+            Some(name) => host
+                .output_devices()
+                .ok()
+                .and_then(|mut devs| devs.find(|d| d.name().ok().as_deref() == Some(name.as_str())))
+                .or_else(|| {
+                    log::warn!("Audio output '{name}' is gone; using the system default");
+                    host.default_output_device()
+                }),
+            None => host.default_output_device(),
+        };
+        let Some(device) = device else {
+            log::warn!("No audio output device found; running silent.");
+            self.set_device_name("No Audio Device".into());
+            return;
+        };
+        let name = device.name().unwrap_or_else(|_| "Default Output".into());
+
+        match build_output_stream(&device, &self.state, &self.stream_failed) {
+            Ok((stream, sample_rate)) => {
+                self.apply_sample_rate(sample_rate);
+                self.stream = Some(stream);
+                log::info!("Audio output: {name} at {sample_rate} Hz");
+                self.set_device_name(name);
             }
             Err(err) => {
-                log::error!("Failed to build audio stream: {err}");
-                None
+                log::error!("Could not open audio output '{name}': {err}");
+                self.set_device_name(format!("{name} (unavailable)"));
             }
-        };
+        }
+    }
 
-        Self {
-            _stream: stream,
-            producer,
-            garbage: Arc::clone(&garbage_rx),
-            telemetry,
-            device_name,
-            sample_rate,
+    fn set_device_name(&mut self, name: String) {
+        if let Ok(mut n) = self.telemetry.device_name.lock() {
+            *n = name.clone();
+        }
+        self.device_name = name;
+    }
+
+    /// A device can run at a different rate: plugins are reset to it.
+    fn apply_sample_rate(&mut self, sample_rate: u32) {
+        self.sample_rate = sample_rate as f32;
+        self.telemetry.sample_rate.store(sample_rate, Ordering::Relaxed);
+        let Ok(mut st) = self.state.lock() else { return };
+        if st.sample_rate as u32 == sample_rate {
+            return;
+        }
+        st.sample_rate = sample_rate as f32;
+        for ch in &mut st.channels {
+            ch.plugin.reset(sample_rate as f32);
         }
     }
 
@@ -947,6 +967,111 @@ impl AudioEngine {
     pub fn telemetry_arc(&self) -> Arc<AudioTelemetry> {
         Arc::clone(&self.telemetry)
     }
+}
+
+/// Builds and starts an output stream on `device` that renders the shared engine state.
+fn build_output_stream(
+    device: &cpal::Device,
+    state: &Arc<std::sync::Mutex<AudioState>>,
+    failed: &Arc<AtomicBool>,
+) -> Result<(cpal::Stream, u32), String> {
+    let supported = device.default_output_config().map_err(|e| e.to_string())?;
+    let sample_rate = supported.sample_rate().0;
+    let channels = supported.channels() as usize;
+    let config: cpal::StreamConfig = supported.clone().into();
+    let failed = Arc::clone(failed);
+    let err_fn = move |err: cpal::StreamError| {
+        log::error!("Audio stream error: {err}");
+        failed.store(true, Ordering::Relaxed);
+    };
+
+    /// Renders one block into `mix_left`/`mix_right`; `None` (play silence) while the state
+    /// is being handed between streams.
+    fn render(state: &std::sync::Mutex<AudioState>, frames: usize) -> Option<std::sync::MutexGuard<'_, AudioState>> {
+        let mut st = state.try_lock().ok()?;
+        st.render_block(frames);
+        Some(st)
+    }
+
+    let stream = match supported.sample_format() {
+        cpal::SampleFormat::F32 => {
+            let state = Arc::clone(state);
+            device.build_output_stream(
+                &config,
+                move |data: &mut [f32], _| {
+                    let frames = data.len() / channels.max(1);
+                    match render(&state, frames) {
+                        Some(st) => write_interleaved_f32(data, channels, &st.mix_left[..frames], &st.mix_right[..frames]),
+                        None => data.fill(0.0),
+                    }
+                },
+                err_fn,
+                None,
+            )
+        }
+        cpal::SampleFormat::I16 => {
+            let state = Arc::clone(state);
+            device.build_output_stream(
+                &config,
+                move |data: &mut [i16], _| {
+                    let frames = data.len() / channels.max(1);
+                    let Some(st) = render(&state, frames) else {
+                        data.fill(0);
+                        return;
+                    };
+                    for i in 0..frames {
+                        let l = (st.mix_left[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                        let r = (st.mix_right[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                        if channels == 1 {
+                            data[i] = ((l as i32 + r as i32) / 2) as i16;
+                        } else {
+                            let base = i * channels;
+                            data[base] = l;
+                            data[base + 1] = r;
+                            for c in 2..channels {
+                                data[base + c] = 0;
+                            }
+                        }
+                    }
+                },
+                err_fn,
+                None,
+            )
+        }
+        cpal::SampleFormat::U16 => {
+            let state = Arc::clone(state);
+            device.build_output_stream(
+                &config,
+                move |data: &mut [u16], _| {
+                    let frames = data.len() / channels.max(1);
+                    let Some(st) = render(&state, frames) else {
+                        data.fill(u16::MAX / 2);
+                        return;
+                    };
+                    for i in 0..frames {
+                        let l = ((st.mix_left[i].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
+                        let r = ((st.mix_right[i].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
+                        if channels == 1 {
+                            data[i] = ((l as u32 + r as u32) / 2) as u16;
+                        } else {
+                            let base = i * channels;
+                            data[base] = l;
+                            data[base + 1] = r;
+                            for c in 2..channels {
+                                data[base + c] = u16::MAX / 2;
+                            }
+                        }
+                    }
+                },
+                err_fn,
+                None,
+            )
+        }
+        other => return Err(format!("unsupported sample format {other:?}")),
+    }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok((stream, sample_rate))
 }
 
 fn write_interleaved_f32(out: &mut [f32], channels: usize, left: &[f32], right: &[f32]) {

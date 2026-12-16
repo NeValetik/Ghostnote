@@ -6,6 +6,7 @@ pub mod render;
 
 pub use audio::{
     AudioChannelInit, AudioEngine, AudioTelemetry, EngineCommand, PluginGarbage, SCOPE_LEN,
+    output_device_names,
 };
 pub use render::{ExportFormat, RenderChannel, RenderedAudio, SongSchedule, render_song, write_audio};
 pub use model::{
