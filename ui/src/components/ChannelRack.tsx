@@ -3,6 +3,7 @@ import { Plus, Music, ChevronLeft, ChevronRight, Copy } from "lucide-react";
 import { MIXER_INSERTS } from "../types";
 import type { Channel, Pattern, PluginDescriptor, Telemetry } from "../types";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
+import { useDropTarget, type DragPayload } from "../dnd";
 
 interface ChannelRackProps {
   channels: Channel[];
@@ -24,7 +25,8 @@ interface ChannelRackProps {
     solo: boolean
   ) => void;
   onSetChannelRoute: (channelId: number, mixerTrack: number | null) => void;
-  onAddChannel: (pluginId: string) => void;
+  onAddChannel: (pluginId: string, customName?: string) => void;
+  onAddSampleChannel: (path: string, name?: string) => void;
   onRemoveChannel: (channelId: number) => void;
   onFillSteps: (channelId: number, everyN: number) => void;
   onClearChannelSteps: (channelId: number) => void;
@@ -192,6 +194,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onSetChannelMix,
   onSetChannelRoute,
   onAddChannel,
+  onAddSampleChannel,
   onRemoveChannel,
   onFillSteps,
   onClearChannelSteps,
@@ -203,6 +206,17 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onSetHint,
 }) => {
   const [addOpen, setAddOpen] = useState(false);
+  const [dropPreview, setDropPreview] = useState<DragPayload | null>(null);
+  const dropRef = useDropTarget<HTMLElement>({
+    accepts: ["plugin", "sample"],
+    onOver: ({ payload }) => setDropPreview((prev) => (prev === payload ? prev : payload)),
+    onLeave: () => setDropPreview(null),
+    onDrop: ({ payload }) => {
+      setDropPreview(null);
+      if (payload.kind === "plugin") onAddChannel(payload.pluginId, payload.name);
+      else if (payload.kind === "sample") onAddSampleChannel(payload.path);
+    },
+  });
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; channelId: number } | null>(null);
   const paintModeRef = useRef<{ channelId: number; targetState: boolean } | null>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
@@ -271,7 +285,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   };
 
   return (
-    <section className="pane channel-rack-window">
+    <section className="pane channel-rack-window" ref={dropRef}>
       <div className="pane-head">
         <div className="pane-title-group">
           <span className="pane-title">Rack</span>
@@ -463,6 +477,12 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
               </div>
             );
           })}
+          {dropPreview && (
+            <div className="rack-drop-row">
+              <span className="rack-drop-plus">+</span>
+              {dropPreview.kind === "sample" ? "Add sampler" : "Add"} “{dropPreview.name}”
+            </div>
+          )}
         </div>
       </div>
 

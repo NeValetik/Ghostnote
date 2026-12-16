@@ -18,6 +18,7 @@ import {
 } from "../bridge";
 import { WaveThumb, drawPeaks, sizeCanvas, usePeaks, type WaveSource } from "./Waveform";
 import type { BrowserNode, PluginDescriptor, Project } from "../types";
+import { beginDrag } from "../dnd";
 
 interface RightBrowserProps {
   project: Project;
@@ -28,6 +29,7 @@ interface RightBrowserProps {
   dockSide: "left" | "right";
   onToggleDockSide: () => void;
   onAddChannel: (pluginId: string, customName?: string) => void;
+  onAddSampleChannel: (path: string, name?: string) => void;
   onSelectChannel: (id: number) => void;
   onSelectPattern: (idx: number) => void;
   onRescanPlugins: () => void;
@@ -64,6 +66,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
   dockSide,
   onToggleDockSide,
   onAddChannel,
+  onAddSampleChannel,
   onSelectChannel,
   onSelectPattern,
   onRescanPlugins,
@@ -218,11 +221,13 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
           key={node.path}
           className={`browser-item ${isSelected ? "selected" : ""}`}
           style={{ paddingLeft: 14 + depth * 12 }}
+          onPointerDown={(e) => beginDrag(e, { kind: "sample", path: node.path, name: node.name })}
           onClick={() => {
             setActiveItem({ name: node.name, kind: "audio", path: node.path });
             playFile(node.path);
-            onSetHint(node.name);
+            onSetHint(`${node.name} — drag to the rack or double-click to add a sampler`);
           }}
+          onDoubleClick={() => onAddSampleChannel(node.path)}
         >
           <WaveThumb source={{ kind: "file", path: node.path }} />
           <span className="item-label">{node.name}</span>
@@ -317,6 +322,9 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
                     <div
                       key={sound.name}
                       className={`browser-item ${isSel ? "selected" : ""}`}
+                      onPointerDown={(e) =>
+                        beginDrag(e, { kind: "plugin", pluginId: sound.pluginId, name: sound.name })
+                      }
                       onClick={() => {
                         setActiveItem({ name: sound.name, kind: sound.category, midi: sound.previewNote });
                         playSynth(sound.name, sound.previewNote);
@@ -365,6 +373,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
                     <div
                       key={plug.id}
                       className="browser-item"
+                      onPointerDown={(e) => beginDrag(e, { kind: "plugin", pluginId: plug.id, name: plug.name })}
                       onClick={() => {
                         setActiveItem({ name: plug.name, kind: "synth", midi: 60 });
                         playSynth(plug.name, 60);
@@ -451,6 +460,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
                   <div
                     key={pat.name + idx}
                     className={`browser-item ${idx === project.active_pattern ? "selected" : ""}`}
+                    onPointerDown={(e) => beginDrag(e, { kind: "pattern", index: idx, name: pat.name })}
                     onClick={() => onSelectPattern(idx)}
                   >
                     <span className="item-label">{pat.name}</span>

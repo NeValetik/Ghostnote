@@ -2629,3 +2629,144 @@ input.rack-track-num.editing {
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+/* ---------------------------------------------------------------------------
+   Drag and drop
+   ------------------------------------------------------------------------ */
+body.dnd-active,
+body.dnd-active * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+.dnd-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 240px;
+  padding: 5px 11px 5px 8px;
+  border-radius: 8px;
+  background: rgba(36, 36, 44, 0.94);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line-hi);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.3);
+  color: var(--text-hi);
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: dnd-lift var(--med) var(--ease-spring);
+  transition:
+    border-color var(--fast) var(--ease),
+    opacity 200ms var(--ease),
+    transform 200ms var(--ease);
+}
+
+.dnd-ghost-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dnd-ghost-icon {
+  display: inline-flex;
+  color: var(--text-sub);
+  transition: color var(--fast) var(--ease);
+}
+
+.dnd-ghost.can-drop {
+  border-color: var(--accent);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.45),
+    0 0 0 3px var(--accent-glow);
+}
+
+.dnd-ghost.can-drop .dnd-ghost-icon {
+  color: var(--accent-hi);
+}
+
+.dnd-ghost.dropped {
+  opacity: 0;
+  scale: 0.7;
+  transition:
+    opacity 180ms var(--ease),
+    scale 180ms var(--ease);
+}
+
+.dnd-ghost.cancelled {
+  opacity: 0;
+}
+
+@keyframes dnd-lift {
+  from {
+    opacity: 0;
+    scale: 0.85;
+  }
+}
+
+/* Targets that accept what's being dragged get a quiet outline; the hovered one lights up. */
+[data-drop] {
+  transition:
+    box-shadow var(--med) var(--ease),
+    background-color var(--med) var(--ease);
+}
+
+body.dnd-kind-plugin [data-drop~="plugin"],
+body.dnd-kind-sample [data-drop~="sample"],
+body.dnd-kind-pattern [data-drop~="pattern"] {
+  box-shadow: inset 0 0 0 1px rgba(154, 140, 236, 0.3);
+}
+
+[data-drop].dnd-over {
+  box-shadow: inset 0 0 0 1px var(--accent) !important;
+  background-color: rgba(154, 140, 236, 0.04);
+}
+
+.rack-drop-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin: 2px 8px 4px;
+  padding: 0 12px;
+  border: 1px dashed var(--accent);
+  border-radius: 7px;
+  background: var(--accent-tint);
+  color: var(--accent-hi);
+  font-size: 11.5px;
+  animation: rack-drop-in var(--med) var(--ease-spring);
+}
+
+.rack-drop-plus {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+@keyframes rack-drop-in {
+  from {
+    opacity: 0;
+    height: 0;
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+}
+
+.pl-ghost.pl-drop-ghost {
+  display: flex;
+  align-items: flex-start;
+  padding: 3px 6px;
+  border: 1px dashed var(--accent);
+  background: var(--accent-tint);
+  color: var(--accent-hi);
+  font-size: 10.5px;
+  overflow: hidden;
+  white-space: nowrap;
+  z-index: 3;
+  transition:
+    left 90ms var(--ease),
+    width 90ms var(--ease);
+}

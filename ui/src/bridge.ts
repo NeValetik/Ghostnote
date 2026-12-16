@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { MIXER_INSERTS } from "./types";
+import { MIXER_INSERTS, SAMPLER_ID } from "./types";
 import type {
   BrowserNode,
   InitialState,
@@ -364,6 +364,24 @@ const MOCK_PLUGINS: PluginDescriptor[] = [
       { id: 1, name: "FM Index", unit: "", min: 0, max: 12, default_value: 3.5 },
       { id: 2, name: "Decay", unit: "ms", min: 50, max: 2000, default_value: 650 },
       { id: 3, name: "Brightness", unit: "%", min: 0, max: 100, default_value: 60 },
+    ],
+  },
+  {
+    id: SAMPLER_ID,
+    name: "Sampler",
+    vendor: "Depeche",
+    version: "0.1.0",
+    category: "Instrument",
+    format: "builtin",
+    is_external: false,
+    loadable: false,
+    path: null,
+    params: [
+      { id: 0, name: "Gain", unit: "dB", min: -24, max: 12, default_value: 0 },
+      { id: 1, name: "Root", unit: "note", min: 24, max: 96, default_value: 60 },
+      { id: 2, name: "Attack", unit: "ms", min: 0, max: 200, default_value: 1 },
+      { id: 3, name: "Release", unit: "ms", min: 5, max: 2000, default_value: 80 },
+      { id: 4, name: "One-shot", unit: "", min: 0, max: 1, default_value: 1 },
     ],
   },
 ];
@@ -795,6 +813,34 @@ export const dawBridge = {
       p.tracks.push({
         channel_id: id,
         steps: Array.from({ length: p.num_steps }, () => ({ active: false, velocity: 0.85, note: 60 })),
+        notes: [],
+      });
+    }
+    return structuredClone(mockProject);
+  },
+
+  async addSampleChannel(path: string, customName?: string): Promise<Project> {
+    if (isTauri) return invoke<Project>("add_sample_channel", { path, customName: customName ?? null });
+    const plug = MOCK_PLUGINS.find((p) => p.id === SAMPLER_ID)!;
+    const id = mockProject.next_channel_id++;
+    const name = customName ?? (path.split(/[\\/]/).pop() ?? "Sample").replace(/\.[^.]+$/, "").replace(/_/g, " ");
+    mockProject.channels.push({
+      id,
+      name,
+      plugin_id: SAMPLER_ID,
+      color: [148, 142, 198],
+      volume: 0.82,
+      pan: 0,
+      muted: false,
+      solo: false,
+      param_values: plug.params.map((p) => [p.id, p.default_value]),
+      mixer_track: freeMixerTrack(mockProject),
+      sample_path: path,
+    });
+    for (const pat of mockProject.patterns) {
+      pat.tracks.push({
+        channel_id: id,
+        steps: Array.from({ length: pat.num_steps }, () => ({ active: false, velocity: 0.85, note: 60 })),
         notes: [],
       });
     }

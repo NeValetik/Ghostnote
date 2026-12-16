@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { Project, Telemetry } from "../types";
 import { PatternShadow } from "./PatternShadow";
+import { beginDrag, useDropTarget } from "../dnd";
 
 interface PlaylistClip {
   id: number;
@@ -127,10 +128,51 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   );
   const newClipLen = clipLen === "auto" ? activePatternBars : clipLen;
 
+  const lenFor = (patternIndex: number) =>
+    clipLen === "auto"
+      ? Math.max(1, Math.ceil((project.patterns[patternIndex]?.num_steps ?? 16) / 16))
+      : clipLen;
+
+  // Patterns dragged from the list (or the browser) land on the bar and track under the pointer.
+  const [dropAt, setDropAt] = useState<{ track: number; bar: number; patternIndex: number } | null>(null);
+  const cellAt = (x: number, y: number) => {
+    const el = document.elementFromPoint(x, y)?.closest("[data-track]") as HTMLElement | null;
+    if (!el) return null;
+    const track = Number(el.dataset.track);
+    const bar = Math.floor((x - el.getBoundingClientRect().left) / barPx);
+    return bar >= 0 && bar < TOTAL_BARS ? { track, bar } : null;
+  };
+  const dropRef = useDropTarget<HTMLDivElement>({
+    accepts: ["pattern"],
+    onOver: ({ payload, clientX, clientY }) => {
+      if (payload.kind !== "pattern") return;
+      const cell = cellAt(clientX, clientY);
+      setDropAt((prev) =>
+        cell && (prev?.track !== cell.track || prev?.bar !== cell.bar)
+          ? { ...cell, patternIndex: payload.index }
+          : cell
+            ? prev
+            : null
+      );
+    },
+    onLeave: () => setDropAt(null),
+    onDrop: ({ payload, clientX, clientY }) => {
+      setDropAt(null);
+      if (payload.kind !== "pattern") return;
+      const cell = cellAt(clientX, clientY);
+      if (!cell) return;
+      if (placeClip(cell.track, cell.bar, payload.index)) {
+        onSetHint(`Placed ${payload.name} on track ${cell.track + 1}, bar ${cell.bar + 1}`);
+      } else {
+        onSetHint("That spot is taken — drop on empty space");
+      }
+    },
+  });
+
   const clipAt = (track: number, bar: number, list = clipsRef.current) =>
     list.find((c) => c.track === track && bar >= c.bar && bar < c.bar + c.lengthBars);
 
-  const placeClip = (track: number, bar: number) => {
+  const placeClip = (track: number, bar: number, patternIndex = project.active_pattern) => {
     if (bar < 0 || bar >= TOTAL_BARS || clipAt(track, bar)) return false;
     // Shorten the new clip if it would run into the next one on this track.
     const nextStart = clipsRef.current
@@ -140,8 +182,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       id: nextIdRef.current++,
       track,
       bar,
-      patternIndex: project.active_pattern,
-      lengthBars: Math.max(1, Math.min(newClipLen, nextStart - bar)),
+      patternIndex,
+      lengthBars: Math.max(1, Math.min(lenFor(patternIndex), nextStart - bar)),
     };
     clipsRef.current = [...clipsRef.current, clip];
     setClips(clipsRef.current);
@@ -389,7 +431,9 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
               <button
                 key={pat.name + idx}
                 className={`picker-item ${idx === project.active_pattern ? "active" : ""}`}
+                onPointerDown={(e) => beginDrag(e, { kind: "pattern", index: idx, name: pat.name })}
                 onClick={() => onSelectPattern(idx)}
+                title="Click to edit · drag onto the playlist to place it"
               >
                 <span className="picker-bar" />
                 <span className="picker-main">
@@ -404,7 +448,10 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         {/* Timeline: scrolls both ways; ruler sticks to the top, track headers to the left */}
         <div
           className={`pl-scroll tool-${tool}`}
-          ref={scrollRef}
+          ref={(el) => {
+            scrollRef.current = el;
+            dropRef.current = el;
+          }}
           onPointerMove={onGridPointerMove}
           onPointerLeave={() => setHover(null)}
           style={{ "--bar": `${barPx}px` } as React.CSSProperties}
@@ -440,10 +487,22 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
                     <div
                       className="pl-lane"
+                      data-track={trIdx}
                       style={{ width: gridW }}
                       onPointerDown={(e) => onLanePointerDown(e, trIdx)}
                       onPointerMove={(e) => onLanePointerMove(e, trIdx)}
                     >
+                      {dropAt && dropAt.track === trIdx && (
+                        <div
+                          className="pl-ghost pl-drop-ghost"
+                          style={{
+                            left: dropAt.bar * barPx,
+                            width: Math.min(lenFor(dropAt.patternIndex), TOTAL_BARS - dropAt.bar) * barPx,
+                          }}
+                        >
+                          {project.patterns[dropAt.patternIndex]?.name}
+                        </div>
+                      )}
                       {showGhost && hover.track === trIdx && (
                         <div
                           className="pl-ghost"

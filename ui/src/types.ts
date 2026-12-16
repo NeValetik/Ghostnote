@@ -36,7 +36,12 @@ export interface Channel {
   param_values: [number, number][];
   /** Mixer insert this channel feeds (1-based); null goes straight to master. */
   mixer_track: number | null;
+  /** Audio file played by sampler channels. */
+  sample_path?: string | null;
 }
+
+/** Plugin id of the built-in sampler that plays dropped audio files. */
+export const SAMPLER_ID = "org.depeche.sampler";
 
 export interface MixerInsert {
   volume: number;

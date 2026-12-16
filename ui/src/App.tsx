@@ -210,6 +210,8 @@ export const App: React.FC = () => {
   const selectedChannel =
     project.channels.find((c) => c.id === selectedChannelId) ?? project.channels[0];
   const selectedPlugin = plugins.find((p) => p.id === selectedChannel?.plugin_id);
+  // The sampler is created by dropping audio, so it stays out of "add instrument" lists.
+  const addablePlugins = plugins.filter((p) => p.loadable);
 
   const handleBpmChange = (bpm: number) => {
     const clamped = Math.max(40, Math.min(260, bpm));
@@ -256,6 +258,20 @@ export const App: React.FC = () => {
         setProject(proj);
         const added = proj.channels[proj.channels.length - 1];
         if (added) setSelectedChannelId(added.id);
+      })
+      .catch((err) => setHintText(String(err)));
+  };
+
+  const handleAddSampleChannel = (path: string, name?: string) => {
+    void dawBridge
+      .addSampleChannel(path, name)
+      .then((proj) => {
+        setProject(proj);
+        const added = proj.channels[proj.channels.length - 1];
+        if (added) {
+          setSelectedChannelId(added.id);
+          setHintText(`Added sampler “${added.name}” on mixer track ${added.mixer_track ?? "–"}`);
+        }
       })
       .catch((err) => setHintText(String(err)));
   };
@@ -460,13 +476,14 @@ export const App: React.FC = () => {
   const browserElement = showBrowser ? (
     <RightBrowser
       project={project}
-      plugins={plugins}
+      plugins={addablePlugins}
       discoveredVst={discoveredVst}
       sampleTrees={sampleTrees}
       selectedChannelId={selectedChannelId}
       dockSide={browserSide}
       onToggleDockSide={() => setBrowserSide((s) => (s === "left" ? "right" : "left"))}
       onAddChannel={handleAddChannel}
+      onAddSampleChannel={handleAddSampleChannel}
       onSelectChannel={setSelectedChannelId}
       onSelectPattern={handleSelectPattern}
       onRescanPlugins={handleRescanPlugins}
@@ -479,7 +496,7 @@ export const App: React.FC = () => {
     <div className="daw-root">
       <TopMenuBar
         project={project}
-        plugins={plugins}
+        plugins={addablePlugins}
         telemetryRef={telemetryRef}
         isPlaying={isPlaying}
         view={view}
@@ -543,7 +560,7 @@ export const App: React.FC = () => {
                   <ChannelRack
                     channels={project.channels}
                     {...rackPatternProps}
-                    plugins={plugins}
+                    plugins={addablePlugins}
                     selectedChannelId={selectedChannelId}
                     telemetryRef={telemetryRef}
                     onSelectChannel={setSelectedChannelId}
@@ -554,6 +571,7 @@ export const App: React.FC = () => {
                     onToggleStep={handleToggleStep}
                     onSetChannelMix={handleSetChannelMix}
                     onSetChannelRoute={handleSetChannelRoute}
+                    onAddSampleChannel={handleAddSampleChannel}
                     onAddChannel={handleAddChannel}
                     onRemoveChannel={handleRemoveChannel}
                     onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
@@ -598,7 +616,7 @@ export const App: React.FC = () => {
               <ChannelRack
                 channels={project.channels}
                 {...rackPatternProps}
-                plugins={plugins}
+                plugins={addablePlugins}
                 selectedChannelId={selectedChannelId}
                 telemetryRef={telemetryRef}
                 onSelectChannel={setSelectedChannelId}
@@ -609,6 +627,7 @@ export const App: React.FC = () => {
                 onToggleStep={handleToggleStep}
                 onSetChannelMix={handleSetChannelMix}
                 onSetChannelRoute={handleSetChannelRoute}
+                onAddSampleChannel={handleAddSampleChannel}
                 onAddChannel={handleAddChannel}
                 onRemoveChannel={handleRemoveChannel}
                 onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
