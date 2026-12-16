@@ -2478,6 +2478,34 @@ input.rack-track-num.editing {
   align-items: center;
   gap: 16px;
   flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+
+.device-param-search {
+  width: 100%;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-0);
+  color: var(--text-hi);
+  font-size: 11px;
+  outline: none;
+  transition: border-color var(--fast) var(--ease);
+}
+
+.device-param-search:focus {
+  border-color: var(--accent);
+}
+
+.browser-empty code {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-sub);
 }
 
 .device-knob-cell {

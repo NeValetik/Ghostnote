@@ -386,41 +386,66 @@ const MOCK_PLUGINS: PluginDescriptor[] = [
   },
 ];
 
+/** Mirrors the default synths from `npm run fetch-plugins`. */
 const MOCK_DISCOVERED_VST: PluginDescriptor[] = [
   {
-    id: "ext.vst3.vital",
-    name: "Vital",
+    id: "ext.vst3.dexed",
+    name: "Dexed",
     vendor: "VST3",
     version: "detected",
     category: "VST Plugin",
     format: "vst3",
     is_external: true,
-    loadable: false,
-    path: "C:\\Program Files\\Common Files\\VST3\\Vital.vst3",
+    loadable: true,
+    path: "plugins/vst3/Dexed.vst3",
     params: [],
   },
   {
-    id: "ext.vst3.serum",
-    name: "Serum",
+    id: "ext.vst3.jc303",
+    name: "JC303",
     vendor: "VST3",
     version: "detected",
     category: "VST Plugin",
     format: "vst3",
     is_external: true,
-    loadable: false,
-    path: "C:\\Program Files\\Common Files\\VST3\\Serum.vst3",
+    loadable: true,
+    path: "plugins/vst3/JC303.vst3",
     params: [],
   },
   {
-    id: "ext.vst2.sylenth1",
-    name: "Sylenth1",
+    id: "ext.vst3.moniquemonosynth",
+    name: "Monique Monosynth",
+    vendor: "VST3",
+    version: "detected",
+    category: "VST Plugin",
+    format: "vst3",
+    is_external: true,
+    loadable: true,
+    path: "plugins/vst3/MoniqueMonosynth.vst3",
+    params: [],
+  },
+  {
+    id: "ext.vst2.string-machine-vst",
+    name: "String Machine",
     vendor: "VST2",
     version: "detected",
     category: "VST Plugin",
     format: "vst2",
     is_external: true,
-    loadable: false,
-    path: "C:\\Program Files\\VstPlugins\\Sylenth1.dll",
+    loadable: true,
+    path: "plugins/vst2/string-machine-vst.dll",
+    params: [],
+  },
+  {
+    id: "ext.vst3.surge-xt",
+    name: "Surge XT",
+    vendor: "VST3",
+    version: "detected",
+    category: "VST Plugin",
+    format: "vst3",
+    is_external: true,
+    loadable: true,
+    path: "plugins/vst3/Surge XT.vst3",
     params: [],
   },
 ];
@@ -790,6 +815,9 @@ export const dawBridge = {
 
   async addChannel(pluginId: string, customName?: string): Promise<Project> {
     if (isTauri) return invoke<Project>("add_channel", { pluginId, customName: customName ?? null });
+    if (pluginId.startsWith("ext.")) {
+      throw new Error("VST plugins load in the desktop app (npm run tauri:dev), not the browser preview");
+    }
     const plug = MOCK_PLUGINS.find((p) => p.id === pluginId);
     if (!plug) throw new Error(`Plugin '${pluginId}' requires VST2/VST3 Phase 2 loader.`);
     const id = mockProject.next_channel_id++;
@@ -964,6 +992,11 @@ export const dawBridge = {
   async openProjectDialog(): Promise<Project | null> {
     if (isTauri) return invoke<Project | null>("open_project_dialog");
     return null;
+  },
+
+  async listPlugins(): Promise<RescanResult> {
+    if (isTauri) return invoke<RescanResult>("list_plugins");
+    return { plugins: MOCK_PLUGINS, discovered_vst: MOCK_DISCOVERED_VST, message: "" };
   },
 
   async rescanPlugins(): Promise<RescanResult> {

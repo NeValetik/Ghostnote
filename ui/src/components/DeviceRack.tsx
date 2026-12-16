@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import type { Channel, PluginDescriptor } from "../types";
 import { Knob } from "./Knob";
 
@@ -17,9 +17,13 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
   onSetParam,
   onSetHint,
 }) => {
+  const [filter, setFilter] = useState("");
   if (!channel) return null;
 
-  const params = plugin?.params ?? [];
+  const allParams = plugin?.params ?? [];
+  const q = filter.trim().toLowerCase();
+  const params = q ? allParams.filter((p) => p.name.toLowerCase().includes(q)) : allParams;
+  const isVst = plugin?.format === "vst3" || plugin?.format === "vst2";
 
   const getVal = (id: number, fallback: number) => {
     const found = channel.param_values.find(([pid]) => pid === id);
@@ -29,6 +33,10 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
   const formatParam = (name: string, val: number, unit: string) => {
     if (name === "Wave") {
       return WAVE_NAMES[Math.round(val)] ?? `${Math.round(val)}`;
+    }
+    if (isVst) {
+      // VST parameters are normalized 0–1; show them as a percentage.
+      return `${Math.round(val * 100)}%`;
     }
     if (unit === "Hz" && val >= 1000) {
       return `${(val / 1000).toFixed(2)}kHz`;
@@ -48,19 +56,22 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
         <div className="device-rack-meta">
           {plugin ? `${plugin.name} · ${plugin.vendor}` : channel.plugin_id}
         </div>
-        {(plugin?.format === "vst3" || plugin?.format === "vst2") && (
-          <button
-            className="open-vst-ui-btn"
-            onClick={() => onSetHint("Native plugin editor windows are coming soon")}
-          >
-            Open plugin UI
-          </button>
+        {allParams.length > 12 && (
+          <input
+            className="device-param-search"
+            placeholder={`Search ${allParams.length} parameters`}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => e.stopPropagation()}
+          />
         )}
       </div>
 
       <div className="device-knobs-strip">
         {params.length === 0 ? (
-          <span className="device-empty">No automatable parameters exposed.</span>
+          <span className="device-empty">
+            {q ? `No parameters match “${filter}”.` : "No automatable parameters exposed."}
+          </span>
         ) : (
           params.map((p, i) => {
             const val = getVal(p.id, p.default_value);
@@ -68,7 +79,7 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
               <div
                 key={`${channel.id}-${p.id}`}
                 className="device-knob-cell"
-                style={{ animationDelay: `${i * 30}ms` }}
+                style={{ animationDelay: `${Math.min(i, 16) * 30}ms` }}
               >
                 <Knob
                   value={val}

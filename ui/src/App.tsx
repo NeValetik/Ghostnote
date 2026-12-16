@@ -209,7 +209,9 @@ export const App: React.FC = () => {
   const activePattern = project.patterns[project.active_pattern] ?? project.patterns[0];
   const selectedChannel =
     project.channels.find((c) => c.id === selectedChannelId) ?? project.channels[0];
-  const selectedPlugin = plugins.find((p) => p.id === selectedChannel?.plugin_id);
+  const selectedPlugin =
+    plugins.find((p) => p.id === selectedChannel?.plugin_id) ??
+    discoveredVst.find((p) => p.id === selectedChannel?.plugin_id);
   // The sampler is created by dropping audio, so it stays out of "add instrument" lists.
   const addablePlugins = plugins.filter((p) => p.loadable);
 
@@ -252,12 +254,22 @@ export const App: React.FC = () => {
   };
 
   const handleAddChannel = (pluginId: string, customName?: string) => {
+    const isVst = pluginId.startsWith("ext.");
+    if (isVst) setHintText(`Loading ${customName ?? "plugin"}…`);
     void dawBridge
       .addChannel(pluginId, customName)
       .then((proj) => {
         setProject(proj);
         const added = proj.channels[proj.channels.length - 1];
         if (added) setSelectedChannelId(added.id);
+        if (isVst) {
+          if (added) setHintText(`Added ${added.name} on mixer track ${added.mixer_track ?? "–"}`);
+          // The plugin's name and parameters are only known once it has loaded.
+          return dawBridge.listPlugins().then((res) => {
+            setPlugins(res.plugins);
+            setDiscoveredVst(res.discovered_vst);
+          });
+        }
       })
       .catch((err) => setHintText(String(err)));
   };

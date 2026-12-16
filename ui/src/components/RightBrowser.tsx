@@ -414,14 +414,20 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
               {expanded["plugins-vst"] && (
                 <div className="browser-section-body">
                   {filteredVst.length === 0 ? (
-                    <div className="browser-empty">No VST plugins found</div>
+                    <div className="browser-empty">
+                      No VST plugins found. Run <code>npm run fetch-plugins</code> in <code>ui/</code> for free synths.
+                    </div>
                   ) : (
                     filteredVst.map((vst) => (
                       <div
                         key={vst.id}
                         className="browser-item"
                         title={vst.path ?? vst.name}
-                        onClick={() => onSetHint(`${vst.name} (${vst.format.toUpperCase()})`)}
+                        onPointerDown={(e) => beginDrag(e, { kind: "plugin", pluginId: vst.id, name: vst.name })}
+                        onClick={() =>
+                          onSetHint(`${vst.name} (${vst.format.toUpperCase()}) — double-click or drag to the rack to add`)
+                        }
+                        onDoubleClick={() => onAddChannel(vst.id, vst.name)}
                       >
                         <span className="item-marker vst" />
                         <span className="item-label">{vst.name}</span>
