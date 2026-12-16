@@ -419,6 +419,18 @@ impl Vst2Plugin {
         for buf in self.inputs.iter_mut() {
             buf[..frames].fill(0.0);
         }
+        match self.inputs.len() {
+            0 => {}
+            1 => {
+                for i in 0..frames {
+                    self.inputs[0][i] = 0.5 * (left[offset + i] + right[offset + i]);
+                }
+            }
+            _ => {
+                self.inputs[0][..frames].copy_from_slice(&left[offset..offset + frames]);
+                self.inputs[1][..frames].copy_from_slice(&right[offset..offset + frames]);
+            }
+        }
         for buf in self.outputs.iter_mut() {
             buf[..frames].fill(0.0);
         }

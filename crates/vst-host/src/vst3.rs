@@ -538,8 +538,38 @@ impl IParameterChangesTrait for ParameterChanges {
         }
     }
 
-    unsafe fn addParameterData(&self, _id: *const ParamID, _index: *mut int32) -> *mut IParamValueQueue {
-        // Only used for output changes, which this host doesn't collect.
+    unsafe fn addParameterData(&self, id: *const ParamID, index: *mut int32) -> *mut IParamValueQueue {
+        if id.is_null() {
+            return std::ptr::null_mut();
+        }
+        let pid = unsafe { *id };
+        let used = self.used.get();
+        for (i, q) in self.pool[..*used].iter().enumerate() {
+            let data = q.data.get();
+            if data.0 == pid {
+                if !index.is_null() {
+                    unsafe { *index = i as int32 };
+                }
+                return q
+                    .as_com_ref::<IParamValueQueue>()
+                    .map(|r| r.as_ptr())
+                    .unwrap_or(std::ptr::null_mut());
+            }
+        }
+        if *used < self.pool.len() {
+            let idx = *used;
+            let data = self.pool[idx].data.get();
+            data.0 = pid;
+            data.1.clear();
+            *used += 1;
+            if !index.is_null() {
+                unsafe { *index = idx as int32 };
+            }
+            return self.pool[idx]
+                .as_com_ref::<IParamValueQueue>()
+                .map(|r| r.as_ptr())
+                .unwrap_or(std::ptr::null_mut());
+        }
         std::ptr::null_mut()
     }
 }
@@ -692,6 +722,7 @@ pub struct Vst3Plugin {
     out_buffers: Vec<AudioBusBuffers>,
     events: ComWrapper<EventList>,
     changes: ComWrapper<ParameterChanges>,
+    out_changes: ComWrapper<ParameterChanges>,
     context: ProcessContext,
     held: [bool; 128],
     processing: bool,
@@ -901,6 +932,7 @@ impl Vst3Plugin {
                 events: Cell::new(Vec::with_capacity(MAX_EVENTS)),
             }),
             changes: ComWrapper::new(ParameterChanges::new()),
+            out_changes: ComWrapper::new(ParameterChanges::new()),
             context,
             held: [false; 128],
             processing: false,
@@ -967,6 +999,20 @@ impl Vst3Plugin {
                 ch[..frames].fill(0.0);
             }
         }
+        if let Some(main_in) = self.inputs.first_mut() {
+            match main_in.channels.len() {
+                0 => {}
+                1 => {
+                    for i in 0..frames {
+                        main_in.channels[0][i] = 0.5 * (left[start + i] + right[start + i]);
+                    }
+                }
+                _ => {
+                    main_in.channels[0][..frames].copy_from_slice(&left[start..start + frames]);
+                    main_in.channels[1][..frames].copy_from_slice(&right[start..start + frames]);
+                }
+            }
+        }
 
         let events_ptr = self
             .events
@@ -975,6 +1021,11 @@ impl Vst3Plugin {
             .unwrap_or(std::ptr::null_mut());
         let changes_ptr = self
             .changes
+            .as_com_ref::<IParameterChanges>()
+            .map(|r| r.as_ptr())
+            .unwrap_or(std::ptr::null_mut());
+        let out_changes_ptr = self
+            .out_changes
             .as_com_ref::<IParameterChanges>()
             .map(|r| r.as_ptr())
             .unwrap_or(std::ptr::null_mut());
@@ -992,7 +1043,7 @@ impl Vst3Plugin {
             },
             outputs: self.out_buffers.as_mut_ptr(),
             inputParameterChanges: changes_ptr,
-            outputParameterChanges: std::ptr::null_mut(),
+            outputParameterChanges: out_changes_ptr,
             inputEvents: events_ptr,
             outputEvents: std::ptr::null_mut(),
             processContext: &mut self.context,
@@ -1164,6 +1215,7 @@ impl PluginInstance for Vst3Plugin {
 
             self.run(start, len, left, right);
             self.changes.clear();
+            self.out_changes.clear();
             if host.is_playing {
                 self.context.projectTimeSamples += len as i64;
                 self.context.projectTimeMusic = self.context.projectTimeSamples as f64
