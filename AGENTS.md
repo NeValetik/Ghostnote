@@ -52,6 +52,10 @@ cargo check -p depeche-tauri        # Tauri crate; also validates tauri.conf.jso
 - The window is frameless (`decorations: false`). The custom title bar is `ui/src/components/TopMenuBar.tsx` plus `WindowControls.tsx`.
   New window APIs need matching permissions in `crates/tauri-app/capabilities/default.json`.
 - External DSPF plugins are loaded from `plugins/` (see `docs/DSPF_SPEC.md`).
+- VST2/VST3 plugins are hosted by `crates/vst-host` and scanned from `plugins/vst3`, `plugins/vst2` and the system VST folders.
+  `npm run fetch-plugins` (from `ui/`) downloads the open-source synths listed in `plugins/default-plugins.json`
+  (checked against pinned sha256) into those folders. They're gitignored; don't commit plugin binaries.
+- To smoke-test a VST outside the app: `cargo run -p vst-host --example probe -- "plugins/vst3/Dexed.vst3"`.
 
 ## GIT
 

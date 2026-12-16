@@ -1,0 +1,65 @@
+{
+  "$comment": "Open-source plugins fetched by `npm run fetch-plugins` (from ui/) into plugins/vst3 and plugins/vst2. Downloads come from each project's official GitHub release and must match sha256. Binaries are not committed.",
+  "plugins": [
+    {
+      "name": "Dexed",
+      "kind": "FM synth (DX7-style)",
+      "format": "vst3",
+      "platform": "win32-x64",
+      "version": "1.1.1",
+      "url": "https://github.com/asb2m10/dexed/releases/download/v1.1.1/Dexed-1.1.1-win.zip",
+      "sha256": "567eabcfd15674aaae51ca8cbe30b003c6562aeb18ee5bef1f86249cbb3e319c",
+      "extract": "Dexed.vst3",
+      "license": "GPL-3.0",
+      "source": "https://github.com/asb2m10/dexed"
+    },
+    {
+      "name": "Surge XT",
+      "kind": "Hybrid / wavetable synth",
+      "format": "vst3",
+      "platform": "win32-x64",
+      "version": "1.3.4",
+      "url": "https://github.com/surge-synthesizer/releases-xt/releases/download/1.3.4/surge-xt-win64-1.3.4-pluginsonly.zip",
+      "sha256": "564e162c560af07ad4ed47fe1bfcd827cf97a575de30d06c48249aad2e7c35e6",
+      "extract": "Surge XT.vst3",
+      "license": "GPL-3.0",
+      "source": "https://github.com/surge-synthesizer/surge"
+    },
+    {
+      "name": "Monique",
+      "kind": "Analog-style mono synth",
+      "format": "vst3",
+      "platform": "win32-x64",
+      "version": "2024-08-07",
+      "url": "https://github.com/surge-synthesizer/monique-monosynth/releases/download/Nightly/MoniqueMonosynth-2024-08-07-df7d339-Windows-64bit.zip",
+      "sha256": "483d957388e5655639a1a43092ce0f9677e512ee016186a3110909112d99b9f4",
+      "extract": "monique_products/MoniqueMonosynth.vst3",
+      "license": "GPL-3.0 OR MIT",
+      "source": "https://github.com/surge-synthesizer/monique-monosynth"
+    },
+    {
+      "name": "JC303",
+      "kind": "TB-303 style acid bass",
+      "format": "vst3",
+      "platform": "win32-x64",
+      "version": "0.14.1",
+      "url": "https://github.com/midilab/jc303/releases/download/v0.14.1/jc303-0.14.1-windows_x64-plugins.zip",
+      "sha256": "0ce97c9b099b8d5cb9e16a7f04e8d8014c55e0b7793b66b9b6b9396eb1bacfb7",
+      "extract": "JC-303_Windows_X64-0.14.1/VST3/JC303.vst3",
+      "license": "GPL-3.0",
+      "source": "https://github.com/midilab/jc303"
+    },
+    {
+      "name": "String Machine",
+      "kind": "String ensemble synth",
+      "format": "vst2",
+      "platform": "win32-x64",
+      "version": "automatic build",
+      "url": "https://github.com/jpcima/string-machine/releases/download/automatic/string-machine-win64.zip",
+      "sha256": "f52603b139f119cd2674d8c874d051f1d93018afa9b599a56a9b514b0f2bb9c9",
+      "extract": "string-machine-win64/string-machine-vst.dll",
+      "license": "BSL-1.0",
+      "source": "https://github.com/jpcima/string-machine"
+    }
+  ]
+}
