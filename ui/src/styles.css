@@ -1281,6 +1281,36 @@ button {
   background: var(--bg-4);
 }
 
+/* Mixer track the channel is routed to */
+.rack-track-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  background: var(--bg-0);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-sub);
+  transition:
+    background var(--med) var(--ease),
+    color var(--med) var(--ease),
+    border-color var(--med) var(--ease);
+}
+
+.rack-row:hover .rack-track-num {
+  color: var(--text-hi);
+}
+
+.rack-row.selected .rack-track-num {
+  background: var(--accent-tint);
+  border-color: rgba(154, 140, 236, 0.35);
+  color: var(--accent-hi);
+}
+
 .channel-pill {
   position: relative;
   display: flex;

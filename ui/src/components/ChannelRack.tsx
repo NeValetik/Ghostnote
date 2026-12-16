@@ -238,6 +238,10 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                   onHint={(h) => onSetHint(h || `${ch.name} volume`)}
                 />
 
+                <span className="rack-track-num" title={`Mixer track ${idx + 1}`}>
+                  {idx + 1}
+                </span>
+
                 <button
                   className={`channel-pill ${isSelected ? "selected" : ""}`}
                   onClick={() => {
@@ -245,7 +249,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                     onAuditionChannel(ch.id);
                   }}
                   onDoubleClick={() => onOpenPianoRoll(ch.id)}
-                  title={`${ch.name} — insert ${idx + 1}`}
+                  title={`${ch.name} → mixer track ${idx + 1}`}
                 >
                   <span className="channel-pill-name">{ch.name}</span>
                   <div className="channel-meter-track">
