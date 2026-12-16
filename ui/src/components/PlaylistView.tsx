@@ -73,6 +73,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const [hover, setHover] = useState<{ track: number; bar: number } | null>(null);
 
   const playheadRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const nextIdRef = useRef(10);
   const dragRef = useRef<Drag | null>(null);
   const clipsRef = useRef(clips);
@@ -287,10 +288,20 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const zoom = (factor: number) =>
     setBarPx((px) => Math.round(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, px * factor))));
 
-  const onWheel = (e: React.WheelEvent) => {
-    if (!e.ctrlKey) return;
-    zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15);
-  };
+  // Ctrl+wheel zoom; native non-passive listener so the page itself doesn't zoom.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      setBarPx((px) =>
+        Math.round(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, px * (e.deltaY < 0 ? 1.15 : 1 / 1.15))))
+      );
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
 
   const toggleTrackMute = (idx: number) => {
     setMutedTracks((prev) => {
@@ -393,9 +404,9 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         {/* Timeline: scrolls both ways; ruler sticks to the top, track headers to the left */}
         <div
           className={`pl-scroll tool-${tool}`}
+          ref={scrollRef}
           onPointerMove={onGridPointerMove}
           onPointerLeave={() => setHover(null)}
-          onWheel={onWheel}
           style={{ "--bar": `${barPx}px` } as React.CSSProperties}
         >
           <div className="pl-content" style={{ width: HEADER_W + gridW }}>
