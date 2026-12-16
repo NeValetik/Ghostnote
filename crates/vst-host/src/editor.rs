@@ -12,8 +12,42 @@ pub struct EditorWindow {
     hwnd: isize,
 }
 
+/// A key the app plays notes with, pressed while a plugin window had focus:
+/// `(tag passed to open, KeyboardEvent.code-style name, pressed, auto-repeat)`.
+pub type KeyForwarder = Box<dyn Fn(u32, &'static str, bool, bool) + Send + 'static>;
+
+static KEY_FORWARDER: std::sync::Mutex<Option<KeyForwarder>> = std::sync::Mutex::new(None);
+
+/// Sets where note keys typed into plugin windows go. Plugin editors (JUCE ones especially)
+/// often have their own on-screen keyboard with a different layout; forwarding keeps the app's
+/// computer-keyboard mapping working while a plugin window has focus.
+pub fn set_key_forwarder(f: KeyForwarder) {
+    if let Ok(mut slot) = KEY_FORWARDER.lock() {
+        *slot = Some(f);
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn forward_key(tag: u32, code: &'static str, down: bool, repeat: bool) -> bool {
+    match KEY_FORWARDER.try_lock() {
+        Ok(slot) => match slot.as_ref() {
+            Some(f) => {
+                f(tag, code, down, repeat);
+                true
+            }
+            None => false,
+        },
+        Err(_) => false,
+    }
+}
+
 #[cfg(not(windows))]
-pub fn open(_handle: &EditorHandle, _title: &str, _owner: isize) -> Result<EditorWindow, String> {
+pub fn open(
+    _handle: &EditorHandle,
+    _title: &str,
+    _owner: isize,
+    _tag: u32,
+) -> Result<EditorWindow, String> {
     Err("Plugin editor windows are only supported on Windows so far".into())
 }
 
@@ -31,8 +65,9 @@ pub use win::open;
 
 #[cfg(windows)]
 mod win {
+    use std::collections::HashMap;
     use std::ffi::c_void;
-    use std::sync::Once;
+    use std::sync::{Mutex, Once};
 
     use vst3::Steinberg::{
         IPlugFrame, IPlugFrameTrait, IPlugView, IPlugViewTrait, ViewRect, kPlatformTypeHWND,
@@ -43,6 +78,8 @@ mod win {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, VK_CONTROL, VK_MENU};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     use super::EditorWindow;
@@ -51,6 +88,82 @@ mod win {
 
     const CLASS_NAME: &str = "DepecheStudioPluginEditor";
     const IDLE_TIMER: usize = 1;
+
+    /// Open editor windows and the tag (channel id) each was opened with.
+    static WINDOW_TAGS: Mutex<Option<HashMap<isize, u32>>> = Mutex::new(None);
+
+    fn tag_of(root: HWND) -> Option<u32> {
+        WINDOW_TAGS.try_lock().ok()?.as_ref()?.get(&(root as isize)).copied()
+    }
+
+    /// Physical key (scan code) to the `KeyboardEvent.code` name the app's note keys use, so
+    /// it's independent of keyboard layout, like the browser's `code`.
+    fn key_code(scan: u32) -> Option<&'static str> {
+        Some(match scan {
+            0x2C => "KeyZ",
+            0x1F => "KeyS",
+            0x2D => "KeyX",
+            0x20 => "KeyD",
+            0x2E => "KeyC",
+            0x2F => "KeyV",
+            0x22 => "KeyG",
+            0x30 => "KeyB",
+            0x23 => "KeyH",
+            0x31 => "KeyN",
+            0x24 => "KeyJ",
+            0x32 => "KeyM",
+            0x10 => "KeyQ",
+            0x03 => "Digit2",
+            0x11 => "KeyW",
+            0x04 => "Digit3",
+            0x12 => "KeyE",
+            0x13 => "KeyR",
+            0x06 => "Digit5",
+            0x14 => "KeyT",
+            0x07 => "Digit6",
+            0x15 => "KeyY",
+            0x08 => "Digit7",
+            0x16 => "KeyU",
+            0x17 => "KeyI",
+            0x1A => "BracketLeft",
+            0x1B => "BracketRight",
+            0x39 => "Space",
+            _ => return None,
+        })
+    }
+
+    /// Sees keyboard messages on the main thread before any window does.
+    unsafe extern "system" fn keyboard_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32 {
+            let focus = unsafe { GetFocus() };
+            let root = if focus.is_null() {
+                focus
+            } else {
+                unsafe { GetAncestor(focus, GA_ROOT) }
+            };
+            let modifier = unsafe { GetKeyState(VK_CONTROL as i32) < 0 || GetKeyState(VK_MENU as i32) < 0 };
+            let scan = ((lp >> 16) & 0xff) as u32;
+            let extended = (lp >> 24) & 1 == 1;
+            if !root.is_null() && !modifier && !extended {
+                if let (Some(tag), Some(name)) = (tag_of(root), key_code(scan)) {
+                    let down = (lp >> 31) & 1 == 0;
+                    let repeat = down && (lp >> 30) & 1 == 1;
+                    if super::forward_key(tag, name, down, repeat) {
+                        // Swallow it so the plugin's own keyboard doesn't play a second note.
+                        return 1;
+                    }
+                }
+            }
+        }
+        unsafe { CallNextHookEx(std::ptr::null_mut(), code, wp, lp) }
+    }
+
+    fn install_keyboard_hook() {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| unsafe {
+            SetWindowsHookExW(WH_KEYBOARD, Some(keyboard_hook), std::ptr::null_mut(), GetCurrentThreadId());
+        });
+    }
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -185,11 +298,22 @@ mod win {
                 0
             }
             WM_CLOSE => {
-                detach(hwnd);
                 unsafe { DestroyWindow(hwnd) };
                 0
             }
+            // Also reached when the app window is destroyed with editors still open (owned
+            // windows get no WM_CLOSE). The plugin's own child window still exists here, so
+            // the plugin can tear it down properly.
+            WM_DESTROY => {
+                detach(hwnd);
+                0
+            }
             WM_NCDESTROY => {
+                if let Ok(mut tags) = WINDOW_TAGS.lock() {
+                    if let Some(map) = tags.as_mut() {
+                        map.remove(&(hwnd as isize));
+                    }
+                }
                 let ptr = unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) } as *mut Attached;
                 if !ptr.is_null() {
                     drop(unsafe { Box::from_raw(ptr) });
@@ -201,8 +325,15 @@ mod win {
     }
 
     /// Opens the plugin's editor in a new window owned by `owner` (the app's main window).
-    pub fn open(handle: &EditorHandle, title: &str, owner: isize) -> Result<EditorWindow, String> {
+    /// `tag` comes back with keys forwarded from this window.
+    pub fn open(
+        handle: &EditorHandle,
+        title: &str,
+        owner: isize,
+        tag: u32,
+    ) -> Result<EditorWindow, String> {
         register_class();
+        install_keyboard_hook();
         let base_style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 
         // Ask the plugin for its view before creating a window, so failures leave nothing behind.
@@ -292,6 +423,9 @@ mod win {
             }
         };
 
+        if let Ok(mut tags) = WINDOW_TAGS.lock() {
+            tags.get_or_insert_with(HashMap::new).insert(hwnd as isize, tag);
+        }
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(Box::new(attached)) as isize);
             ShowWindow(hwnd, SW_SHOW);

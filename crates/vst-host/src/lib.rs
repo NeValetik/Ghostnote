@@ -15,7 +15,7 @@ pub mod editor;
 pub mod vst2;
 pub mod vst3;
 
-pub use editor::EditorWindow;
+pub use editor::{EditorWindow, set_key_forwarder};
 
 /// Largest block passed to a plugin in one call; longer engine blocks are split.
 pub const MAX_BLOCK: usize = 4096;
@@ -73,9 +73,10 @@ impl EditorHandle {
         // VST2 editors read parameters from the plugin itself.
     }
 
-    /// Opens the plugin's editor in a native window owned by `owner` (a window handle).
-    pub fn open_editor(&self, title: &str, owner: isize) -> Result<EditorWindow, String> {
-        editor::open(self, title, owner)
+    /// Opens the plugin's editor in a native window owned by `owner` (a window handle). `tag`
+    /// identifies the window to the key forwarder (see [`set_key_forwarder`]).
+    pub fn open_editor(&self, title: &str, owner: isize, tag: u32) -> Result<EditorWindow, String> {
+        editor::open(self, title, owner, tag)
     }
 }
 
