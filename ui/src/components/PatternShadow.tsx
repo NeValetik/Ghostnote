@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import type { Channel, Pattern } from "../types";
+import { patternLoopSteps, type Channel, type Pattern } from "../types";
 
 interface PatternShadowProps {
   pattern: Pattern;
@@ -18,7 +18,7 @@ const ROW = 4;
  */
 export const PatternShadow: React.FC<PatternShadowProps> = React.memo(
   ({ pattern, channels, lengthSteps, className }) => {
-    const span = Math.max(1, pattern.num_steps);
+    const span = patternLoopSteps(pattern);
     const total = lengthSteps ?? span;
     const repeats = Math.max(1, Math.ceil(total / span));
 
