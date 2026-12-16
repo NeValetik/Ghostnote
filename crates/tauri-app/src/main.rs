@@ -840,6 +840,74 @@ fn add_sample_channel(
     Ok(daw.project.clone())
 }
 
+/// Duplicates channels: each copy lands right after its source with the same sound (for VSTs
+/// a copy of the plugin's current state), mix, routing, and steps and notes in every pattern.
+#[tauri::command]
+fn duplicate_channels(state: State<AppState>, channel_ids: Vec<u32>) -> Result<Project, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    for src_id in channel_ids {
+        let Some(src) = daw.project.channels.iter().find(|c| c.id == src_id).cloned() else {
+            continue;
+        };
+        let id = daw.project.alloc_channel_id();
+        let name = unique_channel_name(&daw.project, &src.name);
+        let ch = Channel { id, name, ..src.clone() };
+
+        let Some(init) = daw.instantiate_for_channel(&ch) else {
+            return Err(format!("Could not copy {}: its plugin failed to load", src.name));
+        };
+        // A VST copy starts from the source's current sound, not the plugin's default preset.
+        if let (Some(from), Some(to)) = (daw.editors.get(&src.id), daw.editors.get(&id)) {
+            if let Some(st) = from.get_state() {
+                to.set_state(&st);
+            }
+        }
+        daw.engine.send(EngineCommand::AddChannel(init));
+
+        let pos = daw
+            .project
+            .channels
+            .iter()
+            .position(|c| c.id == src.id)
+            .map_or(daw.project.channels.len(), |p| p + 1);
+        daw.project.channels.insert(pos, ch);
+
+        let mut next_note = daw.project.next_note_id;
+        for pat in &mut daw.project.patterns {
+            let copy = pat.track(src.id).cloned();
+            let track = pat.ensure_track(id);
+            if let Some(copy) = copy {
+                track.steps = copy.steps;
+                track.notes = copy
+                    .notes
+                    .into_iter()
+                    .map(|mut n| {
+                        n.id = next_note;
+                        next_note += 1;
+                        n
+                    })
+                    .collect();
+            }
+        }
+        daw.project.next_note_id = next_note;
+    }
+    daw.sync_active_pattern();
+    update_channel_ids(&state, &daw.project);
+    Ok(daw.project.clone())
+}
+
+/// "Kick" -> "Kick 2", "Kick 2" -> "Kick 3", skipping names already taken.
+fn unique_channel_name(project: &Project, name: &str) -> String {
+    let base = match name.rsplit_once(' ') {
+        Some((head, tail)) if tail.parse::<u32>().is_ok() => head,
+        _ => name,
+    };
+    (2..)
+        .map(|n| format!("{base} {n}"))
+        .find(|candidate| !project.channels.iter().any(|c| &c.name == candidate))
+        .unwrap_or_else(|| name.to_string())
+}
+
 #[tauri::command]
 fn remove_channel(state: State<AppState>, channel_id: u32) -> Result<Project, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
@@ -1663,6 +1731,7 @@ fn main() {
             set_insert_mix,
             set_channel_param,
             open_plugin_editor,
+            duplicate_channels,
             set_arrangement,
             set_song_mode,
             set_position,
