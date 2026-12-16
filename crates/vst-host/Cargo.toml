@@ -10,3 +10,11 @@ dspf-api.workspace = true
 dspf-host.workspace = true
 libloading.workspace = true
 vst3 = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+] }

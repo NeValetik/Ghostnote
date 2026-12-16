@@ -26,7 +26,7 @@ fn main() {
         };
         let sr = 48_000.0;
         let started = std::time::Instant::now();
-        let (mut plugin, info) = match vst_host::load(format, path, sr) {
+        let (mut plugin, info, _editor) = match vst_host::load(format, path, sr) {
             Ok(v) => v,
             Err(e) => {
                 println!("FAIL {p}: {e}");

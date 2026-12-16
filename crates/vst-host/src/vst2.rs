@@ -20,6 +20,10 @@ const MAGIC: i32 = i32::from_be_bytes(*b"VstP");
 const EFF_OPEN: i32 = 0;
 const EFF_CLOSE: i32 = 1;
 const EFF_GET_PARAM_NAME: i32 = 8;
+const EFF_EDIT_GET_RECT: i32 = 13;
+const EFF_EDIT_OPEN: i32 = 14;
+const EFF_EDIT_CLOSE: i32 = 15;
+const EFF_EDIT_IDLE: i32 = 19;
 const EFF_SET_SAMPLE_RATE: i32 = 10;
 const EFF_SET_BLOCK_SIZE: i32 = 11;
 const EFF_MAINS_CHANGED: i32 = 12;
@@ -50,6 +54,7 @@ const AM_UPDATE_DISPLAY: i32 = 42;
 const AM_BEGIN_EDIT: i32 = 43;
 const AM_END_EDIT: i32 = 44;
 
+const FLAG_HAS_EDITOR: i32 = 1;
 const FLAG_CAN_REPLACING: i32 = 1 << 4;
 const FLAG_IS_SYNTH: i32 = 1 << 8;
 
@@ -364,6 +369,14 @@ impl Vst2Plugin {
         &self.info
     }
 
+    /// Main-thread handle for opening the plugin's editor.
+    pub fn editor_handle(&self) -> Vst2Editor {
+        Vst2Editor {
+            effect: self.effect,
+            has_editor: unsafe { (*self.effect).flags } & FLAG_HAS_EDITOR != 0,
+        }
+    }
+
     fn dispatch(&self, opcode: i32, index: i32, value: isize, ptr: *mut c_void, opt: f32) -> isize {
         unsafe {
             match (*self.effect).dispatcher {
@@ -534,6 +547,63 @@ impl Drop for Vst2Plugin {
         self.dispatch(EFF_STOP_PROCESS, 0, 0, std::ptr::null_mut(), 0.0);
         self.dispatch(EFF_MAINS_CHANGED, 0, 0, std::ptr::null_mut(), 0.0);
         self.dispatch(EFF_CLOSE, 0, 0, std::ptr::null_mut(), 0.0);
+    }
+}
+
+/// The plugin's `AEffect`, used on the main thread for its editor. Only valid while the plugin
+/// is alive: close the editor before the plugin is dropped.
+pub struct Vst2Editor {
+    effect: *mut AEffect,
+    pub(crate) has_editor: bool,
+}
+
+unsafe impl Send for Vst2Editor {}
+unsafe impl Sync for Vst2Editor {}
+
+#[repr(C)]
+struct ERect {
+    top: i16,
+    left: i16,
+    bottom: i16,
+    right: i16,
+}
+
+impl Vst2Editor {
+    fn dispatch(&self, opcode: i32, value: isize, ptr: *mut c_void) -> isize {
+        unsafe {
+            match (*self.effect).dispatcher {
+                Some(d) => d(self.effect, opcode, 0, value, ptr, 0.0),
+                None => 0,
+            }
+        }
+    }
+
+    pub(crate) fn clone_handle(&self) -> Vst2Editor {
+        Vst2Editor {
+            effect: self.effect,
+            has_editor: self.has_editor,
+        }
+    }
+
+    pub(crate) fn open(&self, parent: *mut c_void) {
+        self.dispatch(EFF_EDIT_OPEN, 0, parent);
+    }
+
+    pub(crate) fn close(&self) {
+        self.dispatch(EFF_EDIT_CLOSE, 0, std::ptr::null_mut());
+    }
+
+    pub(crate) fn idle(&self) {
+        self.dispatch(EFF_EDIT_IDLE, 0, std::ptr::null_mut());
+    }
+
+    /// Editor size in pixels, if the plugin reports one.
+    pub(crate) fn size(&self) -> Option<(i32, i32)> {
+        let mut rect: *mut ERect = std::ptr::null_mut();
+        self.dispatch(EFF_EDIT_GET_RECT, 0, &mut rect as *mut *mut ERect as *mut c_void);
+        let r = unsafe { rect.as_ref()? };
+        let (w, h) = ((r.right - r.left) as i32, (r.bottom - r.top) as i32);
+        (w > 0 && h > 0).then_some((w, h))
     }
 }
 

@@ -6009,6 +6009,7 @@ dependencies = [
  "dspf-host",
  "libloading 0.8.9",
  "vst3",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -11,8 +11,11 @@ use std::path::{Path, PathBuf};
 
 use dspf_host::PluginInstance;
 
+pub mod editor;
 pub mod vst2;
 pub mod vst3;
+
+pub use editor::EditorWindow;
 
 /// Largest block passed to a plugin in one call; longer engine blocks are split.
 pub const MAX_BLOCK: usize = 4096;
@@ -52,22 +55,48 @@ pub struct VstFile {
     pub path: PathBuf,
 }
 
+/// Main-thread side of a loaded plugin: opens its editor and mirrors parameter changes into it.
+/// Keep it only while the plugin is alive, and close any editor window before dropping the
+/// plugin.
+pub enum EditorHandle {
+    Vst3(vst3::Vst3Editor),
+    Vst2(vst2::Vst2Editor),
+    None,
+}
+
+impl EditorHandle {
+    /// Mirror a parameter change made in the app into the plugin's editor.
+    pub fn set_param(&self, id: u32, value: f32) {
+        if let EditorHandle::Vst3(ed) = self {
+            ed.set_param(id, value);
+        }
+        // VST2 editors read parameters from the plugin itself.
+    }
+
+    /// Opens the plugin's editor in a native window owned by `owner` (a window handle).
+    pub fn open_editor(&self, title: &str, owner: isize) -> Result<EditorWindow, String> {
+        editor::open(self, title, owner)
+    }
+}
+
 /// Loads the plugin at `path` and prepares it for processing at `sample_rate`.
 pub fn load(
     format: VstFormat,
     path: &Path,
     sample_rate: f32,
-) -> Result<(Box<dyn PluginInstance>, VstInfo), String> {
+) -> Result<(Box<dyn PluginInstance>, VstInfo, EditorHandle), String> {
     match format {
         VstFormat::Vst3 => {
             let plugin = vst3::Vst3Plugin::load(path, sample_rate)?;
             let info = plugin.info().clone();
-            Ok((Box::new(plugin), info))
+            let editor = EditorHandle::Vst3(plugin.editor_handle());
+            Ok((Box::new(plugin), info, editor))
         }
         VstFormat::Vst2 => {
             let plugin = vst2::Vst2Plugin::load(path, sample_rate)?;
             let info = plugin.info().clone();
-            Ok((Box::new(plugin), info))
+            let editor = EditorHandle::Vst2(plugin.editor_handle());
+            Ok((Box::new(plugin), info, editor))
         }
     }
 }

@@ -4,7 +4,7 @@ use std::cell::UnsafeCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use dspf_api::{DspfEvent, DspfEventKind, DspfHostInfo};
 use dspf_host::{ParamInfo, PluginInstance};
@@ -143,9 +143,14 @@ impl IHostApplicationTrait for HostApplication {
     }
 }
 
-/// Receives edits from the plugin's controller. There's no plugin editor window yet, so edits
-/// can only come from automation-style calls; accept and ignore them.
-struct ComponentHandler;
+/// Parameter edits made in the plugin's own editor, waiting for the audio thread.
+pub(crate) type EditQueue = Arc<Mutex<Vec<(ParamID, ParamValue)>>>;
+
+/// Receives edits from the plugin's controller (its editor window) and queues them for the
+/// processor, which only learns about parameter changes through `process`.
+struct ComponentHandler {
+    edits: EditQueue,
+}
 
 impl Class for ComponentHandler {
     type Interfaces = (IComponentHandler,);
@@ -155,7 +160,14 @@ impl IComponentHandlerTrait for ComponentHandler {
     unsafe fn beginEdit(&self, _id: ParamID) -> tresult {
         kResultOk
     }
-    unsafe fn performEdit(&self, _id: ParamID, _value: ParamValue) -> tresult {
+    unsafe fn performEdit(&self, id: ParamID, value: ParamValue) -> tresult {
+        if let Ok(mut q) = self.edits.lock() {
+            if let Some(slot) = q.iter_mut().find(|(pid, _)| *pid == id) {
+                slot.1 = value;
+            } else if q.len() < 1024 {
+                q.push((id, value));
+            }
+        }
         kResultOk
     }
     unsafe fn endEdit(&self, _id: ParamID) -> tresult {
@@ -394,6 +406,22 @@ impl IBStreamTrait for MemoryStream {
     }
 }
 
+/// The plugin's edit controller, kept on the main thread for its editor window.
+pub struct Vst3Editor {
+    pub(crate) controller: Option<ComPtr<IEditController>>,
+}
+
+impl Vst3Editor {
+    /// Mirror a parameter change made in the app into the plugin's editor.
+    pub fn set_param(&self, id: u32, value: f32) {
+        if let Some(ctrl) = &self.controller {
+            unsafe {
+                ctrl.setParamNormalized(id, value.clamp(0.0, 1.0) as f64);
+            }
+        }
+    }
+}
+
 // --------------------------------------------------------------------------------------------
 
 struct Bus {
@@ -427,6 +455,7 @@ pub struct Vst3Plugin {
     context: ProcessContext,
     held: [bool; 128],
     processing: bool,
+    gui_edits: EditQueue,
     _handler: ComWrapper<ComponentHandler>,
     _host: ComWrapper<HostApplication>,
 }
@@ -495,7 +524,10 @@ impl Vst3Plugin {
             .ok_or_else(|| format!("{} has no audio processor", info.name))?;
 
         // Controller: either the component itself or a separate class.
-        let handler = ComWrapper::new(ComponentHandler);
+        let gui_edits: EditQueue = Arc::new(Mutex::new(Vec::new()));
+        let handler = ComWrapper::new(ComponentHandler {
+            edits: Arc::clone(&gui_edits),
+        });
         let (controller, separate) = match component.cast::<IEditController>() {
             Some(c) => (Some(c), false),
             None => unsafe {
@@ -632,6 +664,7 @@ impl Vst3Plugin {
             context,
             held: [false; 128],
             processing: false,
+            gui_edits,
             _handler: handler,
             _host: host,
         };
@@ -645,6 +678,13 @@ impl Vst3Plugin {
 
     pub fn info(&self) -> &VstInfo {
         &self.info
+    }
+
+    /// Main-thread handle for opening the plugin's editor and syncing parameters to it.
+    pub fn editor_handle(&self) -> Vst3Editor {
+        Vst3Editor {
+            controller: self.controller.clone(),
+        }
     }
 
     fn note_event(offset: i32, on: bool, pitch: u8, velocity: f32) -> Event {
@@ -824,6 +864,16 @@ impl PluginInstance for Vst3Plugin {
             ctx.state |= CTX_PLAYING;
         } else {
             ctx.state &= !CTX_PLAYING;
+        }
+
+        // Knobs turned in the plugin's own editor.
+        if let Ok(mut q) = self.gui_edits.try_lock() {
+            for (id, value) in q.drain(..) {
+                if let Some(v) = self.values.get_mut(&id) {
+                    *v = value as f32;
+                }
+                self.changes.push(id, value);
+            }
         }
 
         let mut start = 0;
