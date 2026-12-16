@@ -12,6 +12,14 @@ import type {
   Telemetry,
 } from "./types";
 
+
+export interface PluginKey {
+  channel_id: number;
+  code: string;
+  down: boolean;
+  repeat: boolean;
+}
+
 export const isTauri =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -667,6 +675,23 @@ export const dawBridge = {
           ],
         },
       ],
+    };
+  },
+
+  /** Note keys typed while a plugin's own window has focus (desktop app only). */
+  onPluginKey(cb: (key: PluginKey) => void): () => void {
+    if (!isTauri) return () => {};
+    let unlisten: UnlistenFn | null = null;
+    let active = true;
+    void listen<PluginKey>("plugin-key", (ev) => {
+      if (active) cb(ev.payload);
+    }).then((fn) => {
+      if (!active) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      active = false;
+      if (unlisten) unlisten();
     };
   },
 

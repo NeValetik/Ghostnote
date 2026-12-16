@@ -79,7 +79,8 @@ export const App: React.FC = () => {
   const [rackWidthRatio, setRackWidthRatio] = useState(0.39);
 
   const telemetryRef = useRef<Telemetry>(EMPTY_TELEMETRY);
-  const heldNotesRef = useRef<Set<number>>(new Set());
+  // Held computer-keyboard notes: midi note -> the channel it started on.
+  const heldNotesRef = useRef<Map<number, number>>(new Map());
   const workspaceRef = useRef<HTMLDivElement>(null);
   const topRowRef = useRef<HTMLDivElement>(null);
 
@@ -158,42 +159,57 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (!qwertyEnabled || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      noteKey(e.code, true, e.repeat, selectedChannelId);
+    };
 
-      if (e.code === "BracketLeft") {
+    const onKeyUp = (e: KeyboardEvent) => noteKey(e.code, false, false, selectedChannelId);
+
+    /** Computer-keyboard notes and octave keys, from this window or a plugin window. */
+    const noteKey = (code: string, down: boolean, repeat: boolean, channelId: number) => {
+      if (repeat || (down && !qwertyEnabled)) return;
+      if (down && code === "BracketLeft") {
         setQwertyOctave((o) => Math.max(1, o - 1));
         return;
       }
-      if (e.code === "BracketRight") {
+      if (down && code === "BracketRight") {
         setQwertyOctave((o) => Math.min(6, o + 1));
         return;
       }
-
-      const offset = QWERTY_KEY_MAP[e.code];
-      if (offset !== undefined) {
-        const midi = Math.max(12, Math.min(108, (qwertyOctave + 1) * 12 + offset));
-        if (!heldNotesRef.current.has(midi)) {
-          heldNotesRef.current.add(midi);
-          void dawBridge.previewNoteOn(selectedChannelId, midi, 0.88);
+      const offset = QWERTY_KEY_MAP[code];
+      if (offset === undefined) return;
+      const midi = Math.max(12, Math.min(108, (qwertyOctave + 1) * 12 + offset));
+      const held = heldNotesRef.current;
+      if (down) {
+        if (!held.has(midi)) {
+          held.set(midi, channelId);
+          void dawBridge.previewNoteOn(channelId, midi, 0.88);
+        }
+      } else {
+        // Release on the channel the note started on, even if focus moved since.
+        const startedOn = held.get(midi);
+        if (startedOn !== undefined) {
+          held.delete(midi);
+          void dawBridge.previewNoteOff(startedOn, midi);
         }
       }
     };
 
-    const onKeyUp = (e: KeyboardEvent) => {
-      const offset = QWERTY_KEY_MAP[e.code];
-      if (offset !== undefined) {
-        const midi = Math.max(12, Math.min(108, (qwertyOctave + 1) * 12 + offset));
-        if (heldNotesRef.current.delete(midi)) {
-          void dawBridge.previewNoteOff(selectedChannelId, midi);
-        }
+    // Keys typed while a plugin window has focus arrive here, for that plugin's channel.
+    const stopPluginKeys = dawBridge.onPluginKey(({ channel_id, code, down, repeat }) => {
+      if (code === "Space") {
+        if (down && !repeat) handleTogglePlay();
+        return;
       }
-    };
+      noteKey(code, down, repeat, channel_id);
+    });
 
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      stopPluginKeys();
     };
   }, [handleTogglePlay, qwertyEnabled, qwertyOctave, selectedChannelId]);
 
