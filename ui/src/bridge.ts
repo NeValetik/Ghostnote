@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { MIXER_INSERTS, SAMPLER_ID } from "./types";
+import { MIXER_INSERTS, SAMPLER_ID, patternLoopSteps } from "./types";
 
 const MOCK_DEVICE = "Browser Preview (WebAudio)";
 import type {
@@ -738,7 +738,7 @@ export const dawBridge = {
       const dt = (now - lastTime) / 1000;
       lastTime = now;
       let pat = mockProject.patterns[mockProject.active_pattern] ?? mockProject.patterns[0];
-      let numSteps = pat?.num_steps ?? 16;
+      let numSteps = patternLoopSteps(pat);
       let localStep: number | null = null;
       if (mockSongMode) {
         numSteps = mockSongLength();
@@ -756,7 +756,7 @@ export const dawBridge = {
           );
           if (clip) {
             pat = mockProject.patterns[clip.pattern];
-            localStep = Math.floor((mockPlayhead - clip.bar * 16) % (pat?.num_steps ?? 16));
+            localStep = Math.floor((mockPlayhead - clip.bar * 16) % patternLoopSteps(pat));
           }
         } else {
           localStep = curStep;
