@@ -84,6 +84,8 @@ pub struct TelemetryDto {
     pub peak_left: f32,
     pub peak_right: f32,
     pub sample_rate: u32,
+    /// The output device in use; changes when the system default changes or one is picked.
+    pub device_name: String,
     pub scope: Vec<f32>,
     pub channel_peaks: Vec<(u32, f32)>,
     /// Peaks of mixer inserts 1..=MIXER_INSERTS, in order.
@@ -111,49 +113,87 @@ pub struct RescanResultDto {
 /// Thread-safe handle communicating with the dedicated `AudioEngine` host thread.
 /// Keeping `cpal::Stream` on its own thread makes `EngineBridge` strictly `Send + Sync`.
 struct EngineBridge {
-    cmd_tx: mpsc::Sender<EngineCommand>,
+    msg_tx: mpsc::Sender<HostMsg>,
     telemetry: Arc<AudioTelemetry>,
     garbage: PluginGarbage,
-    device_name: String,
-    sample_rate: f32,
+}
+
+/// Messages to the thread that owns the audio stream.
+enum HostMsg {
+    Engine(EngineCommand),
+    /// `None` follows the system default output.
+    SetOutput(Option<String>, mpsc::Sender<Result<(), String>>),
+    /// Reply: the device names, and the one picked by name (if any).
+    ListOutputs(mpsc::Sender<(Vec<String>, Option<String>)>),
 }
 
 impl EngineBridge {
     fn start(initial_pattern: Pattern, bpm: f32, master_volume: f32) -> Self {
-        let (cmd_tx, cmd_rx) = mpsc::channel::<EngineCommand>();
-        let (ready_tx, ready_rx) =
-            mpsc::channel::<(Arc<AudioTelemetry>, PluginGarbage, String, f32)>();
+        let (msg_tx, msg_rx) = mpsc::channel::<HostMsg>();
+        let (ready_tx, ready_rx) = mpsc::channel::<(Arc<AudioTelemetry>, PluginGarbage)>();
 
         std::thread::Builder::new()
             .name("depeche-audio-host".into())
             .spawn(move || {
                 let mut engine = AudioEngine::start(initial_pattern, bpm, master_volume);
-                let telemetry = engine.telemetry_arc();
-                let garbage = engine.garbage();
-                let device_name = engine.device_name.clone();
-                let sample_rate = engine.sample_rate;
-                let _ = ready_tx.send((telemetry, garbage, device_name, sample_rate));
+                let _ = ready_tx.send((engine.telemetry_arc(), engine.garbage()));
 
-                while let Ok(cmd) = cmd_rx.recv() {
-                    engine.send(cmd);
+                // Commands pass straight through; between them, about once a second, check
+                // whether the output went away or Windows switched the default device.
+                let mut last_poll = std::time::Instant::now();
+                loop {
+                    match msg_rx.recv_timeout(Duration::from_millis(500)) {
+                        Ok(HostMsg::Engine(cmd)) => engine.send(cmd),
+                        Ok(HostMsg::SetOutput(name, reply)) => {
+                            let _ = reply.send(engine.set_output_device(name));
+                        }
+                        Ok(HostMsg::ListOutputs(reply)) => {
+                            let picked = engine.requested_output_device().map(str::to_owned);
+                            let _ = reply.send((engine::output_device_names(), picked));
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                    if last_poll.elapsed() >= Duration::from_secs(1) {
+                        last_poll = std::time::Instant::now();
+                        engine.poll_output();
+                    }
                 }
             })
             .expect("spawn audio host thread");
 
-        let (telemetry, garbage, device_name, sample_rate) =
-            ready_rx.recv().expect("audio host thread failed to initialize");
-
-        Self {
-            cmd_tx,
-            telemetry,
-            garbage,
-            device_name,
-            sample_rate,
-        }
+        let (telemetry, garbage) = ready_rx.recv().expect("audio host thread failed to initialize");
+        Self { msg_tx, telemetry, garbage }
     }
 
     fn send(&self, cmd: EngineCommand) {
-        let _ = self.cmd_tx.send(cmd);
+        let _ = self.msg_tx.send(HostMsg::Engine(cmd));
+    }
+
+    /// The live output's sample rate (it changes with the device).
+    fn sample_rate(&self) -> f32 {
+        self.telemetry.sample_rate() as f32
+    }
+
+    fn device_name(&self) -> String {
+        self.telemetry.device_name()
+    }
+
+    fn set_output(&self, name: Option<String>) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        self.msg_tx
+            .send(HostMsg::SetOutput(name, tx))
+            .map_err(|_| "The audio engine has stopped".to_string())?;
+        rx.recv_timeout(Duration::from_secs(10))
+            .map_err(|_| "The audio device did not respond".to_string())?
+    }
+
+    fn list_outputs(&self) -> (Vec<String>, Option<String>) {
+        let (tx, rx) = mpsc::channel();
+        if self.msg_tx.send(HostMsg::ListOutputs(tx)).is_err() {
+            return (Vec::new(), None);
+        }
+        rx.recv_timeout(Duration::from_secs(10)).unwrap_or_default()
     }
 }
 
@@ -243,7 +283,7 @@ impl DawState {
             self.param_cache.insert(plugin_id.to_string(), params.clone());
             return params;
         }
-        let sr = self.engine.sample_rate;
+        let sr = self.engine.sample_rate();
         if let Ok(inst) = self.registry.instantiate(plugin_id, sr) {
             let params: Vec<ParamInfoDto> = inst.params().iter().map(ParamInfoDto::from).collect();
             self.param_cache
@@ -268,7 +308,7 @@ impl DawState {
 
     /// Creates the audio-side instance for a channel: a sampler, or a plugin from the registry.
     fn create_instance(&mut self, ch: &Channel) -> Result<Box<dyn PluginInstance>, String> {
-        let sr = self.engine.sample_rate;
+        let sr = self.engine.sample_rate();
         if ch.plugin_id == SAMPLER_ID {
             let path = ch.sample_path.as_deref().ok_or("Sampler channel has no sample")?;
             let data = self.load_sample(path)?;
@@ -527,13 +567,48 @@ fn get_initial_state(state: State<AppState>) -> Result<InitialStateDto, String> 
         project: daw.project.clone(),
         plugins,
         discovered_vst: daw.vst_descriptors(),
-        device_name: daw.engine.device_name.clone(),
-        sample_rate: daw.engine.sample_rate,
+        device_name: daw.engine.device_name(),
+        sample_rate: daw.engine.sample_rate(),
         plugins_dir: daw.plugins_dir.to_string_lossy().into_owned(),
         sample_trees,
     };
     update_channel_ids(&state, &daw.project);
     Ok(dto)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AudioOutputsDto {
+    /// Output devices the system offers.
+    pub devices: Vec<String>,
+    /// The device picked by name; `None` follows the system default.
+    pub selected: Option<String>,
+    /// The device audio is going to right now.
+    pub current: String,
+    pub sample_rate: f32,
+}
+
+fn audio_outputs(daw: &DawState) -> AudioOutputsDto {
+    let (devices, selected) = daw.engine.list_outputs();
+    AudioOutputsDto {
+        devices,
+        selected,
+        current: daw.engine.device_name(),
+        sample_rate: daw.engine.sample_rate(),
+    }
+}
+
+#[tauri::command]
+fn list_audio_outputs(state: State<AppState>) -> Result<AudioOutputsDto, String> {
+    let daw = state.daw.lock().map_err(|e| e.to_string())?;
+    Ok(audio_outputs(&daw))
+}
+
+/// Sends audio to `name`, or with `None` to the system default output (and follows it).
+#[tauri::command]
+fn set_audio_output(state: State<AppState>, name: Option<String>) -> Result<AudioOutputsDto, String> {
+    let daw = state.daw.lock().map_err(|e| e.to_string())?;
+    daw.engine.set_output(name)?;
+    Ok(audio_outputs(&daw))
 }
 
 #[tauri::command]
@@ -564,6 +639,7 @@ fn snapshot_telemetry(
         peak_left,
         peak_right,
         sample_rate: telemetry.sample_rate(),
+        device_name: telemetry.device_name(),
         scope: scope_arr.to_vec(),
         channel_peaks: ch_peaks,
         insert_peaks: (1..=MIXER_INSERTS).map(|t| telemetry.insert_peak(t)).collect(),
@@ -1124,7 +1200,7 @@ fn export_song(
     let sample_rate = options
         .sample_rate
         .filter(|sr| (22_050..=192_000).contains(sr))
-        .unwrap_or(daw.engine.sample_rate as u32) as f32;
+        .unwrap_or(daw.engine.sample_rate() as u32) as f32;
     let project = daw.project.clone();
     let mut channels = Vec::with_capacity(project.channels.len());
     for ch in &project.channels {
@@ -1732,6 +1808,8 @@ fn main() {
             set_channel_param,
             open_plugin_editor,
             duplicate_channels,
+            list_audio_outputs,
+            set_audio_output,
             set_arrangement,
             set_song_mode,
             set_position,
