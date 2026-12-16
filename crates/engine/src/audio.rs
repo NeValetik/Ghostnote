@@ -203,6 +203,7 @@ struct AudioState {
     pattern: Pattern,
     channels: Vec<AudioChannel>,
     commands: Consumer<EngineCommand>,
+    garbage: Producer<Box<dyn PluginInstance>>,
     telemetry: Arc<AudioTelemetry>,
     ch_left: Vec<f32>,
     ch_right: Vec<f32>,
@@ -214,6 +215,13 @@ struct AudioState {
 }
 
 impl AudioState {
+    /// Hand a removed plugin back to the host; if the queue is full, drop it here.
+    fn discard(&mut self, plugin: Box<dyn PluginInstance>) {
+        if let Err(rtrb::PushError::Full(plugin)) = self.garbage.push(plugin) {
+            drop(plugin);
+        }
+    }
+
     fn drain_commands(&mut self) {
         while let Ok(cmd) = self.commands.pop() {
             match cmd {
@@ -261,10 +269,15 @@ impl AudioState {
                     });
                 }
                 EngineCommand::RemoveChannel(id) => {
-                    self.channels.retain(|c| c.channel_id != id);
+                    if let Some(pos) = self.channels.iter().position(|c| c.channel_id == id) {
+                        let ch = self.channels.remove(pos);
+                        self.discard(ch.plugin);
+                    }
                 }
                 EngineCommand::ReplaceAllChannels(list) => {
-                    self.channels.clear();
+                    for ch in std::mem::take(&mut self.channels) {
+                        self.discard(ch.plugin);
+                    }
                     for init in list {
                         self.channels.push(AudioChannel {
                             channel_id: init.channel_id,
@@ -602,9 +615,14 @@ fn event_sample_offset(
 }
 
 /// Handle to the running real-time audio engine owned by the UI application.
+/// Plugins the audio thread no longer uses, handed back so the host can drop them on the
+/// thread it chooses (plugin teardown often has to happen on the main/GUI thread).
+pub type PluginGarbage = Arc<std::sync::Mutex<Consumer<Box<dyn PluginInstance>>>>;
+
 pub struct AudioEngine {
     _stream: Option<cpal::Stream>,
     producer: Producer<EngineCommand>,
+    garbage: PluginGarbage,
     telemetry: Arc<AudioTelemetry>,
     pub device_name: String,
     pub sample_rate: f32,
@@ -615,6 +633,8 @@ impl AudioEngine {
     /// Falls back cleanly to a silent offline handle if no output device is available.
     pub fn start(initial_pattern: Pattern, bpm: f32, master_volume: f32) -> Self {
         let (producer, consumer) = RingBuffer::<EngineCommand>::new(512);
+        let (garbage_tx, garbage_rx) = RingBuffer::<Box<dyn PluginInstance>>::new(256);
+        let garbage_rx: PluginGarbage = Arc::new(std::sync::Mutex::new(garbage_rx));
 
         let host = cpal::default_host();
         let Some(device) = host.default_output_device() else {
@@ -623,6 +643,7 @@ impl AudioEngine {
             return Self {
                 _stream: None,
                 producer,
+                garbage: Arc::clone(&garbage_rx),
                 telemetry,
                 device_name: "No Audio Device".into(),
                 sample_rate: 44100.0,
@@ -638,6 +659,7 @@ impl AudioEngine {
                 return Self {
                     _stream: None,
                     producer,
+                    garbage: Arc::clone(&garbage_rx),
                     telemetry,
                     device_name: format!("{device_name} (unavailable)"),
                     sample_rate: 44100.0,
@@ -661,6 +683,7 @@ impl AudioEngine {
             pattern: initial_pattern,
             channels: Vec::new(),
             commands: consumer,
+            garbage: garbage_tx,
             telemetry: Arc::clone(&telemetry),
             ch_left: vec![0.0; 2048],
             ch_right: vec![0.0; 2048],
@@ -736,6 +759,7 @@ impl AudioEngine {
                 return Self {
                     _stream: None,
                     producer,
+                    garbage: Arc::clone(&garbage_rx),
                     telemetry,
                     device_name: format!("{device_name} (unsupported format)"),
                     sample_rate,
@@ -761,10 +785,16 @@ impl AudioEngine {
         Self {
             _stream: stream,
             producer,
+            garbage: Arc::clone(&garbage_rx),
             telemetry,
             device_name,
             sample_rate,
         }
+    }
+
+    /// Removed plugins waiting to be dropped by the host.
+    pub fn garbage(&self) -> PluginGarbage {
+        Arc::clone(&self.garbage)
     }
 
     pub fn send(&mut self, cmd: EngineCommand) {

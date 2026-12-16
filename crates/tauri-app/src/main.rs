@@ -9,9 +9,10 @@ use std::time::Duration;
 use dspf_api::DspfCategory;
 use dspf_host::{ParamInfo, PluginInstance, PluginRegistry};
 use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance};
+use vst_host::{VstFile, VstFormat, VstInfo};
 use engine::{
     AudioChannelInit, AudioEngine, AudioTelemetry, Channel, EngineCommand, MIXER_INSERTS,
-    MixerInsert, Pattern, PianoNote, Project, SCOPE_LEN,
+    MixerInsert, Pattern, PianoNote, PluginGarbage, Project, SCOPE_LEN,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
@@ -109,6 +110,7 @@ pub struct RescanResultDto {
 struct EngineBridge {
     cmd_tx: mpsc::Sender<EngineCommand>,
     telemetry: Arc<AudioTelemetry>,
+    garbage: PluginGarbage,
     device_name: String,
     sample_rate: f32,
 }
@@ -116,16 +118,18 @@ struct EngineBridge {
 impl EngineBridge {
     fn start(initial_pattern: Pattern, bpm: f32, master_volume: f32) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel::<EngineCommand>();
-        let (ready_tx, ready_rx) = mpsc::channel::<(Arc<AudioTelemetry>, String, f32)>();
+        let (ready_tx, ready_rx) =
+            mpsc::channel::<(Arc<AudioTelemetry>, PluginGarbage, String, f32)>();
 
         std::thread::Builder::new()
             .name("depeche-audio-host".into())
             .spawn(move || {
                 let mut engine = AudioEngine::start(initial_pattern, bpm, master_volume);
                 let telemetry = engine.telemetry_arc();
+                let garbage = engine.garbage();
                 let device_name = engine.device_name.clone();
                 let sample_rate = engine.sample_rate;
-                let _ = ready_tx.send((telemetry, device_name, sample_rate));
+                let _ = ready_tx.send((telemetry, garbage, device_name, sample_rate));
 
                 while let Ok(cmd) = cmd_rx.recv() {
                     engine.send(cmd);
@@ -133,12 +137,13 @@ impl EngineBridge {
             })
             .expect("spawn audio host thread");
 
-        let (telemetry, device_name, sample_rate) =
+        let (telemetry, garbage, device_name, sample_rate) =
             ready_rx.recv().expect("audio host thread failed to initialize");
 
         Self {
             cmd_tx,
             telemetry,
+            garbage,
             device_name,
             sample_rate,
         }
@@ -156,7 +161,10 @@ struct DawState {
     plugins_dir: PathBuf,
     param_cache: HashMap<String, Vec<ParamInfoDto>>,
     sample_folders: Vec<PathBuf>,
-    discovered_vst: Vec<PluginDescriptorDto>,
+    /// VST2/VST3 files found in `plugins/` and the system plugin folders.
+    vst_files: Vec<VstFile>,
+    /// What each VST reported about itself once loaded, by plugin id.
+    vst_info: HashMap<String, VstInfo>,
     /// Decoded audio for sampler channels, by file path.
     sample_cache: HashMap<String, SampleData>,
 }
@@ -164,6 +172,7 @@ struct DawState {
 struct AppState {
     daw: Mutex<DawState>,
     telemetry: Arc<AudioTelemetry>,
+    garbage: PluginGarbage,
     channel_ids: Mutex<Vec<u32>>,
     shutdown: Arc<AtomicBool>,
 }
@@ -184,7 +193,7 @@ impl DawState {
             project.master_volume,
         );
 
-        let discovered_vst = scan_system_vst_folders();
+        let vst_files = scan_vst_files(&plugins_dir);
         let sample_folders = default_sample_folders();
 
         let mut state = Self {
@@ -194,7 +203,8 @@ impl DawState {
             plugins_dir,
             param_cache: HashMap::new(),
             sample_folders,
-            discovered_vst,
+            vst_files,
+            vst_info: HashMap::new(),
             sample_cache: HashMap::new(),
         };
 
@@ -249,9 +259,65 @@ impl DawState {
             let data = self.load_sample(path)?;
             return Ok(Box::new(SamplerInstance::new(data, sr)));
         }
+        if let Some((format, path)) = self.vst_location(ch) {
+            let (inst, info) = vst_host::load(format, &path, sr)?;
+            self.vst_info.insert(ch.plugin_id.clone(), info);
+            return Ok(inst);
+        }
         self.registry
             .instantiate(&ch.plugin_id, sr)
             .map_err(|e| e.to_string())
+    }
+
+    fn vst_file(&self, plugin_id: &str) -> Option<&VstFile> {
+        self.vst_files.iter().find(|f| vst_id(f) == plugin_id)
+    }
+
+    /// Format and file of a VST channel: its saved path if still there, else the scanned file.
+    fn vst_location(&self, ch: &Channel) -> Option<(VstFormat, PathBuf)> {
+        let format = if ch.plugin_id.starts_with("ext.vst3.") {
+            VstFormat::Vst3
+        } else if ch.plugin_id.starts_with("ext.vst2.") {
+            VstFormat::Vst2
+        } else {
+            return None;
+        };
+        let saved = ch.plugin_path.as_ref().map(PathBuf::from).filter(|p| p.exists());
+        let path = saved.or_else(|| self.vst_file(&ch.plugin_id).map(|f| f.path.clone()))?;
+        Some((format, path))
+    }
+
+    /// Browser entries for scanned VSTs, with names and parameters once a plugin has been loaded.
+    fn vst_descriptors(&self) -> Vec<PluginDescriptorDto> {
+        let mut out: Vec<PluginDescriptorDto> = self
+            .vst_files
+            .iter()
+            .map(|f| {
+                let id = vst_id(f);
+                let info = self.vst_info.get(&id);
+                PluginDescriptorDto {
+                    name: info.map(|i| i.name.clone()).unwrap_or_else(|| f.name.clone()),
+                    vendor: info
+                        .map(|i| i.vendor.clone())
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or_else(|| f.format.as_str().to_ascii_uppercase()),
+                    version: if info.is_some() { "loaded".into() } else { "detected".into() },
+                    category: match info {
+                        Some(i) if i.is_instrument => "Instrument".into(),
+                        Some(_) => "Effect".into(),
+                        None => "VST Plugin".into(),
+                    },
+                    format: f.format.as_str().into(),
+                    is_external: true,
+                    loadable: true,
+                    path: Some(f.path.to_string_lossy().into_owned()),
+                    params: self.param_cache.get(&id).cloned().unwrap_or_default(),
+                    id,
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        out
     }
 
     fn instantiate_for_channel(&mut self, ch: &Channel) -> Option<AudioChannelInit> {
@@ -384,7 +450,7 @@ fn get_initial_state(state: State<AppState>) -> Result<InitialStateDto, String> 
     let dto = InitialStateDto {
         project: daw.project.clone(),
         plugins,
-        discovered_vst: daw.discovered_vst.clone(),
+        discovered_vst: daw.vst_descriptors(),
         device_name: daw.engine.device_name.clone(),
         sample_rate: daw.engine.sample_rate,
         plugins_dir: daw.plugins_dir.to_string_lossy().into_owned(),
@@ -533,6 +599,11 @@ fn add_channel(
     if plugin_id == SAMPLER_ID {
         return Err("Drop an audio file on the channel rack to create a sampler".into());
     }
+    if let Some(file) = daw.vst_file(&plugin_id).cloned() {
+        let project = add_vst_channel(&mut daw, file, custom_name)?;
+        update_channel_ids(&state, &daw.project);
+        return Ok(project);
+    }
     let Some(entry) = daw.registry.find(&plugin_id) else {
         return Err(format!(
             "Plugin '{plugin_id}' is not loaded yet (VST2/VST3 audio hosting comes in Phase 2)."
@@ -557,6 +628,7 @@ fn add_channel(
         param_values,
         mixer_track: daw.project.free_mixer_track(),
         sample_path: None,
+        plugin_path: None,
     };
 
     if let Some(init) = daw.instantiate_for_channel(&ch) {
@@ -570,6 +642,74 @@ fn add_channel(
     daw.sync_active_pattern();
     update_channel_ids(&state, &daw.project);
     Ok(daw.project.clone())
+}
+
+fn add_vst_channel(
+    daw: &mut DawState,
+    file: VstFile,
+    custom_name: Option<String>,
+) -> Result<Project, String> {
+    let plugin_id = vst_id(&file);
+    let id = daw.project.alloc_channel_id();
+    let mut ch = Channel {
+        id,
+        name: custom_name.clone().unwrap_or_else(|| file.name.clone()),
+        plugin_id: plugin_id.clone(),
+        color: CHANNEL_PALETTE[(id as usize) % CHANNEL_PALETTE.len()],
+        volume: 0.82,
+        pan: 0.0,
+        muted: false,
+        solo: false,
+        param_values: Vec::new(),
+        mixer_track: daw.project.free_mixer_track(),
+        sample_path: None,
+        plugin_path: Some(file.path.to_string_lossy().into_owned()),
+    };
+    // Loaded here, on the main thread, before the audio thread ever sees it.
+    let inst = daw.create_instance(&ch)?;
+    let info = daw.vst_info.get(&plugin_id).cloned();
+    if let Some(info) = &info {
+        if !info.is_instrument {
+            return Err(format!(
+                "{} is an effect. Effects can't go on channels yet — mixer effect slots come next.",
+                info.name
+            ));
+        }
+        if custom_name.is_none() && !info.name.is_empty() {
+            ch.name = info.name.clone();
+        }
+    }
+    let params: Vec<ParamInfoDto> = inst.params().iter().map(ParamInfoDto::from).collect();
+    ch.param_values = inst.params().iter().map(|p| (p.id, inst.get_param(p.id))).collect();
+    daw.param_cache.insert(plugin_id, params);
+
+    daw.engine.send(EngineCommand::AddChannel(AudioChannelInit {
+        channel_id: ch.id,
+        plugin: inst,
+        volume: ch.volume,
+        pan: ch.pan,
+        muted: ch.muted,
+        solo: ch.solo,
+        mixer_track: ch.mixer_track,
+    }));
+    daw.project.channels.push(ch);
+    for pat in &mut daw.project.patterns {
+        pat.ensure_track(id);
+    }
+    daw.sync_active_pattern();
+    Ok(daw.project.clone())
+}
+
+/// Built-in and DSPF plugins plus scanned VSTs, without rescanning disk. VST entries gain
+/// names and parameters once they've been loaded.
+#[tauri::command]
+fn list_plugins(state: State<AppState>) -> Result<RescanResultDto, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    Ok(RescanResultDto {
+        plugins: daw.plugin_descriptors(),
+        discovered_vst: daw.vst_descriptors(),
+        message: String::new(),
+    })
 }
 
 /// Adds a sampler channel that plays `path` (wav, flac, mp3, ogg or aiff).
@@ -607,6 +747,7 @@ fn add_sample_channel(
         param_values,
         mixer_track: daw.project.free_mixer_track(),
         sample_path: Some(path),
+        plugin_path: None,
     };
     let init = daw
         .instantiate_for_channel(&ch)
@@ -925,10 +1066,10 @@ fn rescan_plugins(state: State<AppState>) -> Result<RescanResultDto, String> {
     let results = daw.registry.scan_directory(&dir);
     let ok_count = results.iter().filter(|r| r.is_ok()).count();
     let err_count = results.iter().filter(|r| r.is_err()).count();
-    daw.discovered_vst = scan_system_vst_folders();
-    let vst_count = daw.discovered_vst.len();
+    daw.vst_files = scan_vst_files(&dir);
+    let vst_count = daw.vst_files.len();
     let plugins = daw.plugin_descriptors();
-    let discovered_vst = daw.discovered_vst.clone();
+    let discovered_vst = daw.vst_descriptors();
 
     let message = if err_count > 0 {
         format!("Scanned: {ok_count} DSPF, {vst_count} VST2/VST3 found ({err_count} failed)")
@@ -1072,110 +1213,51 @@ fn scan_audio_tree(dir: &Path, depth: usize, max_depth: usize) -> Option<Browser
 
 /// Safe filesystem-only discovery of installed VST3 and VST2 plugins on the system.
 /// Does NOT load or execute third-party DLLs (actual VST2/VST3 audio hosting comes in Phase 2).
-fn scan_system_vst_folders() -> Vec<PluginDescriptorDto> {
-    let mut found = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-
-    #[cfg(target_os = "windows")]
-    let vst3_dirs: Vec<PathBuf> = vec![
-        PathBuf::from(r"C:\Program Files\Common Files\VST3"),
-        PathBuf::from(r"C:\Program Files (x86)\Common Files\VST3"),
-    ];
-    #[cfg(target_os = "macos")]
-    let vst3_dirs: Vec<PathBuf> = vec![PathBuf::from("/Library/Audio/Plug-Ins/VST3")];
-    #[cfg(target_os = "linux")]
-    let vst3_dirs: Vec<PathBuf> = vec![PathBuf::from("/usr/lib/vst3"), PathBuf::from("/usr/local/lib/vst3")];
-
-    #[cfg(target_os = "windows")]
-    let vst2_dirs: Vec<PathBuf> = vec![
-        PathBuf::from(r"C:\Program Files\VstPlugins"),
-        PathBuf::from(r"C:\Program Files\Steinberg\VstPlugins"),
-        PathBuf::from(r"C:\Program Files\Common Files\VST2"),
-    ];
-    #[cfg(target_os = "macos")]
-    let vst2_dirs: Vec<PathBuf> = vec![PathBuf::from("/Library/Audio/Plug-Ins/VST")];
-    #[cfg(target_os = "linux")]
-    let vst2_dirs: Vec<PathBuf> = vec![PathBuf::from("/usr/lib/vst"), PathBuf::from("/usr/lib/lxvst")];
-
-    for dir in vst3_dirs {
-        collect_vst_entries(&dir, "vst3", 0, 3, &mut seen, &mut found);
-    }
-    for dir in vst2_dirs {
-        collect_vst_entries(&dir, "vst2", 0, 2, &mut seen, &mut found);
-    }
-
-    found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    found
+/// Stable plugin id for a scanned VST file.
+fn vst_id(f: &VstFile) -> String {
+    format!(
+        "ext.{}.{}",
+        f.format.as_str(),
+        f.name.to_lowercase().replace(' ', "-")
+    )
 }
 
-fn collect_vst_entries(
-    dir: &Path,
-    format: &str,
-    depth: usize,
-    max_depth: usize,
-    seen: &mut std::collections::HashSet<String>,
-    out: &mut Vec<PluginDescriptorDto>,
-) {
-    if depth > max_depth || !dir.is_dir() || out.len() >= 300 {
-        return;
+/// VSTs in the app's own `plugins/vst3` and `plugins/vst2` folders first (the default synths
+/// live there), then the system plugin folders. The first file with a given id wins.
+fn scan_vst_files(plugins_dir: &Path) -> Vec<VstFile> {
+    let mut vst3_dirs = vec![plugins_dir.join("vst3")];
+    let mut vst2_dirs = vec![plugins_dir.join("vst2")];
+
+    #[cfg(target_os = "windows")]
+    {
+        vst3_dirs.push(PathBuf::from(r"C:\Program Files\Common Files\VST3"));
+        vst2_dirs.push(PathBuf::from(r"C:\Program Files\VstPlugins"));
+        vst2_dirs.push(PathBuf::from(r"C:\Program Files\Steinberg\VstPlugins"));
+        vst2_dirs.push(PathBuf::from(r"C:\Program Files\Common Files\VST2"));
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|s| s.to_ascii_lowercase());
-
-        let is_match = match format {
-            "vst3" => ext.as_deref() == Some("vst3"),
-            "vst2" => {
-                #[cfg(target_os = "windows")]
-                {
-                    path.is_file() && ext.as_deref() == Some("dll")
-                }
-                #[cfg(target_os = "macos")]
-                {
-                    ext.as_deref() == Some("vst")
-                }
-                #[cfg(target_os = "linux")]
-                {
-                    path.is_file() && ext.as_deref() == Some("so")
-                }
-            }
-            _ => false,
-        };
-
-        if is_match {
-            let name = path
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Unknown Plugin".into());
-            let key = format!("{format}:{name}");
-            if seen.insert(key.clone()) {
-                out.push(PluginDescriptorDto {
-                    id: format!("ext.{format}.{}", name.to_lowercase().replace(' ', "-")),
-                    name,
-                    vendor: format.to_ascii_uppercase(),
-                    version: "detected".into(),
-                    category: "VST Plugin".into(),
-                    format: format.into(),
-                    is_external: true,
-                    loadable: false,
-                    path: Some(path.to_string_lossy().into_owned()),
-                    params: Vec::new(),
-                });
-            }
-            // Don't recurse inside `.vst3` bundle directories.
-            continue;
-        }
-
-        if path.is_dir() {
-            collect_vst_entries(&path, format, depth + 1, max_depth, seen, out);
-        }
+    #[cfg(target_os = "macos")]
+    {
+        vst3_dirs.push(PathBuf::from("/Library/Audio/Plug-Ins/VST3"));
+        vst2_dirs.push(PathBuf::from("/Library/Audio/Plug-Ins/VST"));
     }
+    #[cfg(target_os = "linux")]
+    {
+        vst3_dirs.push(PathBuf::from("/usr/lib/vst3"));
+        vst3_dirs.push(PathBuf::from("/usr/local/lib/vst3"));
+        vst2_dirs.push(PathBuf::from("/usr/lib/vst"));
+        vst2_dirs.push(PathBuf::from("/usr/lib/lxvst"));
+    }
+
+    let mut files = Vec::new();
+    for dir in &vst3_dirs {
+        vst_host::scan_vst3(dir, &mut files);
+    }
+    for dir in &vst2_dirs {
+        vst_host::scan_vst2(dir, &mut files);
+    }
+    let mut seen = std::collections::HashSet::new();
+    files.retain(|f| seen.insert(vst_id(f)));
+    files
 }
 
 fn base64_encode(input: &[u8]) -> String {
@@ -1207,12 +1289,14 @@ fn main() {
 
     let daw = DawState::new();
     let telemetry = Arc::clone(&daw.engine.telemetry);
+    let garbage = Arc::clone(&daw.engine.garbage);
     let initial_ids: Vec<u32> = daw.project.channels.iter().map(|c| c.id).collect();
     let shutdown = Arc::new(AtomicBool::new(false));
 
     let app_state = AppState {
         daw: Mutex::new(daw),
         telemetry: Arc::clone(&telemetry),
+        garbage,
         channel_ids: Mutex::new(initial_ids),
         shutdown: Arc::clone(&shutdown),
     };
@@ -1231,6 +1315,16 @@ fn main() {
                         }
                         let snap = snapshot_telemetry(&state.telemetry, &state.channel_ids);
                         let _ = app_handle.emit("daw-telemetry", &snap);
+
+                        // Plugins removed by the audio thread are dropped on the main thread,
+                        // where they were created (JUCE plugins in particular need this).
+                        let dead: Vec<_> = match state.garbage.try_lock() {
+                            Ok(mut rx) => std::iter::from_fn(|| rx.pop().ok()).collect(),
+                            Err(_) => Vec::new(),
+                        };
+                        if !dead.is_empty() {
+                            let _ = app_handle.run_on_main_thread(move || drop(dead));
+                        }
                         std::thread::sleep(Duration::from_millis(16));
                     }
                 })
@@ -1274,6 +1368,7 @@ fn main() {
             save_project_dialog,
             open_project_dialog,
             rescan_plugins,
+            list_plugins,
             add_sample_folder_dialog,
             read_audio_file_base64,
         ])

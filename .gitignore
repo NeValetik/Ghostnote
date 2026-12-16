@@ -6,6 +6,8 @@ Thumbs.db
 /plugins/*.dll
 /plugins/*.so
 /plugins/*.dylib
+/plugins/vst2/
+/plugins/vst3/
 *.dsp.bak
 /ui/node_modules
 /ui/dist

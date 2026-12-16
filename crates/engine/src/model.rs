@@ -145,6 +145,9 @@ pub struct Channel {
     /// Audio file played by sampler channels.
     #[serde(default)]
     pub sample_path: Option<String>,
+    /// File of an external VST2/VST3 plugin, so projects reopen it even if scanning changes.
+    #[serde(default)]
+    pub plugin_path: Option<String>,
 }
 
 impl Channel {
@@ -198,6 +201,7 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                plugin_path: None,
                 param_values: vec![(0, 48.0), (1, 175.0), (2, 260.0), (3, 28.0)],
             },
             Channel {
@@ -211,6 +215,7 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                plugin_path: None,
                 param_values: vec![(0, 185.0), (1, 75.0), (2, 165.0), (3, 22.0)],
             },
             Channel {
@@ -224,6 +229,7 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                plugin_path: None,
                 param_values: vec![(0, 48.0), (1, 72.0), (2, 48.0)],
             },
             Channel {
@@ -237,6 +243,7 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                plugin_path: None,
                 param_values: vec![(0, 175.0), (1, 10.0), (2, 58.0)],
             },
             Channel {
@@ -250,6 +257,7 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                plugin_path: None,
                 param_values: vec![
                     (0, 0.0),    // Saw
                     (1, 1100.0), // Cutoff
@@ -272,6 +280,7 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                plugin_path: None,
                 param_values: vec![
                     (0, 1.0),    // Square
                     (1, 3600.0), // Cutoff
