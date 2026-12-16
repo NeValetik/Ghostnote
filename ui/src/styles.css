@@ -1266,6 +1266,11 @@ button {
   box-shadow: inset 0 0 0 1px rgba(154, 140, 236, 0.3);
 }
 
+.rack-row.drop-replace {
+  background: rgba(154, 140, 236, 0.16);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
 .rack-row.muted-row {
   opacity: 0.4;
 }
@@ -2345,16 +2350,26 @@ input.rack-track-num.editing {
 .fx-slot-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 6px;
   border-radius: 6px;
   cursor: pointer;
-  transition: background var(--fast) var(--ease);
+  transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
 }
 
 .fx-slot-row:hover {
   background: var(--bg-2);
+}
+
+.fx-slot-row.editing {
+  background: var(--accent-tint);
+  box-shadow: inset 0 0 0 1px rgba(154, 140, 236, 0.45);
+}
+
+.fx-slot-row.drop-over {
+  background: rgba(154, 140, 236, 0.16);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .fx-slot-idx {
@@ -2362,6 +2377,7 @@ input.rack-track-num.editing {
   font-family: var(--mono);
   font-size: 9px;
   color: var(--text-dim);
+  flex-shrink: 0;
 }
 
 .fx-slot-label {
@@ -2376,6 +2392,132 @@ input.rack-track-num.editing {
 
 .fx-slot-label.loaded {
   color: var(--text-hi);
+}
+
+.fx-slot-label.bypassed {
+  color: var(--text-dim);
+  text-decoration: line-through;
+  opacity: 0.65;
+}
+
+.fx-slot-actions {
+  display: none;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.fx-slot-row:hover .fx-slot-actions,
+.fx-slot-row.editing .fx-slot-actions {
+  display: flex;
+}
+
+.fx-mini-btn {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.fx-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-hi);
+}
+
+.strip-fx-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--accent-hi);
+  vertical-align: middle;
+}
+
+.fx-param-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 7px;
+  border-radius: 7px;
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+}
+
+.fx-param-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fx-param-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--accent-hi);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-param-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  justify-content: flex-start;
+}
+
+.fx-param-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 36px;
+}
+
+.fx-param-name {
+  font-size: 8.5px;
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
+.fx-param-val {
+  font-family: var(--mono);
+  font-size: 8px;
+  color: var(--text-dim);
+}
+
+.fx-footer-hint {
+  font-size: 9.5px;
+  color: var(--text-dim);
+  line-height: 1.35;
+  padding: 4px 4px 2px;
+  border-top: 1px solid var(--line);
+}
+
+.fx-picker-menu {
+  max-height: 320px;
+  overflow-y: auto;
+  min-width: 205px;
+}
+
+.menu-group-lbl {
+  padding: 4px 8px 2px;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  pointer-events: none;
 }
 
 .mixer-eq-box {
@@ -3413,4 +3555,433 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
   padding: 6px 9px 6px 28px;
   font-size: 11px;
   color: var(--text-dim);
+}
+
+
+/* --------------------------------------------------------------------------
+   DEPECHE EQUALIZER — FL Studio Parametric EQ 2-inspired floating studio UI
+   -------------------------------------------------------------------------- */
+.deq-window {
+  position: fixed;
+  width: 880px;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, #1b1926 0%, #14121c 100%);
+  border: 1px solid rgba(164, 150, 240, 0.34);
+  border-radius: 10px;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.72),
+    0 4px 16px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  z-index: 220;
+  user-select: none;
+  overflow: visible;
+  animation: pop-in var(--med) var(--ease);
+}
+
+.deq-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px 0 12px;
+  background: linear-gradient(180deg, #252235 0%, #1c1a29 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px 10px 0 0;
+  cursor: grab;
+}
+
+.deq-titlebar:active {
+  cursor: grabbing;
+}
+
+.deq-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.deq-logo-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #f25f5c, #f2c94c, #52d17c, #5b8ef2, #b374f5);
+  box-shadow: 0 0 8px rgba(179, 116, 245, 0.75);
+}
+
+.deq-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #f0edff;
+}
+
+.deq-bus-pill {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(154, 140, 236, 0.14);
+  border: 1px solid rgba(154, 140, 236, 0.25);
+  color: #c8bef8;
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.deq-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.deq-preset-wrap {
+  position: relative;
+}
+
+.deq-hdr-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.deq-hdr-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text-hi);
+}
+
+.deq-hdr-btn.on {
+  background: rgba(154, 140, 236, 0.2);
+  border-color: rgba(154, 140, 236, 0.48);
+  color: #ebe6ff;
+}
+
+.deq-preset-btn {
+  min-width: 150px;
+  justify-content: space-between;
+}
+
+.deq-preset-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  min-width: 210px;
+  z-index: 260;
+}
+
+.deq-preset-menu button.active {
+  color: var(--accent-hi);
+  background: rgba(154, 140, 236, 0.14);
+}
+
+.deq-power.on {
+  background: rgba(82, 209, 124, 0.18);
+  border-color: rgba(82, 209, 124, 0.55);
+  color: #7ee89f;
+}
+
+.deq-power.off {
+  background: rgba(242, 95, 92, 0.14);
+  border-color: rgba(242, 95, 92, 0.42);
+  color: #f58886;
+}
+
+.deq-close {
+  padding: 0 6px;
+}
+
+.deq-body {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px;
+  height: 318px;
+}
+
+.deq-main-col {
+  width: 44px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 4px;
+  background: rgba(10, 9, 15, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 7px;
+}
+
+.deq-col-head {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+}
+
+.deq-col-val {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #d8d3f2;
+}
+
+.deq-col-unit {
+  font-size: 8px;
+  color: var(--text-dim);
+  margin-top: -3px;
+}
+
+.deq-graph-wrap {
+  flex: 1;
+  min-width: 0;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.55);
+}
+
+.deq-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.deq-bands-bank {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.deq-band-col {
+  width: 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 3px 6px;
+  border-radius: 7px;
+  background: rgba(12, 11, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.055);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.deq-band-col.selected {
+  background: rgba(34, 30, 50, 0.85);
+  border-color: rgba(176, 162, 245, 0.42);
+}
+
+.deq-band-col.off {
+  opacity: 0.58;
+}
+
+.deq-band-badge {
+  width: 18px;
+  height: 15px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+.deq-type-btn {
+  width: 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 2px 2px 1px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font-size: 8px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.deq-type-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.deq-order-btn {
+  width: 38px;
+  height: 15px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 8px;
+  font-weight: 600;
+  cursor: default;
+}
+
+.deq-order-btn.active {
+  border-color: rgba(154, 140, 236, 0.32);
+  background: rgba(154, 140, 236, 0.12);
+  color: #d6ceff;
+  cursor: pointer;
+}
+
+.deq-order-btn.active:hover {
+  background: rgba(154, 140, 236, 0.24);
+}
+
+.deq-vslider {
+  position: relative;
+  width: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+}
+
+.deq-vslider.disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.deq-vslider-rail {
+  position: relative;
+  width: 4px;
+  height: 100%;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.deq-vslider-zero {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.deq-vslider-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-radius: 2px;
+  opacity: 0.85;
+}
+
+.deq-vslider-thumb {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 14px;
+  height: 9px;
+  border-radius: 3px;
+  background: #222030;
+  border: 1.5px solid #a79af2;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+.deq-band-db {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: #cfc9ec;
+  line-height: 1;
+}
+
+.deq-knob-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.deq-knob-lbl {
+  font-family: var(--mono);
+  font-size: 8px;
+  color: var(--text-dim);
+  line-height: 1;
+}
+
+.deq-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 28px;
+  padding: 0 12px;
+  background: rgba(9, 8, 14, 0.78);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 0 0 10px 10px;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.deq-footer-band {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #dcd8f2;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.deq-footer-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.deq-footer-sep {
+  opacity: 0.38;
+}
+
+.deq-footer-tip {
+  font-size: 9.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* Mixer FX slot drag-and-drop handle (vertical 6-dot grip) */
+.fx-slot-row.is-dragging {
+  opacity: 0.42;
+}
+
+.fx-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--text-dim);
+  opacity: 0.52;
+  cursor: grab;
+  border-radius: 3px;
+  transition: opacity var(--fast) var(--ease), color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.fx-slot-row:hover .fx-drag-handle,
+.fx-slot-row.editing .fx-drag-handle {
+  opacity: 0.95;
+}
+
+.fx-drag-handle:hover {
+  color: var(--text-hi);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.fx-drag-handle:active {
+  cursor: grabbing;
 }

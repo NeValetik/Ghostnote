@@ -3,10 +3,12 @@ import { dawBridge, isTauri } from "./bridge";
 import { ChannelRack } from "./components/ChannelRack";
 import { DeviceRack } from "./components/DeviceRack";
 import { MixerView } from "./components/MixerView";
+import { DepecheEqualizerWindow } from "./components/DepecheEqualizerWindow";
 import { PianoRoll } from "./components/PianoRoll";
 import { PlaylistView } from "./components/PlaylistView";
 import { RightBrowser } from "./components/RightBrowser";
 import { TopMenuBar } from "./components/TopMenuBar";
+import { DEPECHE_EQ_ID } from "./types";
 import type {
   ArrangementClip,
   Channel,
@@ -89,6 +91,7 @@ export const App: React.FC = () => {
   const [showMixer, setShowMixer] = useState(true);
   const [showDeviceRack, setShowDeviceRack] = useState(false);
   const [editorExpanded, setEditorExpanded] = useState(false);
+  const [openEq, setOpenEq] = useState<{ bus: number; slot: number } | null>(null);
   const [qwertyEnabled, setQwertyEnabled] = useState(true);
   const [focusedPane, setFocusedPane] = useState<PaneId | null>("rack");
   const paneFocus = useMemo(() => ({ focused: focusedPane, setFocused: setFocusedPane }), [focusedPane]);
@@ -198,6 +201,12 @@ export const App: React.FC = () => {
       // Ctrl+A belongs to the focused panel; never select the whole page's text.
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyA") {
         e.preventDefault();
+        return;
+      }
+
+      if (e.code === "Escape" && editorExpanded && !exportFormat) {
+        e.preventDefault();
+        setEditorExpanded(false);
         return;
       }
 
@@ -320,6 +329,7 @@ export const App: React.FC = () => {
     focusedPane,
     view,
     editorExpanded,
+    exportFormat,
   ]);
 
   if (!project) {
@@ -337,8 +347,9 @@ export const App: React.FC = () => {
   const selectedPlugin =
     plugins.find((p) => p.id === selectedChannel?.plugin_id) ??
     discoveredVst.find((p) => p.id === selectedChannel?.plugin_id);
-  // The sampler is created by dropping audio, so it stays out of "add instrument" lists.
-  const addablePlugins = plugins.filter((p) => p.loadable);
+  // The sampler and effects stay out of "add instrument" lists; effects go in the Mixer FX rack.
+  const addablePlugins = plugins.filter((p) => p.loadable && p.category.toLowerCase() !== "effect");
+  const effectPlugins = plugins.filter((p) => p.category.toLowerCase() === "effect");
 
   const handleBpmChange = (bpm: number) => {
     const clamped = Math.max(40, Math.min(260, bpm));
@@ -412,6 +423,38 @@ export const App: React.FC = () => {
         if (added) {
           setSelectedChannelId(added.id);
           setHintText(`Added sampler “${added.name}” on mixer track ${added.mixer_track ?? "–"}`);
+        }
+      })
+      .catch((err) => setHintText(String(err)));
+  };
+
+  const handleReplaceChannelSample = (channelId: number, path: string, name?: string) => {
+    const prevName = project?.channels.find((c) => c.id === channelId)?.name ?? "Channel";
+    void dawBridge
+      .replaceChannelSample(channelId, path, name)
+      .then((proj) => {
+        setProject(proj);
+        const ch = proj.channels.find((c) => c.id === channelId);
+        setSelectedChannelId(channelId);
+        if (ch) {
+          setHintText(`Replaced “${prevName}” with “${ch.name}” (pattern preserved)`);
+          handleAuditionChannel(channelId);
+        }
+      })
+      .catch((err) => setHintText(String(err)));
+  };
+
+  const handleReplaceChannelPlugin = (channelId: number, pluginId: string, name?: string) => {
+    const prevName = project?.channels.find((c) => c.id === channelId)?.name ?? "Channel";
+    void dawBridge
+      .replaceChannelPlugin(channelId, pluginId, name)
+      .then((proj) => {
+        setProject(proj);
+        const ch = proj.channels.find((c) => c.id === channelId);
+        setSelectedChannelId(channelId);
+        if (ch) {
+          setHintText(`Replaced “${prevName}” with “${ch.name}” (pattern preserved)`);
+          if (!ch.plugin_id.startsWith("ext.")) handleAuditionChannel(channelId);
         }
       })
       .catch((err) => setHintText(String(err)));
@@ -495,9 +538,95 @@ export const App: React.FC = () => {
 
   const handleSetInsertMix = (track: number, insert: MixerInsert) => {
     setProject((p) =>
-      p ? { ...p, mixer: p.mixer.map((ins, i) => (i === track - 1 ? insert : ins)) } : p
+      p
+        ? {
+            ...p,
+            mixer: p.mixer.map((ins, i) => (i === track - 1 ? { ...ins, ...insert } : ins)),
+          }
+        : p
     );
     void dawBridge.setInsertMix(track, insert);
+  };
+
+  const handleSetFxSlot = (bus: number, slot: number, pluginId: string | null, customName?: string) => {
+    const busName = bus === 0 ? "Master" : `Insert ${bus}`;
+    if (pluginId?.startsWith("ext.")) setHintText(`Loading ${customName ?? "VST effect"} on ${busName}…`);
+    void dawBridge
+      .setFxSlot(bus, slot, pluginId, customName)
+      .then((proj) => {
+        setProject(proj);
+        if (!pluginId) {
+          setHintText(`Removed effect from ${busName} slot ${slot + 1}`);
+          setOpenEq((cur) => (cur && cur.bus === bus && cur.slot === slot ? null : cur));
+        } else {
+          const loaded = (bus === 0 ? proj.master_effects : proj.mixer[bus - 1]?.effects)?.[slot];
+          setHintText(`Loaded ${loaded?.name ?? customName ?? "effect"} on ${busName} · slot ${slot + 1}`);
+          if (pluginId === DEPECHE_EQ_ID) {
+            setOpenEq({ bus, slot });
+          } else {
+            setOpenEq((cur) => (cur && cur.bus === bus && cur.slot === slot ? null : cur));
+          }
+          if (pluginId.startsWith("ext.")) {
+            void dawBridge.openFxEditor(bus, slot).catch(() => {});
+            void dawBridge.listPlugins().then((res) => {
+              setPlugins(res.plugins);
+              setDiscoveredVst(res.discovered_vst);
+            });
+          }
+        }
+      })
+      .catch((err) => setHintText(String(err)));
+  };
+
+  const handleSetFxEnabled = (bus: number, slot: number, enabled: boolean) => {
+    void dawBridge
+      .setFxEnabled(bus, slot, enabled)
+      .then(setProject)
+      .catch((err) => setHintText(String(err)));
+  };
+
+  const handleSetFxParam = (bus: number, slot: number, paramId: number, value: number) => {
+    setProject((p) => {
+      if (!p) return p;
+      const patchList = (list?: (import("./types").EffectSlot | null)[]) =>
+        (list ?? []).map((fx, i) => {
+          if (i !== slot || !fx) return fx;
+          const exists = fx.param_values.some(([id]) => id === paramId);
+          const nextParams: [number, number][] = exists
+            ? fx.param_values.map(([id, v]) => (id === paramId ? [id, value] : [id, v]))
+            : [...fx.param_values, [paramId, value]];
+          return { ...fx, param_values: nextParams };
+        });
+      if (bus === 0) return { ...p, master_effects: patchList(p.master_effects) };
+      return {
+        ...p,
+        mixer: p.mixer.map((ins, i) => (i === bus - 1 ? { ...ins, effects: patchList(ins.effects) } : ins)),
+      };
+    });
+    void dawBridge.setFxParam(bus, slot, paramId, value);
+  };
+
+  const handleMoveFxSlot = (bus: number, from: number, to: number) => {
+    void dawBridge
+      .moveFxSlot(bus, from, to)
+      .then((proj) => {
+        setProject(proj);
+        setOpenEq((cur) => {
+          if (!cur || cur.bus !== bus) return cur;
+          if (cur.slot === from) return { bus, slot: to };
+          if (cur.slot === to) return { bus, slot: from };
+          return cur;
+        });
+      })
+      .catch((err) => setHintText(String(err)));
+  };
+
+  const handleOpenDepecheEq = (bus: number, slot: number) => {
+    setOpenEq((cur) => (cur && cur.bus === bus && cur.slot === slot ? null : { bus, slot }));
+  };
+
+  const handleOpenFxEditor = (bus: number, slot: number) => {
+    void dawBridge.openFxEditor(bus, slot).catch((err) => setHintText(String(err)));
   };
 
   const handleSetChannelParam = (channelId: number, paramId: number, value: number) => {
@@ -550,6 +679,27 @@ export const App: React.FC = () => {
       return { ...p, patterns };
     });
     void dawBridge.toggleStep(channelId, stepIdx, active);
+  };
+
+  const handleDropSampleOnArrangement = (path: string, name: string, track: number, bar: number) => {
+    void dawBridge
+      .dropSampleToArrangement(path, name, track, bar)
+      .then((proj) => {
+        setProject(proj);
+        const clean = name.replace(/\.[^.]+$/, "").replace(/_/g, " ");
+        setHintText(`Placed “${clean}” on track ${track + 1}, bar ${bar + 1}`);
+      })
+      .catch((err) => setHintText(String(err)));
+  };
+
+  const handleDropPluginOnArrangement = (pluginId: string, name: string, track: number, bar: number) => {
+    void dawBridge
+      .dropPluginToArrangement(pluginId, name, track, bar)
+      .then((proj) => {
+        setProject(proj);
+        setHintText(`Placed “${name}” on track ${track + 1}, bar ${bar + 1}`);
+      })
+      .catch((err) => setHintText(String(err)));
   };
 
   const handleArrangementChange = (arrangement: ArrangementClip[], mutedTracks: number[]) => {
@@ -786,6 +936,8 @@ export const App: React.FC = () => {
                         onSetChannelRoute={handleSetChannelRoute}
                         onAddSampleChannel={handleAddSampleChannel}
                         onAddChannel={handleAddChannel}
+                        onReplaceChannelSample={handleReplaceChannelSample}
+                        onReplaceChannelPlugin={handleReplaceChannelPlugin}
                         onOpenPluginEditor={handleOpenPluginEditor}
                         onRemoveChannel={handleRemoveChannel}
                         onRemoveChannels={handleRemoveChannels}
@@ -826,6 +978,8 @@ export const App: React.FC = () => {
                       onSetHint={setHintText}
                       onArrangementChange={handleArrangementChange}
                       onSeek={handleSeek}
+                      onDropSample={handleDropSampleOnArrangement}
+                      onDropPlugin={handleDropPluginOnArrangement}
                     />
                   ) : (
                     <PianoRoll
@@ -873,6 +1027,8 @@ export const App: React.FC = () => {
                 onSetChannelRoute={handleSetChannelRoute}
                 onAddSampleChannel={handleAddSampleChannel}
                 onAddChannel={handleAddChannel}
+                onReplaceChannelSample={handleReplaceChannelSample}
+                onReplaceChannelPlugin={handleReplaceChannelPlugin}
                 onOpenPluginEditor={handleOpenPluginEditor}
                 onRemoveChannel={handleRemoveChannel}
                 onRemoveChannels={handleRemoveChannels}
@@ -911,13 +1067,23 @@ export const App: React.FC = () => {
                 <MixerView
                   channels={project.channels}
                   mixer={project.mixer}
+                  masterEffects={project.master_effects ?? []}
                   masterVolume={project.master_volume}
                   selectedChannelId={selectedChannelId}
+                  effectPlugins={effectPlugins}
+                  vstPlugins={discoveredVst}
                   telemetryRef={telemetryRef}
                   onSelectChannel={selectChannel}
                   onSetInsertMix={handleSetInsertMix}
                   onSetChannelRoute={handleSetChannelRoute}
                   onMasterVolumeChange={handleMasterVolumeChange}
+                  onSetFxSlot={handleSetFxSlot}
+                  onSetFxEnabled={handleSetFxEnabled}
+                  onSetFxParam={handleSetFxParam}
+                  onMoveFxSlot={handleMoveFxSlot}
+                  onOpenFxEditor={handleOpenFxEditor}
+                  onOpenDepecheEq={handleOpenDepecheEq}
+                  openEq={openEq}
                   onSetHint={setHintText}
                 />
               </div>
@@ -962,6 +1128,39 @@ export const App: React.FC = () => {
           onSetHint={setHintText}
         />
       )}
+      {openEq && (() => {
+        const list =
+          openEq.bus === 0
+            ? project.master_effects ?? []
+            : project.mixer[openEq.bus - 1]?.effects ?? [];
+        const eqFx = list[openEq.slot];
+        if (!eqFx || eqFx.plugin_id !== DEPECHE_EQ_ID) return null;
+        const fed =
+          openEq.bus === 0
+            ? []
+            : project.channels.filter((c) => c.mixer_track === openEq.bus);
+        const busLabel =
+          openEq.bus === 0
+            ? "Master"
+            : fed.length === 0
+              ? `Insert ${openEq.bus}`
+              : fed.length === 1
+                ? `${fed[0].name} (Ins ${openEq.bus})`
+                : `${fed[0].name} +${fed.length - 1} (Ins ${openEq.bus})`;
+        return (
+          <DepecheEqualizerWindow
+            bus={openEq.bus}
+            slot={openEq.slot}
+            busLabel={busLabel}
+            fx={eqFx}
+            telemetryRef={telemetryRef}
+            onSetParam={handleSetFxParam}
+            onSetEnabled={handleSetFxEnabled}
+            onClose={() => setOpenEq(null)}
+            onSetHint={setHintText}
+          />
+        );
+      })()}
     </div>
     </PaneFocusContext.Provider>
   );
