@@ -1,0 +1,464 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Play,
+  Pause,
+  Square,
+  Circle,
+  Sliders,
+  Grid3X3,
+  Music,
+  ListMusic,
+  PanelLeft,
+  Keyboard,
+  Timer,
+  SlidersHorizontal,
+} from "lucide-react";
+import type { PluginDescriptor, Project, Telemetry, WorkspaceView } from "../types";
+import { Knob } from "./Knob";
+import { WindowControls } from "./WindowControls";
+
+interface TopMenuBarProps {
+  project: Project;
+  plugins: PluginDescriptor[];
+  telemetryRef: React.MutableRefObject<Telemetry>;
+  isPlaying: boolean;
+  view: WorkspaceView;
+  showBrowser: boolean;
+  showMixer: boolean;
+  showDeviceRack: boolean;
+  qwertyEnabled: boolean;
+  onSetHint: (text: string) => void;
+  onTogglePlay: () => void;
+  onStop: () => void;
+  onBpmChange: (bpm: number) => void;
+  onMasterVolumeChange: (vol: number) => void;
+  onMetronomeToggle: () => void;
+  onClonePattern: () => void;
+  onClearPattern: () => void;
+  onAddChannel: (pluginId: string) => void;
+  onNewProject: () => void;
+  onLoadStarter: () => void;
+  onOpenProject: () => void;
+  onSaveProject: () => void;
+  onRescanPlugins: () => void;
+  onSetView: (view: WorkspaceView) => void;
+  /** Which editor fills the main pane: the arrangement or the piano roll. */
+  editorMode: "playlist" | "roll" | null;
+  onSetEditorMode: (mode: "playlist" | "roll") => void;
+  onToggleBrowser: () => void;
+  onToggleMixer: () => void;
+  onToggleDeviceRack: () => void;
+  onToggleQwerty: () => void;
+}
+
+type OpenMenu = "file" | "edit" | "add" | "view" | "help" | null;
+
+const SCOPE_W = 120;
+const SCOPE_H = 28;
+
+export const TopMenuBar: React.FC<TopMenuBarProps> = ({
+  project,
+  plugins,
+  telemetryRef,
+  isPlaying,
+  view,
+  showBrowser,
+  showMixer,
+  showDeviceRack,
+  qwertyEnabled,
+  onSetHint,
+  onTogglePlay,
+  onStop,
+  onBpmChange,
+  onMasterVolumeChange,
+  onMetronomeToggle,
+  onClonePattern,
+  onClearPattern,
+  onAddChannel,
+  onNewProject,
+  onLoadStarter,
+  onOpenProject,
+  onSaveProject,
+  onRescanPlugins,
+  onSetView,
+  editorMode,
+  onSetEditorMode,
+  onToggleBrowser,
+  onToggleMixer,
+  onToggleDeviceRack,
+  onToggleQwerty,
+}) => {
+  const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const scopeCanvasRef = useRef<HTMLCanvasElement>(null);
+  const timeRef = useRef<HTMLSpanElement>(null);
+  const bpmDragRef = useRef<{ startY: number; startBpm: number } | null>(null);
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenu(null);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  // Position readout + compact scope with smoothed level bars.
+  useEffect(() => {
+    let raf = 0;
+    let peakL = 0;
+    let peakR = 0;
+    let glow = 0;
+
+    const draw = () => {
+      const t = telemetryRef.current;
+      peakL = Math.max(t.peak_left, peakL * 0.9);
+      peakR = Math.max(t.peak_right, peakR * 0.9);
+      glow += ((t.is_playing ? 1 : 0) - glow) * 0.08;
+
+      if (timeRef.current) {
+        const step = t.playhead_step;
+        const bar = Math.floor(step / 16) + 1;
+        const beat = Math.floor((step % 16) / 4) + 1;
+        const tick = Math.floor((step % 4) * 24);
+        timeRef.current.textContent = `${bar}:${String(beat).padStart(2, "0")}:${String(tick).padStart(2, "0")}`;
+      }
+
+      const canvas = scopeCanvasRef.current;
+      const ctx = canvas?.getContext("2d");
+      if (canvas && ctx) {
+        const dpr = window.devicePixelRatio || 1;
+        if (canvas.width !== SCOPE_W * dpr) {
+          canvas.width = SCOPE_W * dpr;
+          canvas.height = SCOPE_H * dpr;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const w = SCOPE_W;
+        const h = SCOPE_H;
+        ctx.clearRect(0, 0, w, h);
+
+        const scopeW = w - 18;
+        const mid = h / 2;
+        const samples = t.scope;
+
+        ctx.strokeStyle = "rgba(255,255,255,0.08)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(6, Math.floor(mid) + 0.5);
+        ctx.lineTo(scopeW, Math.floor(mid) + 0.5);
+        ctx.stroke();
+
+        if (samples.length > 1) {
+          // Interpolate between idle grey and accent as playback fades in/out.
+          const r = Math.round(90 + (178 - 90) * glow);
+          const g = Math.round(90 + (168 - 90) * glow);
+          const b = Math.round(102 + (242 - 102) * glow);
+          ctx.strokeStyle = `rgb(${r},${g},${b})`;
+          ctx.lineWidth = 1.2;
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          for (let i = 0; i < samples.length; i++) {
+            const x = 6 + (i / (samples.length - 1)) * (scopeW - 6);
+            const y = mid - Math.max(-1, Math.min(1, samples[i])) * (h * 0.38);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+
+        const drawBar = (x: number, level: number) => {
+          const barH = h - 10;
+          ctx.fillStyle = "#2c2c34";
+          ctx.beginPath();
+          ctx.roundRect(x, 5, 3, barH, 1.5);
+          ctx.fill();
+          const filled = Math.min(1, level) * barH;
+          if (filled > 0.5) {
+            ctx.fillStyle = level > 0.92 ? "#d9a7a2" : "#9486e8";
+            ctx.beginPath();
+            ctx.roundRect(x, 5 + barH - filled, 3, filled, 1.5);
+            ctx.fill();
+          }
+        };
+        drawBar(w - 12, peakL);
+        drawBar(w - 7, peakR);
+      }
+
+      raf = requestAnimationFrame(draw);
+    };
+
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [telemetryRef]);
+
+  const run = (fn: () => void) => () => {
+    fn();
+    setOpenMenu(null);
+  };
+
+  const menus: [Exclude<OpenMenu, null>, string][] = [
+    ["file", "File"],
+    ["edit", "Edit"],
+    ["add", "Add"],
+    ["view", "View"],
+    ["help", "Help"],
+  ];
+
+  const renderMenu = (id: OpenMenu) => {
+    switch (id) {
+      case "file":
+        return (
+          <>
+            <button onClick={run(onNewProject)}>New project</button>
+            <button onClick={run(onLoadStarter)}>Load starter beat</button>
+            <div className="menu-sep" />
+            <button onClick={run(onOpenProject)}>
+              <span>Open…</span>
+            </button>
+            <button onClick={run(onSaveProject)}>
+              <span>Save as…</span>
+            </button>
+          </>
+        );
+      case "edit":
+        return (
+          <>
+            <button onClick={run(onClonePattern)}>Clone pattern</button>
+            <button onClick={run(onClearPattern)}>Clear pattern</button>
+          </>
+        );
+      case "add":
+        return (
+          <>
+            {plugins.map((p) => (
+              <button key={p.id} onClick={run(() => onAddChannel(p.id))}>
+                <span>{p.name}</span>
+                <span className="menu-meta">{p.format === "builtin" ? "" : p.format.toUpperCase()}</span>
+              </button>
+            ))}
+            <div className="menu-sep" />
+            <button onClick={run(onRescanPlugins)}>Rescan plugins</button>
+          </>
+        );
+      case "view":
+        return (
+          <>
+            <button className={view === "studio" ? "active" : ""} onClick={run(() => onSetView("studio"))}>
+              <span>Studio</span>
+              <span className="menu-meta">F5</span>
+            </button>
+            <button className={view === "rack" ? "active" : ""} onClick={run(() => onSetView("rack"))}>
+              <span>Channel rack</span>
+              <span className="menu-meta">F6</span>
+            </button>
+            <button className={view === "roll" ? "active" : ""} onClick={run(() => onSetView("roll"))}>
+              <span>Piano roll</span>
+              <span className="menu-meta">F7</span>
+            </button>
+            <div className="menu-sep" />
+            <button onClick={run(onToggleMixer)}>
+              <span>Mixer</span>
+              <span className={`menu-check ${showMixer ? "on" : ""}`} />
+            </button>
+            <button onClick={run(onToggleBrowser)}>
+              <span>Browser</span>
+              <span className={`menu-check ${showBrowser ? "on" : ""}`} />
+            </button>
+            <button onClick={run(onToggleDeviceRack)}>
+              <span>Synth controls</span>
+              <span className={`menu-check ${showDeviceRack ? "on" : ""}`} />
+            </button>
+            <div className="menu-sep" />
+            <button onClick={run(onToggleQwerty)}>
+              <span>Computer keyboard</span>
+              <span className={`menu-check ${qwertyEnabled ? "on" : ""}`} />
+            </button>
+            <button onClick={run(onMetronomeToggle)}>
+              <span>Metronome</span>
+              <span className={`menu-check ${project.metronome ? "on" : ""}`} />
+            </button>
+          </>
+        );
+      case "help":
+        return (
+          <button
+            onClick={run(() =>
+              onSetHint("Space play · F5 studio · F6 rack · F7 piano roll · F9 mixer · Alt+F8 browser · [ ] octave")
+            )}
+          >
+            Keyboard shortcuts
+          </button>
+        );
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <header className="topbar" ref={menuRef} data-tauri-drag-region>
+      <div className="tb-left" data-tauri-drag-region>
+        <img src="/logo.png" alt="" className="tb-logo" draggable={false} data-tauri-drag-region />
+        <span className="tb-project" title={project.name} data-tauri-drag-region>
+          {project.name}
+        </span>
+        <nav className="tb-menus">
+          {menus.map(([id, label]) => (
+            <div className="tb-menu-item" key={id}>
+              <button
+                className={`tb-menu-btn ${openMenu === id ? "open" : ""}`}
+                onClick={() => setOpenMenu(openMenu === id ? null : id)}
+                onMouseEnter={() => openMenu && setOpenMenu(id)}
+              >
+                {label}
+              </button>
+              {openMenu === id && <div className="dropdown">{renderMenu(id)}</div>}
+            </div>
+          ))}
+        </nav>
+      </div>
+
+      <div className="tb-center">
+        <div className="transport">
+          <button
+            className={`tr-btn play ${isPlaying ? "active" : ""}`}
+            onClick={onTogglePlay}
+            title="Play / Pause (Space)"
+          >
+            {isPlaying ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
+          </button>
+          <button className="tr-btn" onClick={onStop} title="Stop">
+            <Square size={11} fill="currentColor" />
+          </button>
+          <button className="tr-btn rec" onClick={() => onSetHint("Recording is not available yet")} title="Record">
+            <Circle size={10} fill="currentColor" />
+          </button>
+        </div>
+
+        <div
+          className="tr-readout bpm"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            bpmDragRef.current = { startY: e.clientY, startBpm: project.bpm };
+          }}
+          onPointerMove={(e) => {
+            if (!bpmDragRef.current) return;
+            onBpmChange(Math.round(bpmDragRef.current.startBpm + (bpmDragRef.current.startY - e.clientY) * 0.4));
+          }}
+          onPointerUp={() => {
+            bpmDragRef.current = null;
+          }}
+          onWheel={(e) => onBpmChange(Math.round(project.bpm + (e.deltaY < 0 ? 1 : -1)))}
+          title="Tempo — drag or scroll"
+        >
+          <span className="num">{project.bpm.toFixed(0)}</span>
+          <span className="unit">BPM</span>
+        </div>
+
+        <div className="tr-readout time" title="Position (bar:beat:tick)">
+          <span className="num" ref={timeRef}>
+            1:01:00
+          </span>
+        </div>
+
+        <canvas
+          ref={scopeCanvasRef}
+          className="tr-scope"
+          style={{ width: SCOPE_W, height: SCOPE_H }}
+        />
+      </div>
+
+      <div className="tb-right" data-tauri-drag-region>
+        <div className={`view-switch ${editorMode ? `at-${editorMode}` : "none"}`}>
+          <span className="view-switch-pill" />
+          <button
+            className={editorMode === "playlist" ? "active" : ""}
+            onClick={() => onSetEditorMode("playlist")}
+            title="Arrangement (F5)"
+          >
+            <ListMusic size={13} />
+            <span className="view-switch-label">Arrange</span>
+          </button>
+          <button
+            className={editorMode === "roll" ? "active" : ""}
+            onClick={() => onSetEditorMode("roll")}
+            title="Piano roll (F7)"
+          >
+            <Music size={13} />
+            <span className="view-switch-label">Piano roll</span>
+          </button>
+        </div>
+
+        <span className="tb-sep" />
+
+        <button
+          className={`icon-btn ${qwertyEnabled ? "active" : ""}`}
+          onClick={onToggleQwerty}
+          title="Computer keyboard as piano"
+        >
+          <Keyboard size={14} />
+        </button>
+        <button
+          className={`icon-btn ${project.metronome ? "active" : ""}`}
+          onClick={onMetronomeToggle}
+          title="Metronome"
+        >
+          <Timer size={14} />
+        </button>
+
+        <span className="tb-sep" />
+
+        <button
+          className={`icon-btn ${showBrowser ? "active" : ""}`}
+          onClick={onToggleBrowser}
+          title="Browser (Alt+F8)"
+        >
+          <PanelLeft size={14} />
+        </button>
+        <button
+          className={`icon-btn ${view === "rack" ? "active" : ""}`}
+          onClick={() => onSetView(view === "rack" ? "studio" : "rack")}
+          title="Channel rack (F6)"
+        >
+          <Grid3X3 size={14} />
+        </button>
+        <button
+          className={`icon-btn ${showMixer ? "active" : ""}`}
+          onClick={onToggleMixer}
+          title="Mixer (F9)"
+        >
+          <Sliders size={14} />
+        </button>
+        <button
+          className={`icon-btn ${showDeviceRack ? "active" : ""}`}
+          onClick={onToggleDeviceRack}
+          title="Synth controls"
+        >
+          <SlidersHorizontal size={14} />
+        </button>
+
+        <div className="tb-vol" title="Master volume">
+          <span className="tb-vol-lbl">OUT</span>
+          <Knob
+            value={project.master_volume}
+            min={0}
+            max={1.25}
+            defaultValue={0.85}
+            size={24}
+            onChange={onMasterVolumeChange}
+            onHint={(h) => onSetHint(h || `Master ${Math.round(project.master_volume * 100)}%`)}
+          />
+        </div>
+
+        <WindowControls />
+      </div>
+    </header>
+  );
+};
