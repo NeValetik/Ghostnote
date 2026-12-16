@@ -9,7 +9,7 @@ use std::time::Duration;
 use dspf_api::DspfCategory;
 use dspf_host::{ParamInfo, PluginInstance, PluginRegistry};
 use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance};
-use vst_host::{VstFile, VstFormat, VstInfo};
+use vst_host::{EditorHandle, EditorWindow, VstFile, VstFormat, VstInfo};
 use engine::{
     AudioChannelInit, AudioEngine, AudioTelemetry, Channel, EngineCommand, MIXER_INSERTS,
     MixerInsert, Pattern, PianoNote, PluginGarbage, Project, SCOPE_LEN,
@@ -165,6 +165,10 @@ struct DawState {
     vst_files: Vec<VstFile>,
     /// What each VST reported about itself once loaded, by plugin id.
     vst_info: HashMap<String, VstInfo>,
+    /// Main-thread handles of loaded VSTs, by channel id, for their editor windows.
+    editors: HashMap<u32, EditorHandle>,
+    /// Open plugin editor windows, by channel id.
+    editor_windows: HashMap<u32, EditorWindow>,
     /// Decoded audio for sampler channels, by file path.
     sample_cache: HashMap<String, SampleData>,
 }
@@ -205,6 +209,8 @@ impl DawState {
             sample_folders,
             vst_files,
             vst_info: HashMap::new(),
+            editors: HashMap::new(),
+            editor_windows: HashMap::new(),
             sample_cache: HashMap::new(),
         };
 
@@ -260,8 +266,9 @@ impl DawState {
             return Ok(Box::new(SamplerInstance::new(data, sr)));
         }
         if let Some((format, path)) = self.vst_location(ch) {
-            let (inst, info) = vst_host::load(format, &path, sr)?;
+            let (inst, info, editor) = vst_host::load(format, &path, sr)?;
             self.vst_info.insert(ch.plugin_id.clone(), info);
+            self.editors.insert(ch.id, editor);
             return Ok(inst);
         }
         self.registry
@@ -346,7 +353,24 @@ impl DawState {
         }
     }
 
+    /// Closes a channel's editor window and forgets its editor handle. Must happen before the
+    /// channel's plugin is dropped.
+    fn release_editor(&mut self, channel_id: u32) {
+        if let Some(win) = self.editor_windows.remove(&channel_id) {
+            win.close();
+        }
+        self.editors.remove(&channel_id);
+    }
+
+    fn release_all_editors(&mut self) {
+        for (_, win) in self.editor_windows.drain() {
+            win.close();
+        }
+        self.editors.clear();
+    }
+
     fn sync_all_channels_to_engine(&mut self) {
+        self.release_all_editors();
         let channels = self.project.channels.clone();
         let mut inits = Vec::with_capacity(channels.len());
         for ch in &channels {
@@ -670,6 +694,7 @@ fn add_vst_channel(
     let info = daw.vst_info.get(&plugin_id).cloned();
     if let Some(info) = &info {
         if !info.is_instrument {
+            daw.release_editor(id);
             return Err(format!(
                 "{} is an effect. Effects can't go on channels yet — mixer effect slots come next.",
                 info.name
@@ -768,6 +793,7 @@ fn remove_channel(state: State<AppState>, channel_id: u32) -> Result<Project, St
     if daw.project.channels.len() <= 1 {
         return Err("Cannot remove the last channel".into());
     }
+    daw.release_editor(channel_id);
     daw.project.channels.retain(|c| c.id != channel_id);
     for pat in &mut daw.project.patterns {
         pat.tracks.retain(|t| t.channel_id != channel_id);
@@ -879,7 +905,58 @@ fn set_channel_param(
             param_id,
             value,
         });
+        // Keep an open plugin editor showing the same value.
+        if let Some(editor) = daw.editors.get(&channel_id) {
+            editor.set_param(param_id, value);
+        }
     }
+    Ok(())
+}
+
+/// Opens (or brings to front) the plugin's own editor window for a VST channel.
+#[tauri::command]
+fn open_plugin_editor(
+    window: tauri::WebviewWindow,
+    state: State<AppState>,
+    channel_id: u32,
+) -> Result<(), String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    if let Some(win) = daw.editor_windows.get(&channel_id) {
+        if win.is_open() {
+            win.focus();
+            return Ok(());
+        }
+    }
+    let ch = daw
+        .project
+        .channels
+        .iter()
+        .find(|c| c.id == channel_id)
+        .ok_or("No such channel")?;
+    let plugin_name = daw
+        .vst_info
+        .get(&ch.plugin_id)
+        .map(|i| i.name.clone())
+        .unwrap_or_default();
+    let title = if plugin_name.is_empty() || plugin_name == ch.name {
+        ch.name.clone()
+    } else {
+        format!("{} — {plugin_name}", ch.name)
+    };
+    let editor = daw
+        .editors
+        .get(&channel_id)
+        .ok_or("This channel's plugin has no editor")?;
+
+    #[cfg(windows)]
+    let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    #[cfg(not(windows))]
+    let owner = {
+        let _ = &window;
+        0
+    };
+    let win = editor.open_editor(&title, owner)?;
+    daw.editor_windows.insert(channel_id, win);
     Ok(())
 }
 
@@ -1357,6 +1434,7 @@ fn main() {
             set_channel_route,
             set_insert_mix,
             set_channel_param,
+            open_plugin_editor,
             toggle_step,
             fill_steps,
             clear_channel_steps,
