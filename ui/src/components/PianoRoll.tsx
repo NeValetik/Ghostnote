@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Play,
+  Pause,
   Pencil,
   Paintbrush,
   Eraser,
@@ -10,8 +12,10 @@ import {
   Trash2,
   ZoomIn,
   ZoomOut,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
-import type { Channel, Pattern, PianoNote, Telemetry } from "../types";
+import { patternLoopSteps, type Channel, type Pattern, type PianoNote, type Telemetry } from "../types";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
 
 interface PianoRollProps {
@@ -19,6 +23,10 @@ interface PianoRollProps {
   pattern: Pattern;
   nextNoteId: number;
   telemetryRef: React.MutableRefObject<Telemetry>;
+  isPlayingPattern?: boolean;
+  onTogglePlayPattern?: () => void;
+  isExpanded?: boolean;
+  onToggleExpand?: () => void;
   onUpdateNotes: (channelId: number, notes: PianoNote[]) => void;
   onPreviewNoteOn: (channelId: number, pitch: number, velocity: number) => void;
   onPreviewNoteOff: (channelId: number, pitch: number) => void;
@@ -32,14 +40,42 @@ interface PianoRollProps {
 const PRESS_ATTACK = 40;
 const PRESS_RELEASE = 260;
 
-const MIN_PITCH = 36; // C2
-const MAX_PITCH = 84; // C6
+const MIN_PITCH = 24; // C1
+const MAX_PITCH = 96; // C7
 const KEY_WIDTH = 54;
+const HSCROLL_H = 22;
+const SCROLL_BTN = 20;
+const VSCROLL_W = 20;
+const RULER_TOP = HSCROLL_H;
 const RULER_H = 22;
+const GRID_TOP = HSCROLL_H + RULER_H;
 const VEL_LANE_H = 54;
 const ROW_H = 16;
-const ZOOM_MIN = 1;
-const ZOOM_MAX = 8;
+const BASE_STEP_W = 24; // 384 px per bar at 1x zoom (FL-like default)
+const ZOOM_MIN = 0.2;
+const ZOOM_MAX = 4;
+const MAX_HISTORY = 100;
+const FREE_MIN_DUR = 0.125;
+const freeStep = (v: number) => Math.round(v * 64) / 64;
+
+/** Shared across Piano Roll tabs so you can copy from one channel and paste into another. */
+let pianoClipboard: { notes: PianoNote[]; originBar: number } | null = null;
+
+/** Per-channel undo/redo history so switching tabs keeps your undo stack. */
+const channelHistory = new Map<number, { undo: PianoNote[][]; redo: PianoNote[][] }>();
+
+const cloneNotes = (list: PianoNote[]): PianoNote[] => list.map((n) => ({ ...n }));
+const notesEqual = (a: PianoNote[], b: PianoNote[]) =>
+  a.length === b.length &&
+  a.every(
+    (n, i) =>
+      n.id === b[i].id &&
+      n.pitch === b[i].pitch &&
+      n.start_step === b[i].start_step &&
+      n.duration_steps === b[i].duration_steps &&
+      n.velocity === b[i].velocity
+  );
+const pluralNotes = (n: number) => `${n} note${n === 1 ? "" : "s"}`;
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const isBlackKey = (midi: number) => [1, 3, 6, 8, 10].includes(midi % 12);
@@ -76,13 +112,45 @@ type DragMode =
   | { type: "velocity" }
   | { type: "paint"; lastPitch: number }
   | { type: "erase" }
-  | { type: "marquee"; x0: number; y0: number; x1: number; y1: number; base: Set<number> };
+  | { type: "marquee"; x0: number; y0: number; x1: number; y1: number; base: Set<number> }
+  | { type: "pan"; startX: number; startY: number; scrollX0: number; scrollY0: number }
+  | { type: "hscroll"; grabOffset: number; virtualSteps: number; edgePush: number }
+  | {
+      type: "hscroll-zoom";
+      edge: "left" | "right";
+      startX: number;
+      startStep: number;
+      endStep: number;
+      virtualSteps: number;
+    }
+  | { type: "hscroll-btn"; dir: -1 | 1; downAt: number }
+  | { type: "vscroll"; grabOffset: number }
+  | { type: "vscroll-btn"; dir: -1 | 1; downAt: number }
+  | { type: "zoom-box"; startY: number; zoom0: number; anchorStep: number; moved: boolean };
+
+type ScrollHover =
+  | "left"
+  | "right"
+  | "fit"
+  | "thumb"
+  | "thumb-left"
+  | "thumb-right"
+  | "track"
+  | "vup"
+  | "vdown"
+  | "vthumb"
+  | "vtrack"
+  | null;
 
 export const PianoRoll: React.FC<PianoRollProps> = ({
   channel,
   pattern,
   nextNoteId,
   telemetryRef,
+  isPlayingPattern,
+  onTogglePlayPattern,
+  isExpanded,
+  onToggleExpand,
   onUpdateNotes,
   onPreviewNoteOn,
   onPreviewNoteOff,
@@ -99,18 +167,22 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
 
   // View + interaction state lives in refs: the canvas redraws every frame and
   // the pointer handlers need the latest values without re-rendering React.
-  const viewRef = useRef({ scrollX: 0, scrollY: 180, zoomX: 1 });
+  const viewRef = useRef({ scrollX: 0, scrollY: (MAX_PITCH - 72) * ROW_H, zoomX: 1 });
   // Pressed keys: when each went down or up, for the glow.
   const pressRef = useRef(new Map<number, { down: boolean; t: number; from: number }>());
   const hoverPitchRef = useRef<number | null>(null);
+  const scrollHoverRef = useRef<ScrollHover>(null);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const notesRef = useRef<PianoNote[]>([]);
   const localIdRef = useRef<number>(nextNoteId);
   const lastLenRef = useRef<number>(1);
   const dragRef = useRef<DragMode | null>(null);
+  const dragBeforeRef = useRef<PianoNote[] | null>(null);
   const numStepsRef = useRef(pattern.num_steps);
   numStepsRef.current = pattern.num_steps;
+  const loopStepsRef = useRef(patternLoopSteps(pattern));
+  loopStepsRef.current = patternLoopSteps(pattern);
 
   const track = channel ? pattern.tracks.find((t) => t.channel_id === channel.id) : undefined;
   const notes = track?.notes ?? [];
@@ -131,26 +203,106 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const canvas = canvasRef.current;
     const w = canvas ? canvas.clientWidth : 800;
     const h = canvas ? canvas.clientHeight : 320;
-    const gridW = Math.max(120, w - KEY_WIDTH);
-    const gridH = Math.max(80, h - RULER_H - VEL_LANE_H);
-    const stepW = (gridW / Math.max(1, numStepsRef.current)) * viewRef.current.zoomX;
-    return { w, h, gridW, gridH, stepW, contentW: stepW * numStepsRef.current };
+    const gridW = Math.max(120, w - KEY_WIDTH - VSCROLL_W);
+    const gridH = Math.max(80, h - GRID_TOP - VEL_LANE_H);
+    const stepW = BASE_STEP_W * viewRef.current.zoomX;
+    return { w, h, gridW, gridH, stepW };
+  };
+
+  const getHScrollMetrics = (cw: number, gridW: number, stepW: number, overrideVirtualSteps?: number) => {
+    const leftBtnX = KEY_WIDTH;
+    const fitBtnX = Math.max(leftBtnX + SCROLL_BTN * 2, cw - VSCROLL_W);
+    const rightBtnX = fitBtnX - SCROLL_BTN;
+    const trackX = leftBtnX + SCROLL_BTN;
+    const trackW = Math.max(32, rightBtnX - trackX);
+    const visibleSteps = gridW / stepW;
+    const viewStartStep = viewRef.current.scrollX / stepW;
+    const viewEndStep = viewStartStep + visibleSteps;
+    // FL Studio model: document covers at least 4 bars or all notes + 1 bar,
+    // and grows smoothly to match viewEndStep when scrolling right infinitely so
+    // the thumb sits flush against > as you scroll past the end.
+    const baseVirtual = Math.max(64, loopStepsRef.current + 16, viewEndStep);
+    const virtualSteps = Math.max(overrideVirtualSteps ?? 0, baseVirtual);
+    const thumbW = Math.max(32, Math.min(trackW, (visibleSteps / virtualSteps) * trackW));
+    const maxScrollSteps = Math.max(1e-6, virtualSteps - visibleSteps);
+    const ratio = Math.max(0, Math.min(1, viewStartStep / maxScrollSteps));
+    const thumbX = trackX + ratio * (trackW - thumbW);
+    return {
+      leftBtnX,
+      rightBtnX,
+      fitBtnX,
+      trackX,
+      trackW,
+      visibleSteps,
+      virtualSteps,
+      thumbW,
+      thumbX,
+      maxScrollSteps,
+    };
+  };
+
+  const getVScrollMetrics = (cw: number, gridH: number) => {
+    const vx = cw - VSCROLL_W;
+    const upBtnY = RULER_TOP;
+    const upBtnH = RULER_H;
+    const velTop = GRID_TOP + gridH;
+    const downBtnY = velTop - SCROLL_BTN;
+    const trackY = upBtnY + upBtnH;
+    const trackH = Math.max(24, downBtnY - trackY);
+    const maxScrollY = Math.max(0, totalGridH - gridH);
+    const thumbH = Math.max(26, Math.min(trackH, (gridH / Math.max(1, totalGridH)) * trackH));
+    const ratio = maxScrollY > 0 ? Math.max(0, Math.min(1, viewRef.current.scrollY / maxScrollY)) : 0;
+    const thumbY = trackY + ratio * (trackH - thumbH);
+    return { vx, upBtnY, upBtnH, downBtnY, trackY, trackH, maxScrollY, thumbH, thumbY };
+  };
+
+  const hitTestScrollBar = (
+    x: number,
+    y: number,
+    cw: number,
+    gridW: number,
+    gridH: number,
+    stepW: number
+  ): ScrollHover => {
+    if (y >= 0 && y < HSCROLL_H && x >= KEY_WIDTH) {
+      const m = getHScrollMetrics(cw, gridW, stepW);
+      if (x >= m.leftBtnX && x < m.leftBtnX + SCROLL_BTN) return "left";
+      if (x >= m.fitBtnX) return "fit";
+      if (x >= m.rightBtnX && x < m.fitBtnX) return "right";
+      if (x >= m.thumbX && x <= m.thumbX + m.thumbW) {
+        const edgeW = Math.min(6, m.thumbW * 0.25);
+        if (x <= m.thumbX + edgeW) return "thumb-left";
+        if (x >= m.thumbX + m.thumbW - edgeW) return "thumb-right";
+        return "thumb";
+      }
+      return "track";
+    }
+    const velTop = GRID_TOP + gridH;
+    if (x >= cw - VSCROLL_W && y >= RULER_TOP && y < velTop) {
+      const vm = getVScrollMetrics(cw, gridH);
+      if (y < vm.trackY) return "vup";
+      if (y >= vm.downBtnY) return "vdown";
+      if (y >= vm.thumbY && y <= vm.thumbY + vm.thumbH) return "vthumb";
+      return "vtrack";
+    }
+    return null;
   };
 
   const clampView = () => {
     const v = viewRef.current;
-    const { gridW, gridH, contentW } = getLayout();
-    v.scrollX = Math.max(0, Math.min(Math.max(0, contentW - gridW), v.scrollX));
+    const { gridH } = getLayout();
+    // Left is clamped at bar 1 (step 0); right scrolls infinitely.
+    v.scrollX = Math.max(0, v.scrollX);
     v.scrollY = Math.max(0, Math.min(Math.max(0, totalGridH - gridH), v.scrollY));
   };
 
   const xToStep = (x: number, stepW: number) => (x - KEY_WIDTH + viewRef.current.scrollX) / stepW;
   const stepToX = (s: number, stepW: number) => KEY_WIDTH + s * stepW - viewRef.current.scrollX;
   const yToPitch = (y: number) => {
-    const row = Math.floor((y - RULER_H + viewRef.current.scrollY) / ROW_H);
+    const row = Math.floor((y - GRID_TOP + viewRef.current.scrollY) / ROW_H);
     return Math.max(MIN_PITCH, Math.min(MAX_PITCH, MAX_PITCH - row));
   };
-  const pitchToY = (pitch: number) => RULER_H + (MAX_PITCH - pitch) * ROW_H - viewRef.current.scrollY;
+  const pitchToY = (pitch: number) => GRID_TOP + (MAX_PITCH - pitch) * ROW_H - viewRef.current.scrollY;
 
   const snapFloor = (val: number) => Math.floor(val / snapSteps) * snapSteps;
   const snapRound = (val: number) => Math.round(val / snapSteps) * snapSteps;
@@ -158,11 +310,16 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   // --- Renderer ---------------------------------------------------------------
   useEffect(() => {
     let raf = 0;
+    let lastFrame = performance.now();
 
     const render = () => {
       const canvas = canvasRef.current;
       const container = containerRef.current;
       const ctx = canvas?.getContext("2d");
+      const now = performance.now();
+      const dt = Math.min(0.05, (now - lastFrame) / 1000);
+      lastFrame = now;
+
       if (canvas && container && ctx) {
         const dpr = window.devicePixelRatio || 1;
         const cw = Math.max(100, container.clientWidth);
@@ -171,20 +328,38 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           canvas.width = Math.floor(cw * dpr);
           canvas.height = Math.floor(ch * dpr);
         }
+
+        // Continuous scrolling while holding < / > / ^ / v or pushing the horizontal thumb against >.
+        const activeDrag = dragRef.current;
+        const gridWNow = Math.max(120, cw - KEY_WIDTH - VSCROLL_W);
+        const stepWNow = BASE_STEP_W * viewRef.current.zoomX;
+        if (activeDrag?.type === "hscroll-btn" && now - activeDrag.downAt > 150) {
+          viewRef.current.scrollX = Math.max(0, viewRef.current.scrollX + activeDrag.dir * stepWNow * 28 * dt);
+        } else if (activeDrag?.type === "hscroll" && activeDrag.edgePush > 0) {
+          const speedStepsPerSec = 18 + Math.min(80, activeDrag.edgePush * 0.9);
+          const advanceSteps = speedStepsPerSec * dt;
+          viewRef.current.scrollX += advanceSteps * stepWNow;
+          const visibleStepsNow = gridWNow / stepWNow;
+          const viewEndNow = viewRef.current.scrollX / stepWNow + visibleStepsNow;
+          if (viewEndNow > activeDrag.virtualSteps) activeDrag.virtualSteps = viewEndNow;
+        } else if (activeDrag?.type === "vscroll-btn" && now - activeDrag.downAt > 150) {
+          viewRef.current.scrollY += activeDrag.dir * 320 * dt;
+        }
+
         clampView();
 
         ctx.save();
         ctx.scale(dpr, dpr);
 
-        const numSteps = pattern.num_steps;
-        const gridW = cw - KEY_WIDTH;
-        const gridH = ch - RULER_H - VEL_LANE_H;
-        const stepW = (gridW / Math.max(1, numSteps)) * viewRef.current.zoomX;
+        const loopSteps = loopStepsRef.current;
+        const gridW = Math.max(120, cw - KEY_WIDTH - VSCROLL_W);
+        const gridH = Math.max(80, ch - GRID_TOP - VEL_LANE_H);
+        const stepW = BASE_STEP_W * viewRef.current.zoomX;
+        const gridRight = KEY_WIDTH + gridW;
         const hoverPitch = hoverPitchRef.current;
         const sel = selectedRef.current;
 
         // Keys held right now: typed on the computer keyboard for this channel, or clicked.
-        const now = performance.now();
         const held = new Set<number>();
         if (channel) {
           heldNotesRef?.current.forEach((chId, midi) => {
@@ -204,8 +379,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           presses.set(midi, { down: true, t: now, from: p ? level(p) : 0 });
           // A note played outside the visible range scrolls it into view.
           const y = pitchToY(midi);
-          if (midi >= MIN_PITCH && midi <= MAX_PITCH && (y < RULER_H || y + ROW_H > ch - VEL_LANE_H)) {
-            viewRef.current.scrollY += y - (RULER_H + (ch - RULER_H - VEL_LANE_H) / 2);
+          if (midi >= MIN_PITCH && midi <= MAX_PITCH && (y < GRID_TOP || y + ROW_H > GRID_TOP + gridH)) {
+            viewRef.current.scrollY += y - (GRID_TOP + gridH / 2);
             clampView();
           }
         }
@@ -228,46 +403,71 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         ctx.fillStyle = "#1a1a20";
         ctx.fillRect(0, 0, cw, ch);
 
+        const firstVisStep = Math.max(0, Math.floor(xToStep(KEY_WIDTH, stepW)));
+        const lastVisStep = Math.ceil(xToStep(gridRight, stepW));
+
         // 1. Grid (clipped)
         ctx.save();
         ctx.beginPath();
-        ctx.rect(KEY_WIDTH, RULER_H, gridW, gridH);
+        ctx.rect(KEY_WIDTH, GRID_TOP, gridW, gridH);
         ctx.clip();
 
         for (let pitch = MIN_PITCH; pitch <= MAX_PITCH; pitch++) {
           const y = pitchToY(pitch);
-          if (y + ROW_H < RULER_H || y > RULER_H + gridH) continue;
+          if (y + ROW_H < GRID_TOP || y > GRID_TOP + gridH) continue;
           ctx.fillStyle = hoverPitch === pitch ? "#2a283d" : isBlackKey(pitch) ? "#1c1c22" : "#222229";
           ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
-          const g = glow.get(pitch);
-          if (g) {
-            // The played note's row lights faintly, so you see where it would go.
-            ctx.fillStyle = `rgba(${cr},${cg},${cb},${0.13 * g})`;
-            ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
-          }
           ctx.fillStyle = pitch % 12 === 0 ? "#3a3a45" : "#17171c";
           ctx.fillRect(KEY_WIDTH, y + ROW_H - 1, gridW, 1);
+          const g = glow.get(pitch);
+          if (g) {
+            // Clearly light the entire row of any key pressed on the keyboard or piano keys.
+            const grad = ctx.createLinearGradient(KEY_WIDTH, 0, KEY_WIDTH + Math.min(gridW, 440), 0);
+            grad.addColorStop(0, `rgba(${cr},${cg},${cb},${0.46 * g})`);
+            grad.addColorStop(1, `rgba(${cr},${cg},${cb},${0.26 * g})`);
+            ctx.fillStyle = grad;
+            ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
+            ctx.fillStyle = `rgba(255,255,255,${0.09 * g})`;
+            ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
+            ctx.fillStyle = `rgba(${cr},${cg},${cb},${0.78 * g})`;
+            ctx.fillRect(KEY_WIDTH, y, gridW, 1);
+            ctx.fillRect(KEY_WIDTH, y + ROW_H - 1, gridW, 1);
+          }
         }
 
-        // Out-of-pattern area beyond the last step
-        const endX = stepToX(numSteps, stepW);
-        if (endX < cw) {
-          ctx.fillStyle = "rgba(0,0,0,0.25)";
-          ctx.fillRect(endX, RULER_H, cw - endX, gridH);
+        // Subtle shading beyond the current loop end (still editable infinitely to the right)
+        const endX = stepToX(loopSteps, stepW);
+        if (endX < gridRight) {
+          const shadeStart = Math.max(KEY_WIDTH, endX);
+          ctx.fillStyle = "rgba(0,0,0,0.16)";
+          ctx.fillRect(shadeStart, GRID_TOP, gridRight - shadeStart, gridH);
         }
 
+        // Infinite vertical grid lines across the visible horizontal range
         const subDivs = Math.max(1, Math.round(1 / snapSteps));
         const lineEvery = Math.max(1, snapSteps);
-        for (let i = 0; i <= numSteps * subDivs; i++) {
+        const drawFine = stepW * lineEvery >= 6;
+        const drawBeats = stepW * 4 >= 6;
+        const iStart = Math.max(0, Math.floor(firstVisStep * subDivs));
+        const iEnd = Math.ceil(lastVisStep * subDivs);
+        for (let i = iStart; i <= iEnd; i++) {
           const stepPos = i / subDivs;
-          if (stepPos % lineEvery > 1e-4 && stepPos % 4 > 1e-4) continue;
-          const x = stepToX(stepPos, stepW);
-          if (x < KEY_WIDTH - 1 || x > cw) continue;
           const isBar = Math.abs(stepPos % 16) < 1e-4;
           const isBeat = Math.abs(stepPos % 4) < 1e-4;
           const isStep = Math.abs(stepPos % 1) < 1e-4;
+          if (!isBar) {
+            if (isBeat && !drawBeats) continue;
+            if (!isBeat && (!drawFine || stepPos % lineEvery > 1e-4)) continue;
+          }
+          const x = stepToX(stepPos, stepW);
+          if (x < KEY_WIDTH - 1 || x > gridRight) continue;
           ctx.fillStyle = isBar ? "#4a4a56" : isBeat ? "#363640" : isStep ? "#2a2a32" : "#24242b";
-          ctx.fillRect(Math.round(x), RULER_H, 1, gridH);
+          ctx.fillRect(Math.round(x), GRID_TOP, 1, gridH);
+        }
+
+        if (endX >= KEY_WIDTH && endX <= gridRight) {
+          ctx.fillStyle = "rgba(154,140,236,0.38)";
+          ctx.fillRect(Math.round(endX), GRID_TOP, 1, gridH);
         }
 
         // Notes
@@ -277,7 +477,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           const w = Math.max(6, n.duration_steps * stepW - 2);
           const y = pitchToY(n.pitch) + 1;
           const h = ROW_H - 2;
-          if (y + h < RULER_H || y > RULER_H + gridH || x > cw || x + w < KEY_WIDTH) continue;
+          if (y + h < GRID_TOP || y > GRID_TOP + gridH || x > gridRight || x + w < KEY_WIDTH) continue;
           const isSel = sel.has(n.id);
 
           ctx.globalAlpha = isSel ? 1 : 0.55 + n.velocity * 0.45;
@@ -312,19 +512,19 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
 
         // Playhead
         const t = telemetryRef.current;
-        const phX = stepToX(t.playhead_step % numSteps, stepW);
+        const phX = stepToX(t.playhead_step % loopSteps, stepW);
         ctx.fillStyle = t.is_playing ? "rgba(178,168,242,0.9)" : "rgba(178,168,242,0.3)";
-        ctx.fillRect(phX, RULER_H, 1, gridH);
+        ctx.fillRect(phX, GRID_TOP, 1, gridH);
         ctx.restore();
 
         // 2. Keyboard (clipped)
         ctx.save();
         ctx.beginPath();
-        ctx.rect(0, RULER_H, KEY_WIDTH, gridH);
+        ctx.rect(0, GRID_TOP, KEY_WIDTH, gridH);
         ctx.clip();
         for (let pitch = MIN_PITCH; pitch <= MAX_PITCH; pitch++) {
           const y = pitchToY(pitch);
-          if (y + ROW_H < RULER_H || y > RULER_H + gridH) continue;
+          if (y + ROW_H < GRID_TOP || y > GRID_TOP + gridH) continue;
           const black = isBlackKey(pitch);
           const hov = hoverPitch === pitch;
           ctx.fillStyle = black ? (hov ? "#433d5e" : "#202026") : hov ? "#565078" : "#3a3a43";
@@ -349,32 +549,182 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         }
         ctx.restore();
 
-        // 3. Ruler
+        // 3. Top FL-style horizontal scrollbar (< [   thumb   ] > [▪])
+        const sb = getHScrollMetrics(
+          cw,
+          gridW,
+          stepW,
+          drag?.type === "hscroll" ? drag.virtualSteps : undefined
+        );
+        const sbHover = scrollHoverRef.current;
+
+        // Top-left header cap above the piano keys
+        ctx.fillStyle = "#1c1e26";
+        ctx.fillRect(0, 0, KEY_WIDTH - 1, GRID_TOP - 1);
+        ctx.fillStyle = "rgba(255,255,255,0.1)";
+        ctx.fillRect(KEY_WIDTH - 1, 0, 1, GRID_TOP);
+
+        // Recessed horizontal scrollbar track
+        ctx.fillStyle = "#181a21";
+        ctx.fillRect(KEY_WIDTH, 0, cw - KEY_WIDTH, HSCROLL_H);
+        ctx.fillStyle = "rgba(0,0,0,0.35)";
+        ctx.fillRect(sb.trackX, 1, sb.trackW, HSCROLL_H - 2);
+
+        // FL-style high-contrast bordered horizontal thumb (pan middle, zoom left/right edges)
+        const thumbActive = drag?.type === "hscroll" || drag?.type === "hscroll-zoom";
+        const thumbHovered = sbHover === "thumb" || sbHover === "thumb-left" || sbHover === "thumb-right";
+        const tx = Math.round(sb.thumbX) + 1;
+        const tw = Math.max(18, Math.round(sb.thumbW) - 2);
+        ctx.fillStyle = thumbActive ? "#67628b" : thumbHovered ? "#5c6070" : "#4b4f5d";
+        ctx.fillRect(tx, 2, tw, HSCROLL_H - 4);
+        ctx.strokeStyle = thumbActive
+          ? "#b8aef5"
+          : thumbHovered
+            ? "#878ca0"
+            : "#6d7284";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(tx + 0.5, 2.5, tw - 1, HSCROLL_H - 5);
+
+        // Helper for crisp FL-style bordered square buttons (<, >, ▪, ^, v)
+        const drawSbButton = (
+          bx: number,
+          by: number,
+          bw: number,
+          bh: number,
+          active: boolean,
+          hovered: boolean,
+          kind: "left" | "right" | "fit" | "up" | "down"
+        ) => {
+          ctx.fillStyle = active ? "#565178" : hovered ? "#3c404f" : "#2c2f3a";
+          ctx.fillRect(bx + 1, by + 1, bw - 2, bh - 2);
+          ctx.strokeStyle = active ? "#b8aef5" : hovered ? "#6e7386" : "#4a4e5e";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+          ctx.strokeStyle = active || hovered ? "#f0f1f8" : "#c4c8d6";
+          ctx.fillStyle = active || hovered ? "#f0f1f8" : "#c4c8d6";
+          const cx = bx + bw / 2;
+          const cy = by + bh / 2;
+          ctx.lineWidth = 1.5;
+          if (kind === "left") {
+            ctx.beginPath();
+            ctx.moveTo(cx + 2.5, cy - 4);
+            ctx.lineTo(cx - 2, cy);
+            ctx.lineTo(cx + 2.5, cy + 4);
+            ctx.stroke();
+          } else if (kind === "right") {
+            ctx.beginPath();
+            ctx.moveTo(cx - 2.5, cy - 4);
+            ctx.lineTo(cx + 2, cy);
+            ctx.lineTo(cx - 2.5, cy + 4);
+            ctx.stroke();
+          } else if (kind === "up") {
+            ctx.beginPath();
+            ctx.moveTo(cx - 4, cy + 2);
+            ctx.lineTo(cx, cy - 2.5);
+            ctx.lineTo(cx + 4, cy + 2);
+            ctx.stroke();
+          } else if (kind === "down") {
+            ctx.beginPath();
+            ctx.moveTo(cx - 4, cy - 2);
+            ctx.lineTo(cx, cy + 2.5);
+            ctx.lineTo(cx + 4, cy - 2);
+            ctx.stroke();
+          } else {
+            ctx.fillRect(Math.round(cx - 2), Math.round(cy - 2), 4, 4);
+          }
+        };
+
+        drawSbButton(
+          sb.leftBtnX,
+          0,
+          SCROLL_BTN,
+          HSCROLL_H,
+          drag?.type === "hscroll-btn" && drag.dir === -1,
+          sbHover === "left",
+          "left"
+        );
+        drawSbButton(
+          sb.rightBtnX,
+          0,
+          SCROLL_BTN,
+          HSCROLL_H,
+          drag?.type === "hscroll-btn" && drag.dir === 1,
+          sbHover === "right",
+          "right"
+        );
+        drawSbButton(sb.fitBtnX, 0, VSCROLL_W, HSCROLL_H, drag?.type === "zoom-box", sbHover === "fit", "fit");
+
+        // Bottom hairline under top scrollbar
+        ctx.fillStyle = "rgba(255,255,255,0.1)";
+        ctx.fillRect(KEY_WIDTH, HSCROLL_H - 1, cw - KEY_WIDTH, 1);
+
+        // 4. Bar ruler (directly below the scrollbar)
         ctx.fillStyle = "#1a1a20";
-        ctx.fillRect(0, 0, cw, RULER_H);
+        ctx.fillRect(KEY_WIDTH, RULER_TOP, gridW, RULER_H);
         ctx.fillStyle = "rgba(255,255,255,0.08)";
-        ctx.fillRect(0, RULER_H - 1, cw, 1);
+        ctx.fillRect(0, GRID_TOP - 1, gridRight, 1);
         ctx.save();
         ctx.beginPath();
-        ctx.rect(KEY_WIDTH, 0, gridW, RULER_H);
+        ctx.rect(KEY_WIDTH, RULER_TOP, gridW, RULER_H);
         ctx.clip();
-        ctx.font = "500 9.5px Inter, system-ui, sans-serif";
-        const labelEvery = stepW * 4 < 28 ? 16 : 4;
-        for (let s = 0; s < numSteps; s += labelEvery) {
+        ctx.font = "500 10px Inter, system-ui, sans-serif";
+        const labelEvery =
+          stepW * 4 >= 34 ? 4 : stepW * 16 >= 28 ? 16 : stepW * 32 >= 28 ? 32 : 64;
+        const firstLabel = Math.max(0, Math.floor(firstVisStep / labelEvery) * labelEvery);
+        for (let s = firstLabel; s <= lastVisStep + labelEvery; s += labelEvery) {
           const x = stepToX(s, stepW);
+          if (x < KEY_WIDTH - 32 || x > gridRight) continue;
           const bar = Math.floor(s / 16) + 1;
           const beat = Math.floor((s % 16) / 4) + 1;
-          ctx.fillStyle = s % 16 === 0 ? "#b0b0bc" : "#686874";
-          ctx.fillText(s % 16 === 0 ? `${bar}` : `${bar}.${beat}`, x + 4, 14);
+          ctx.fillStyle = s % 16 === 0 ? "#c0c2ce" : "#6b6d7b";
+          ctx.fillText(s % 16 === 0 ? `${bar}` : `${bar}.${beat}`, x + 4, RULER_TOP + 15);
         }
         ctx.fillStyle = noteFill;
         ctx.beginPath();
-        ctx.roundRect(phX - 3, RULER_H - 7, 7, 6, 2);
+        ctx.roundRect(phX - 3, GRID_TOP - 7, 7, 6, 2);
         ctx.fill();
         ctx.restore();
 
-        // 4. Velocity lane
-        const velTop = RULER_H + gridH;
+        // 5. Right FL-style vertical scrollbar (^ [ thumb ] v) directly under [▪]
+        const vm = getVScrollMetrics(cw, gridH);
+        const velTop = GRID_TOP + gridH;
+        ctx.fillStyle = "#181a21";
+        ctx.fillRect(vm.vx, RULER_TOP, VSCROLL_W, velTop - RULER_TOP);
+        ctx.fillStyle = "rgba(0,0,0,0.35)";
+        ctx.fillRect(vm.vx + 1, vm.trackY, VSCROLL_W - 2, vm.trackH);
+        ctx.fillStyle = "rgba(255,255,255,0.08)";
+        ctx.fillRect(vm.vx, RULER_TOP, 1, velTop - RULER_TOP);
+
+        const vThumbActive = drag?.type === "vscroll";
+        const vThumbHover = sbHover === "vthumb";
+        const vty = Math.round(vm.thumbY) + 1;
+        const vth = Math.max(18, Math.round(vm.thumbH) - 2);
+        ctx.fillStyle = vThumbActive ? "#67628b" : vThumbHover ? "#5c6070" : "#4b4f5d";
+        ctx.fillRect(vm.vx + 2, vty, VSCROLL_W - 4, vth);
+        ctx.strokeStyle = vThumbActive ? "#b8aef5" : vThumbHover ? "#878ca0" : "#6d7284";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(vm.vx + 2.5, vty + 0.5, VSCROLL_W - 5, vth - 1);
+
+        drawSbButton(
+          vm.vx,
+          vm.upBtnY,
+          VSCROLL_W,
+          vm.upBtnH,
+          drag?.type === "vscroll-btn" && drag.dir === -1,
+          sbHover === "vup",
+          "up"
+        );
+        drawSbButton(
+          vm.vx,
+          vm.downBtnY,
+          VSCROLL_W,
+          SCROLL_BTN,
+          drag?.type === "vscroll-btn" && drag.dir === 1,
+          sbHover === "vdown",
+          "down"
+        );
+
+        // 6. Velocity lane
         ctx.fillStyle = "#16161b";
         ctx.fillRect(0, velTop, cw, VEL_LANE_H);
         ctx.fillStyle = "rgba(255,255,255,0.08)";
@@ -388,6 +738,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         ctx.clip();
         for (const n of curNotes) {
           const x = stepToX(n.start_step, stepW) + 4;
+          if (x < KEY_WIDTH - 8 || x > gridRight + 8) continue;
           const barH = Math.max(4, n.velocity * (VEL_LANE_H - 12));
           const y = velTop + VEL_LANE_H - 4 - barH;
           const isSel = sel.has(n.id);
@@ -411,21 +762,22 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel, pattern.num_steps, snapSteps, telemetryRef]);
 
-  // --- Wheel: scroll, Shift = horizontal, Ctrl = zoom (non-passive so we can stop page zoom)
+  // --- Wheel: scroll, Shift or top scrollbar = horizontal, Ctrl = zoom (non-passive so we can stop page zoom)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const v = viewRef.current;
+      const rect = canvas.getBoundingClientRect();
+      const localY = e.clientY - rect.top;
       if (e.ctrlKey) {
-        const rect = canvas.getBoundingClientRect();
         const { stepW } = getLayout();
         const anchor = (e.clientX - rect.left - KEY_WIDTH + v.scrollX) / stepW;
         v.zoomX = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, v.zoomX * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
         const next = getLayout().stepW;
         v.scrollX = anchor * next - (e.clientX - rect.left - KEY_WIDTH);
-      } else if (e.shiftKey) {
+      } else if (e.shiftKey || localY < GRID_TOP) {
         v.scrollX += e.deltaY + e.deltaX;
       } else {
         v.scrollY += e.deltaY * 0.55;
@@ -438,15 +790,66 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // --- Note edit helpers ----------------------------------------------------
+  // --- Note edit & history helpers -----------------------------------------
+  const getHistory = () => {
+    const id = channel?.id ?? -1;
+    let h = channelHistory.get(id);
+    if (!h) {
+      h = { undo: [], redo: [] };
+      channelHistory.set(id, h);
+    }
+    return h;
+  };
+
+  const pushUndo = (snapshot?: PianoNote[]) => {
+    if (!channel) return;
+    const snap = cloneNotes(snapshot ?? notesRef.current);
+    const h = getHistory();
+    if (h.undo.length > 0 && notesEqual(h.undo[h.undo.length - 1], snap)) return;
+    h.undo.push(snap);
+    if (h.undo.length > MAX_HISTORY) h.undo.shift();
+    h.redo = [];
+  };
+
   const commit = (next: PianoNote[]) => {
     if (!channel) return;
     notesRef.current = next;
     onUpdateNotes(channel.id, next);
   };
 
-  const deleteNotes = (ids: Set<number>) => {
+  const undo = () => {
+    if (!channel) return;
+    const h = getHistory();
+    const prev = h.undo.pop();
+    if (!prev) {
+      onSetHint("Nothing to undo");
+      return;
+    }
+    h.redo.push(cloneNotes(notesRef.current));
+    commit(prev);
+    const validIds = new Set(prev.map((n) => n.id));
+    setSelected((s) => new Set([...s].filter((id) => validIds.has(id))));
+    onSetHint("Undo");
+  };
+
+  const redo = () => {
+    if (!channel) return;
+    const h = getHistory();
+    const next = h.redo.pop();
+    if (!next) {
+      onSetHint("Nothing to redo");
+      return;
+    }
+    h.undo.push(cloneNotes(notesRef.current));
+    commit(next);
+    const validIds = new Set(next.map((n) => n.id));
+    setSelected((s) => new Set([...s].filter((id) => validIds.has(id))));
+    onSetHint("Redo");
+  };
+
+  const deleteNotes = (ids: Set<number>, recordUndo = false) => {
     if (ids.size === 0) return;
+    if (recordUndo) pushUndo();
     commit(notesRef.current.filter((n) => !ids.has(n.id)));
     setSelected((prev) => {
       const next = new Set([...prev].filter((id) => !ids.has(id)));
@@ -454,17 +857,117 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     });
   };
 
+  const copySelection = (cut = false) => {
+    const sel = selectedRef.current;
+    const src = sel.size > 0 ? notesRef.current.filter((n) => sel.has(n.id)) : notesRef.current;
+    if (src.length === 0) return;
+    const minStart = Math.min(...src.map((n) => n.start_step));
+    const originBar = Math.floor(minStart / 16) * 16;
+    pianoClipboard = { notes: cloneNotes(src), originBar };
+    if (cut) {
+      deleteNotes(new Set(src.map((n) => n.id)), true);
+      onSetHint(`Cut ${pluralNotes(src.length)}`);
+    } else {
+      onSetHint(`Copied ${pluralNotes(src.length)}`);
+    }
+  };
+
+  /** FL-style stride for latching / collision-free pasting of a note group. */
+  const blockStride = (src: PianoNote[]) => {
+    const minStart = Math.min(...src.map((n) => n.start_step));
+    const maxEnd = Math.max(...src.map((n) => n.start_step + n.duration_steps));
+    const span = maxEnd - minStart;
+    // Short selections (<= 1 beat) latch contiguously (hi-hat rolls & chords);
+    // multi-beat / bar selections latch to full bar boundaries just like FL Studio.
+    if (span <= 4) return Math.max(snapSteps, span);
+    const blockStart = Math.floor(minStart / 16) * 16;
+    const blockEnd = Math.ceil(maxEnd / 16) * 16;
+    return Math.max(16, blockEnd - blockStart);
+  };
+
+  const scrollNotesIntoViewRight = (created: PianoNote[]) => {
+    if (created.length === 0) return;
+    const { gridW, stepW } = getLayout();
+    const newMaxEnd = Math.max(...created.map((n) => n.start_step + n.duration_steps));
+    const rightPx = newMaxEnd * stepW;
+    if (rightPx > viewRef.current.scrollX + gridW) {
+      viewRef.current.scrollX = Math.max(0, rightPx - gridW + stepW * 2);
+      clampView();
+    }
+  };
+
+  const pasteClipboard = () => {
+    if (!channel || !pianoClipboard || pianoClipboard.notes.length === 0) {
+      onSetHint("Clipboard is empty");
+      return;
+    }
+    const clip = pianoClipboard;
+    const { stepW } = getLayout();
+    const firstVisStep = Math.max(0, viewRef.current.scrollX / stepW);
+    const pasteBar = Math.floor(firstVisStep / 16) * 16;
+    let offset = pasteBar - clip.originBar;
+    const stride = blockStride(clip.notes);
+    const existing = notesRef.current;
+    // Never paste directly on top of existing identical notes; advance right to the next open slot.
+    const collides = (off: number) =>
+      clip.notes.some((cn) => {
+        const targetStart = Math.max(0, cn.start_step + off);
+        return existing.some(
+          (en) => en.pitch === cn.pitch && Math.abs(en.start_step - targetStart) < 1e-3
+        );
+      });
+    let guard = 0;
+    while (collides(offset) && guard++ < 512) {
+      offset += stride;
+    }
+    pushUndo();
+    const created: PianoNote[] = clip.notes.map((n) => ({
+      ...n,
+      id: localIdRef.current++,
+      start_step: Math.max(0, n.start_step + offset),
+    }));
+    commit([...notesRef.current, ...created]);
+    setSelected(new Set(created.map((n) => n.id)));
+    scrollNotesIntoViewRight(created);
+    const landedBar = Math.floor(Math.min(...created.map((n) => n.start_step)) / 16) + 1;
+    onSetHint(`Pasted ${pluralNotes(created.length)} at bar ${landedBar}`);
+  };
+
+  /** FL-style Ctrl+B: duplicate selection (or all notes) immediately to the right and select the copies. */
+  const duplicateNotes = () => {
+    if (!channel) return;
+    const sel = selectedRef.current;
+    const src = sel.size > 0 ? notesRef.current.filter((n) => sel.has(n.id)) : notesRef.current;
+    if (src.length === 0) return;
+    const delta = blockStride(src);
+    pushUndo();
+    const created: PianoNote[] = src.map((n) => ({
+      ...n,
+      id: localIdRef.current++,
+      start_step: n.start_step + delta,
+    }));
+    commit([...notesRef.current, ...created]);
+    setSelected(new Set(created.map((n) => n.id)));
+    scrollNotesIntoViewRight(created);
+    onSetHint(`Duplicated ${pluralNotes(created.length)}`);
+  };
+
   const quantize = () => {
-    const targets = selected.size > 0 ? selected : null;
+    if (notesRef.current.length === 0) return;
+    const sel = selectedRef.current;
+    const targets = sel.size > 0 ? sel : null;
+    pushUndo();
     commit(
       notesRef.current.map((n) => {
         if (targets && !targets.has(n.id)) return n;
-        const start = Math.max(0, Math.min(pattern.num_steps - snapSteps, snapRound(n.start_step)));
+        const start = Math.max(0, snapRound(n.start_step));
         const dur = Math.max(snapSteps, snapRound(n.duration_steps));
-        return { ...n, start_step: start, duration_steps: Math.min(pattern.num_steps - start, dur) };
+        return { ...n, start_step: start, duration_steps: dur };
       })
     );
-    onSetHint(`Quantized ${targets ? targets.size : notesRef.current.length} notes to ${SNAP_OPTIONS.find((o) => o.steps === snapSteps)?.label}`);
+    onSetHint(
+      `Quantized ${pluralNotes(targets ? targets.size : notesRef.current.length)} to ${SNAP_OPTIONS.find((o) => o.steps === snapSteps)?.label}`
+    );
   };
 
   const zoomBy = (factor: number) => {
@@ -476,19 +979,88 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     clampView();
   };
 
-  // Keyboard (while this panel is focused): Ctrl+A, Delete / Ctrl+Delete, Esc, and arrows
-  // transpose / nudge the selection.
+  // FL-style Piano Roll shortcuts (while focused):
+  // Ctrl+B duplicate, Ctrl+C/X/V copy/cut/paste, Ctrl+Z/Y/Shift+Z undo/redo,
+  // Ctrl+A select all, Ctrl+D / Esc deselect, Ctrl+Q quantize,
+  // Ctrl+Up/Down octave transpose (selected or all), Arrows transpose/nudge, Delete removes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e) || !pane.focusedRef.current) return;
       if (!channel) return;
+      const ctrl = e.ctrlKey || e.metaKey;
       const sel = selectedRef.current;
 
-      if ((e.ctrlKey || e.metaKey) && e.code === "KeyA") {
-        e.preventDefault();
-        setSelected(new Set(notesRef.current.map((n) => n.id)));
+      if (ctrl) {
+        if (e.code === "KeyA") {
+          e.preventDefault();
+          const ids = notesRef.current.map((n) => n.id);
+          setSelected(new Set(ids));
+          if (ids.length > 0) onSetHint(`${pluralNotes(ids.length)} selected`);
+          return;
+        }
+        if (e.code === "KeyD") {
+          e.preventDefault();
+          if (sel.size > 0) {
+            setSelected(new Set());
+            onSetHint("Selection cleared");
+          }
+          return;
+        }
+        if (e.code === "KeyB") {
+          e.preventDefault();
+          duplicateNotes();
+          return;
+        }
+        if (e.code === "KeyC") {
+          e.preventDefault();
+          copySelection(false);
+          return;
+        }
+        if (e.code === "KeyX") {
+          e.preventDefault();
+          copySelection(true);
+          return;
+        }
+        if (e.code === "KeyV") {
+          e.preventDefault();
+          pasteClipboard();
+          return;
+        }
+        if (e.code === "KeyZ") {
+          e.preventDefault();
+          if (e.shiftKey) redo();
+          else undo();
+          return;
+        }
+        if (e.code === "KeyY") {
+          e.preventDefault();
+          redo();
+          return;
+        }
+        if (e.code === "KeyQ") {
+          e.preventDefault();
+          quantize();
+          return;
+        }
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          e.preventDefault();
+          if (notesRef.current.length === 0) return;
+          const delta = e.key === "ArrowUp" ? 12 : -12;
+          const targets = sel.size > 0 ? sel : null;
+          pushUndo();
+          commit(
+            notesRef.current.map((n) =>
+              !targets || targets.has(n.id)
+                ? { ...n, pitch: Math.max(MIN_PITCH, Math.min(MAX_PITCH, n.pitch + delta)) }
+                : n
+            )
+          );
+          onSetHint(`Transposed ${delta > 0 ? "+1" : "-1"} octave`);
+          return;
+        }
         return;
       }
+
       if (e.key === "Escape") {
         setSelected(new Set());
         return;
@@ -496,7 +1068,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       if (sel.size === 0) return;
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
-        deleteNotes(sel);
+        deleteNotes(sel, true);
         return;
       }
       const dPitch = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
@@ -504,14 +1076,15 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       if (dPitch === 0 && dStep === 0) return;
       e.preventDefault();
       const pitchMove = dPitch * (e.shiftKey ? 12 : 1);
-      const stepMove = dStep * snapSteps;
+      const stepMove = dStep * (e.shiftKey ? 0.25 : snapSteps);
+      pushUndo();
       commit(
         notesRef.current.map((n) =>
           sel.has(n.id)
             ? {
                 ...n,
                 pitch: Math.max(MIN_PITCH, Math.min(MAX_PITCH, n.pitch + pitchMove)),
-                start_step: Math.max(0, Math.min(pattern.num_steps - n.duration_steps, n.start_step + stepMove)),
+                start_step: Math.max(0, n.start_step + stepMove),
               }
             : n
         )
@@ -550,8 +1123,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const note: PianoNote = {
       id: localIdRef.current++,
       pitch,
-      start_step: start,
-      duration_steps: Math.min(len, pattern.num_steps - start),
+      start_step: Math.max(0, start),
+      duration_steps: Math.max(FREE_MIN_DUR, len),
       velocity: 0.85,
     };
     commit([...notesRef.current, note]);
@@ -577,17 +1150,38 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     commit(notesRef.current.map((n) => (group.has(n.id) ? { ...n, velocity: newVel } : n)));
   };
 
-  const updateCursor = (canvas: HTMLCanvasElement, x: number, y: number, stepW: number, velTop: number) => {
+  const updateCursor = (
+    canvas: HTMLCanvasElement,
+    x: number,
+    y: number,
+    cw: number,
+    gridW: number,
+    gridH: number,
+    stepW: number,
+    velTop: number
+  ) => {
+    const drag = dragRef.current;
     let cursor = "default";
-    if (x < KEY_WIDTH || y < RULER_H) cursor = "default";
-    else if (y >= velTop) cursor = "ns-resize";
+    if (drag?.type === "pan" || drag?.type === "hscroll" || drag?.type === "vscroll") cursor = "grabbing";
+    else if (drag?.type === "hscroll-zoom") cursor = "ew-resize";
+    else if (drag?.type === "zoom-box") cursor = "ns-resize";
     else {
-      const hit = hitTestNote(x, y, stepW);
-      if (tool === "draw" || tool === "select") {
-        cursor = hit ? (hit.isResizeEdge ? "ew-resize" : "grab") : tool === "draw" ? "crosshair" : "default";
-      } else if (tool === "paint") cursor = "copy";
-      else if (tool === "delete") cursor = "not-allowed";
-      else if (tool === "slice") cursor = hit ? "col-resize" : "default";
+      const hitSb = hitTestScrollBar(x, y, cw, gridW, gridH, stepW);
+      if (hitSb) {
+        if (hitSb === "thumb-left" || hitSb === "thumb-right") cursor = "ew-resize";
+        else if (hitSb === "thumb" || hitSb === "vthumb") cursor = "grab";
+        else if (hitSb === "fit") cursor = "ns-resize";
+        else cursor = "pointer";
+      } else if (x < KEY_WIDTH || x >= cw - VSCROLL_W || y < GRID_TOP) cursor = "default";
+      else if (y >= velTop) cursor = "ns-resize";
+      else {
+        const hit = hitTestNote(x, y, stepW);
+        if (tool === "draw" || tool === "select") {
+          cursor = hit ? (hit.isResizeEdge ? "ew-resize" : "grab") : tool === "draw" ? "crosshair" : "default";
+        } else if (tool === "paint") cursor = "copy";
+        else if (tool === "delete") cursor = "not-allowed";
+        else if (tool === "slice") cursor = hit ? "col-resize" : "default";
+      }
     }
     if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
   };
@@ -610,28 +1204,118 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     if (!channel) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const { x, y } = getLocalPos(e);
-    const { gridH, stepW } = getLayout();
-    const velTop = RULER_H + gridH;
+    const { w, gridW, gridH, stepW } = getLayout();
+    const velTop = GRID_TOP + gridH;
 
-    if (y >= velTop && x >= KEY_WIDTH) {
+    // Middle-mouse drag pans freely in X (infinite right) and Y.
+    if (e.button === 1) {
+      e.preventDefault();
+      dragRef.current = {
+        type: "pan",
+        startX: x,
+        startY: y,
+        scrollX0: viewRef.current.scrollX,
+        scrollY0: viewRef.current.scrollY,
+      };
+      return;
+    }
+
+    // Top FL-style horizontal scrollbar (< [  thumb  ] > [▪])
+    if (y < HSCROLL_H && x >= KEY_WIDTH && e.button === 0) {
+      const m = getHScrollMetrics(w, gridW, stepW);
+      const hitSb = hitTestScrollBar(x, y, w, gridW, gridH, stepW);
+      if (hitSb === "left" || hitSb === "right") {
+        const dir: -1 | 1 = hitSb === "left" ? -1 : 1;
+        viewRef.current.scrollX = Math.max(0, viewRef.current.scrollX + dir * stepW * 8);
+        clampView();
+        dragRef.current = { type: "hscroll-btn", dir, downAt: performance.now() };
+        return;
+      }
+      if (hitSb === "fit") {
+        const anchorStep = (viewRef.current.scrollX + gridW / 2) / stepW;
+        dragRef.current = {
+          type: "zoom-box",
+          startY: y,
+          zoom0: viewRef.current.zoomX,
+          anchorStep,
+          moved: false,
+        };
+        return;
+      }
+      if (hitSb === "thumb-left" || hitSb === "thumb-right") {
+        const startStep = viewRef.current.scrollX / stepW;
+        const endStep = startStep + gridW / stepW;
+        dragRef.current = {
+          type: "hscroll-zoom",
+          edge: hitSb === "thumb-left" ? "left" : "right",
+          startX: x,
+          startStep,
+          endStep,
+          virtualSteps: m.virtualSteps,
+        };
+        return;
+      }
+      let grabOffset = x - m.thumbX;
+      if (hitSb === "track") {
+        const trackSpan = Math.max(1, m.trackW - m.thumbW);
+        const ratio = Math.max(0, Math.min(1, (x - m.trackX - m.thumbW / 2) / trackSpan));
+        viewRef.current.scrollX = Math.max(0, ratio * m.maxScrollSteps * stepW);
+        clampView();
+        grabOffset = m.thumbW / 2;
+      }
+      dragRef.current = {
+        type: "hscroll",
+        grabOffset,
+        virtualSteps: m.virtualSteps,
+        edgePush: 0,
+      };
+      return;
+    }
+
+    // Right FL-style vertical scrollbar (^ [ thumb ] v)
+    if (x >= w - VSCROLL_W && y >= RULER_TOP && y < velTop && e.button === 0) {
+      const vm = getVScrollMetrics(w, gridH);
+      const hitSb = hitTestScrollBar(x, y, w, gridW, gridH, stepW);
+      if (hitSb === "vup" || hitSb === "vdown") {
+        const dir: -1 | 1 = hitSb === "vup" ? -1 : 1;
+        viewRef.current.scrollY += dir * ROW_H * 3;
+        clampView();
+        dragRef.current = { type: "vscroll-btn", dir, downAt: performance.now() };
+        return;
+      }
+      let grabOffset = y - vm.thumbY;
+      if (hitSb === "vtrack") {
+        const trackSpan = Math.max(1, vm.trackH - vm.thumbH);
+        const ratio = Math.max(0, Math.min(1, (y - vm.trackY - vm.thumbH / 2) / trackSpan));
+        viewRef.current.scrollY = ratio * vm.maxScrollY;
+        clampView();
+        grabOffset = vm.thumbH / 2;
+      }
+      dragRef.current = { type: "vscroll", grabOffset };
+      return;
+    }
+
+    if (y >= velTop && x >= KEY_WIDTH && x < w - VSCROLL_W) {
+      dragBeforeRef.current = cloneNotes(notesRef.current);
       dragRef.current = { type: "velocity" };
       editVelocityAt(x, y, velTop, stepW);
       return;
     }
-    if (x < KEY_WIDTH && y >= RULER_H && y < velTop) {
+    if (x < KEY_WIDTH && y >= GRID_TOP && y < velTop) {
       const pitch = yToPitch(y);
       dragRef.current = { type: "piano", pitch };
       onPreviewNoteOn(channel.id, pitch, 0.85);
       onSetHint(`Audition ${channel.name} — ${midiLabel(pitch)}`);
       return;
     }
-    if (y < RULER_H || y >= velTop || x < KEY_WIDTH) return;
+    if (y < GRID_TOP || y >= velTop || x < KEY_WIDTH || x >= w - VSCROLL_W) return;
 
     const hit = hitTestNote(x, y, stepW);
     const step = xToStep(x, stepW);
 
     // Right-click deletes with any tool.
     if (e.button === 2) {
+      dragBeforeRef.current = cloneNotes(notesRef.current);
       if (hit) deleteNotes(new Set([hit.note.id]));
       dragRef.current = { type: "erase" };
       return;
@@ -640,6 +1324,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
 
     switch (tool) {
       case "delete":
+        dragBeforeRef.current = cloneNotes(notesRef.current);
         if (hit) deleteNotes(new Set([hit.note.id]));
         dragRef.current = { type: "erase" };
         return;
@@ -647,8 +1332,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       case "slice": {
         if (!hit) return;
         const n = hit.note;
-        const cut = snapRound(step);
+        const cut = e.altKey ? freeStep(step) : snapRound(step);
         if (cut > n.start_step && cut < n.start_step + n.duration_steps) {
+          pushUndo();
           const right: PianoNote = {
             ...n,
             id: localIdRef.current++,
@@ -664,9 +1350,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       }
 
       case "paint": {
+        dragBeforeRef.current = cloneNotes(notesRef.current);
         const pitch = yToPitch(y);
         const len = lastLenRef.current;
-        const start = Math.max(0, Math.min(pattern.num_steps - len, Math.floor(step / len) * len));
+        const start = Math.max(0, Math.floor(step / len) * len);
         if (!noteCovering(pitch, start)) addNote(pitch, start, len);
         onPreviewNoteOn(channel.id, pitch, 0.85);
         dragRef.current = { type: "paint", lastPitch: pitch };
@@ -683,9 +1370,11 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             return;
           }
           if (hit.isResizeEdge) {
+            dragBeforeRef.current = cloneNotes(notesRef.current);
             dragRef.current = { type: "resize", noteId: hit.note.id };
             return;
           }
+          dragBeforeRef.current = cloneNotes(notesRef.current);
           const ids = selected.has(hit.note.id) ? selected : new Set([hit.note.id]);
           setSelected(ids);
           onPreviewNoteOn(channel.id, hit.note.pitch, hit.note.velocity);
@@ -707,17 +1396,30 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       case "draw":
       default: {
         if (hit) {
+          dragBeforeRef.current = cloneNotes(notesRef.current);
           onPreviewNoteOn(channel.id, hit.note.pitch, hit.note.velocity);
           if (hit.isResizeEdge) {
             dragRef.current = { type: "resize", noteId: hit.note.id };
+          } else if (e.shiftKey) {
+            // FL-style Shift+drag clones the note (or selection) and drags the clones.
+            const srcIds = selected.has(hit.note.id) ? selected : new Set([hit.note.id]);
+            const clones = notesRef.current
+              .filter((n) => srcIds.has(n.id))
+              .map((n) => ({ ...n, id: localIdRef.current++ }));
+            commit([...notesRef.current, ...clones]);
+            const cloneIds = new Set(clones.map((c) => c.id));
+            setSelected(cloneIds);
+            const grabClone = clones.find((c) => c.pitch === hit.note.pitch && c.start_step === hit.note.start_step) ?? clones[0];
+            startMove(grabClone, x, stepW, cloneIds);
           } else {
             const ids = selected.has(hit.note.id) ? selected : new Set([hit.note.id]);
             startMove(hit.note, x, stepW, ids);
           }
         } else {
+          dragBeforeRef.current = cloneNotes(notesRef.current);
           const pitch = yToPitch(y);
           const len = lastLenRef.current;
-          const start = Math.max(0, Math.min(pattern.num_steps - snapSteps, snapFloor(step)));
+          const start = Math.max(0, e.altKey ? freeStep(step) : snapFloor(step));
           const note = addNote(pitch, start, len);
           setSelected(new Set());
           onPreviewNoteOn(channel.id, pitch, 0.85);
@@ -730,14 +1432,111 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!channel) return;
     const { x, y } = getLocalPos(e);
-    const { gridH, stepW } = getLayout();
-    const velTop = RULER_H + gridH;
+    const { w, gridW, gridH, stepW } = getLayout();
+    const velTop = GRID_TOP + gridH;
 
-    hoverPitchRef.current = y >= RULER_H && y < velTop && x >= 0 ? yToPitch(y) : null;
-    updateCursor(e.currentTarget, x, y, stepW, velTop);
+    hoverPitchRef.current = y >= GRID_TOP && y < velTop && x >= 0 && x < w - VSCROLL_W ? yToPitch(y) : null;
+    scrollHoverRef.current = hitTestScrollBar(x, y, w, gridW, gridH, stepW);
+    updateCursor(e.currentTarget, x, y, w, gridW, gridH, stepW, velTop);
 
     const drag = dragRef.current;
     if (!drag) return;
+
+    if (drag.type === "hscroll-btn" || drag.type === "vscroll-btn") return;
+
+    if (drag.type === "vscroll") {
+      const vm = getVScrollMetrics(w, gridH);
+      const trackSpan = Math.max(1, vm.trackH - vm.thumbH);
+      const desiredY = y - drag.grabOffset;
+      const ratio = Math.max(0, Math.min(1, (desiredY - vm.trackY) / trackSpan));
+      viewRef.current.scrollY = ratio * vm.maxScrollY;
+      clampView();
+      return;
+    }
+
+    if (drag.type === "zoom-box") {
+      const dy = y - drag.startY;
+      if (Math.abs(dy) > 2) drag.moved = true;
+      if (drag.moved) {
+        const nextZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, drag.zoom0 * Math.pow(1.012, -dy)));
+        viewRef.current.zoomX = nextZoom;
+        const nextStepW = getLayout().stepW;
+        viewRef.current.scrollX = Math.max(0, drag.anchorStep * nextStepW - gridW / 2);
+        clampView();
+      }
+      return;
+    }
+
+    if (drag.type === "pan") {
+      viewRef.current.scrollX = Math.max(0, drag.scrollX0 - (x - drag.startX));
+      viewRef.current.scrollY = drag.scrollY0 - (y - drag.startY);
+      clampView();
+      return;
+    }
+
+    if (drag.type === "hscroll") {
+      const m = getHScrollMetrics(w, gridW, stepW, drag.virtualSteps);
+      const visibleSteps = m.visibleSteps;
+      const thumbW = m.thumbW;
+      const trackSpan = Math.max(1, m.trackW - thumbW);
+      const desiredThumbX = x - drag.grabOffset;
+      const overshoot = desiredThumbX + thumbW - (m.trackX + m.trackW);
+      if (overshoot >= -1) {
+        // Thumb hit the right end (>): smoothly glide further right infinitely in RAF!
+        drag.edgePush = Math.max(8, overshoot + 10);
+        const maxScrollSteps = Math.max(0, drag.virtualSteps - visibleSteps);
+        viewRef.current.scrollX = Math.max(viewRef.current.scrollX, maxScrollSteps * stepW);
+      } else {
+        drag.edgePush = 0;
+        const maxScrollSteps = Math.max(1e-6, drag.virtualSteps - visibleSteps);
+        const ratio = Math.max(0, Math.min(1, (desiredThumbX - m.trackX) / trackSpan));
+        viewRef.current.scrollX = Math.max(0, ratio * maxScrollSteps * stepW);
+      }
+      clampView();
+      return;
+    }
+
+    if (drag.type === "hscroll-zoom") {
+      const m = getHScrollMetrics(w, gridW, stepW, drag.virtualSteps);
+      const dxSteps = ((x - drag.startX) / Math.max(1, m.trackW)) * drag.virtualSteps;
+      const minVis = gridW / (BASE_STEP_W * ZOOM_MAX);
+      const maxVis = gridW / (BASE_STEP_W * ZOOM_MIN);
+      if (drag.edge === "right") {
+        const nextVis = Math.max(minVis, Math.min(maxVis, drag.endStep + dxSteps - drag.startStep));
+        viewRef.current.zoomX = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, gridW / (BASE_STEP_W * nextVis)));
+        const nextStepW = getLayout().stepW;
+        viewRef.current.scrollX = Math.max(0, drag.startStep * nextStepW);
+      } else {
+        const nextStart = Math.max(0, Math.min(drag.endStep - minVis, drag.startStep + dxSteps));
+        const nextVis = Math.max(minVis, Math.min(maxVis, drag.endStep - nextStart));
+        viewRef.current.zoomX = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, gridW / (BASE_STEP_W * nextVis)));
+        const nextStepW = getLayout().stepW;
+        viewRef.current.scrollX = Math.max(0, (drag.endStep - nextVis) * nextStepW);
+      }
+      clampView();
+      return;
+    }
+
+    // Gently auto-scroll horizontally while dragging notes near the right/left edges.
+    if (
+      drag.type === "create" ||
+      drag.type === "resize" ||
+      drag.type === "move" ||
+      drag.type === "paint" ||
+      drag.type === "marquee"
+    ) {
+      const gridRight = KEY_WIDTH + gridW;
+      if (x > gridRight - 24) {
+        const delta = Math.min(28, (x - (gridRight - 24)) * 0.6);
+        viewRef.current.scrollX += delta;
+        if (drag.type === "marquee") drag.x0 -= delta;
+      } else if (x < KEY_WIDTH + 24 && viewRef.current.scrollX > 0) {
+        const prev = viewRef.current.scrollX;
+        viewRef.current.scrollX = Math.max(0, prev - Math.min(28, (KEY_WIDTH + 24 - x) * 0.6));
+        if (drag.type === "marquee") drag.x0 += prev - viewRef.current.scrollX;
+      }
+    }
+
     const step = xToStep(x, stepW);
 
     switch (drag.type) {
@@ -762,10 +1561,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       }
 
       case "paint": {
-        if (x < KEY_WIDTH || y < RULER_H || y >= velTop) return;
+        if (x < KEY_WIDTH || y < GRID_TOP || y >= velTop) return;
         const pitch = yToPitch(y);
         const len = lastLenRef.current;
-        const start = Math.max(0, Math.min(pattern.num_steps - len, Math.floor(step / len) * len));
+        const start = Math.max(0, Math.floor(step / len) * len);
         if (!noteCovering(pitch, start)) addNote(pitch, start, len);
         if (pitch !== drag.lastPitch) {
           onPreviewNoteOff(channel.id, drag.lastPitch);
@@ -794,11 +1593,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       }
 
       case "create": {
-        const dur = Math.max(snapSteps, snapRound(step - drag.anchorStep));
+        const raw = step - drag.anchorStep;
+        const dur = e.altKey ? Math.max(FREE_MIN_DUR, freeStep(raw)) : Math.max(snapSteps, snapRound(raw));
         commit(
-          notesRef.current.map((n) =>
-            n.id === drag.noteId ? { ...n, duration_steps: Math.min(pattern.num_steps - n.start_step, dur) } : n
-          )
+          notesRef.current.map((n) => (n.id === drag.noteId ? { ...n, duration_steps: dur } : n))
         );
         return;
       }
@@ -807,15 +1605,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         commit(
           notesRef.current.map((n) => {
             if (n.id !== drag.noteId) return n;
-            const dur = Math.max(snapSteps, snapRound(step - n.start_step));
-            return { ...n, duration_steps: Math.min(pattern.num_steps - n.start_step, dur) };
+            const raw = step - n.start_step;
+            const dur = e.altKey ? Math.max(FREE_MIN_DUR, freeStep(raw)) : Math.max(snapSteps, snapRound(raw));
+            return { ...n, duration_steps: dur };
           })
         );
         return;
       }
 
       case "move": {
-        const dStep = snapRound(step - drag.anchorStep);
+        const rawDelta = step - drag.anchorStep;
+        const dStep = e.altKey ? freeStep(rawDelta) : snapRound(rawDelta);
         const dPitch = yToPitch(y) - drag.anchorPitch;
         const grabPitch = drag.anchorPitch + dPitch;
         if (grabPitch !== drag.lastPitch) {
@@ -830,7 +1630,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             return {
               ...n,
               pitch: Math.max(MIN_PITCH, Math.min(MAX_PITCH, o.pitch + dPitch)),
-              start_step: Math.max(0, Math.min(pattern.num_steps - n.duration_steps, o.start + dStep)),
+              start_step: Math.max(0, o.start + dStep),
             };
           })
         );
@@ -841,7 +1641,20 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const handlePointerUp = () => {
     const drag = dragRef.current;
     if (drag && channel) {
-      if (drag.type === "piano" || drag.type === "create") {
+      if (drag.type === "zoom-box" && !drag.moved) {
+        // Click on the corner square resets zoom/scroll to bar 1 (or fits all notes).
+        const v = viewRef.current;
+        if (v.scrollX > 1 || Math.abs(v.zoomX - 1) > 0.05) {
+          v.zoomX = 1;
+          v.scrollX = 0;
+        } else {
+          const { gridW } = getLayout();
+          const loopSteps = loopStepsRef.current;
+          v.zoomX = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, gridW / (BASE_STEP_W * Math.max(16, loopSteps))));
+          v.scrollX = 0;
+        }
+        clampView();
+      } else if (drag.type === "piano" || drag.type === "create") {
         onPreviewNoteOff(channel.id, drag.pitch);
       } else if (drag.type === "move" || drag.type === "paint") {
         onPreviewNoteOff(channel.id, drag.lastPitch);
@@ -851,6 +1664,13 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const n = notesRef.current.find((m) => m.id === drag.noteId);
         if (n) lastLenRef.current = n.duration_steps;
       }
+    }
+    // Record a single undo entry if this pointer interaction actually changed the notes.
+    if (dragBeforeRef.current) {
+      if (!notesEqual(dragBeforeRef.current, notesRef.current)) {
+        pushUndo(dragBeforeRef.current);
+      }
+      dragBeforeRef.current = null;
     }
     dragRef.current = null;
   };
@@ -866,6 +1686,18 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         </div>
 
         <div className="edit-toolbar">
+          {onTogglePlayPattern && (
+            <>
+              <button
+                className={`icon-btn sm ${isPlayingPattern ? "active" : ""}`}
+                onClick={onTogglePlayPattern}
+                title={isPlayingPattern ? "Pause pattern" : "Play pattern"}
+              >
+                {isPlayingPattern ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
+              </button>
+              <span className="tb-sep" />
+            </>
+          )}
           <div className="edit-tools">
             {TOOLS.map((t) => (
               <button
@@ -906,6 +1738,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           <button
             className="icon-btn sm"
             onClick={() => {
+              if (notesRef.current.length > 0) pushUndo();
               commit([]);
               setSelected(new Set());
             }}
@@ -931,14 +1764,25 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           )}
         </div>
 
-        {onSwitchToPlaylist && (
+        {(onSwitchToPlaylist || onToggleExpand) && (
           <div className="pane-controls">
-            <div className="seg">
-              <button onClick={onSwitchToPlaylist} title="Playlist (F5)">
-                Playlist
+            {onSwitchToPlaylist && (
+              <div className="seg">
+                <button onClick={onSwitchToPlaylist} title="Playlist (F5)">
+                  Playlist
+                </button>
+                <button className="active">Piano roll</button>
+              </div>
+            )}
+            {onToggleExpand && (
+              <button
+                className={`icon-btn sm ${isExpanded ? "active" : ""}`}
+                onClick={onToggleExpand}
+                title={isExpanded ? "Restore split view" : "Expand fullscreen"}
+              >
+                {isExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
               </button>
-              <button className="active">Piano roll</button>
-            </div>
+            )}
           </div>
         )}
       </div>
@@ -947,11 +1791,15 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         <canvas
           ref={canvasRef}
           className="piano-canvas"
+          onMouseDown={(e) => {
+            if (e.button === 1) e.preventDefault();
+          }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerLeave={() => {
             hoverPitchRef.current = null;
+            scrollHoverRef.current = null;
           }}
           onContextMenu={(e) => e.preventDefault()}
         />
