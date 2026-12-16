@@ -101,6 +101,26 @@ impl Pattern {
             track.resize_steps(self.num_steps);
         }
     }
+
+    /// Effective playback length in 16th-note steps: at least `num_steps`,
+    /// extended to full bars (multiples of 16) when piano-roll notes reach further.
+    pub fn effective_len_steps(&self) -> usize {
+        let base = self.num_steps.max(1);
+        let mut max_end = base as f32;
+        for track in &self.tracks {
+            for note in &track.notes {
+                let end = note.start_step.max(0.0) + note.duration_steps.max(0.1);
+                if end > max_end {
+                    max_end = end;
+                }
+            }
+        }
+        if max_end > base as f32 {
+            ((max_end / 16.0).ceil() as usize * 16).max(base)
+        } else {
+            base
+        }
+    }
 }
 
 /// Number of mixer insert tracks (numbered 1..=MIXER_INSERTS).
