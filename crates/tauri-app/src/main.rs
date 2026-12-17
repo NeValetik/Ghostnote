@@ -243,6 +243,8 @@ struct AppState {
     channel_ids: Mutex<Vec<u32>>,
     shutdown: Arc<AtomicBool>,
     midi: midi_in::MidiState,
+    /// A project the system asked us to open (double-clicked `.gnote`), until the window takes it.
+    pending_open: Mutex<Option<PathBuf>>,
 }
 
 impl DawState {
@@ -2765,9 +2767,21 @@ fn main() {
         channel_ids: Mutex::new(initial_ids),
         shutdown: Arc::clone(&shutdown),
         midi: midi_in::MidiState::default(),
+        // Double-clicking a `.gnote` file starts Ghostnote with its path as an argument.
+        pending_open: Mutex::new(gitnative::project_path_from_args(&std::env::args().collect::<Vec<_>>())),
     };
 
     tauri::Builder::default()
+        // Must be the first plugin. Double-clicking a `.gnote` file while Ghostnote is running
+        // starts a second process; it hands the path to this one and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(path) = gitnative::project_path_from_args(&argv) {
+                gitnative::request_open(app, path);
+            } else if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .manage(app_state)
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -2838,6 +2852,9 @@ fn main() {
             gitnative::project_open_folder_dialog,
             gitnative::project_save,
             gitnative::project_init_git,
+            gitnative::project_open_file_dialog,
+            gitnative::project_open_path,
+            gitnative::project_pending_open,
             gitnative::project_plugin_needs,
             gitnative::project_install_plugins,
             gitnative::project_resync_plugins,
@@ -2910,6 +2927,19 @@ fn main() {
             add_sample_folder_dialog,
             read_audio_file_base64,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Depeche Studio Tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building Ghostnote")
+        .run(|app, event| {
+            // macOS hands a double-clicked file over as an event, not as an argument.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                for url in urls {
+                    if let Some(path) = url.to_file_path().ok().filter(|p| ghostnote_project::project_dir_for(p).is_ok()) {
+                        gitnative::request_open(app, path);
+                    }
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

@@ -262,6 +262,18 @@ pub fn project_save_folder_dialog(state: State<AppState>) -> Result<Option<Opene
     Ok(Some(OpenedProjectDto { project, dir: dir.to_string_lossy().into_owned(), is_repo: true, warnings: report.warnings }))
 }
 
+/// Loads the project in `dir` and makes it the open one.
+fn open_dir(state: &AppState, dir: PathBuf) -> Result<OpenedProjectDto, String> {
+    let (project, report) = gp::load(&dir).map_err(err)?;
+    // Projects saved before the `.gnote` file existed get one now, so they can be double-clicked.
+    // A read-only folder just goes without.
+    let _ = gp::ensure_launcher(&dir);
+    let is_repo = Repo::is_repo(&dir);
+    let mut daw = state.daw.lock().map_err(err)?;
+    install_project(state, &mut daw, project.clone(), Some(dir.clone()));
+    Ok(OpenedProjectDto { project, dir: dir.to_string_lossy().into_owned(), is_repo, warnings: report.warnings })
+}
+
 /// File > Open project folder.
 #[tauri::command]
 pub fn project_open_folder_dialog(state: State<AppState>) -> Result<Option<OpenedProjectDto>, String> {
@@ -269,11 +281,55 @@ pub fn project_open_folder_dialog(state: State<AppState>) -> Result<Option<Opene
     let Some(dir) = rfd::FileDialog::new().set_title("Open a Ghostnote project folder").pick_folder() else {
         return Ok(None);
     };
-    let (project, report) = gp::load(&dir).map_err(err)?;
-    let is_repo = Repo::is_repo(&dir);
-    let mut daw = state.daw.lock().map_err(err)?;
-    install_project(&state, &mut daw, project.clone(), Some(dir.clone()));
-    Ok(Some(OpenedProjectDto { project, dir: dir.to_string_lossy().into_owned(), is_repo, warnings: report.warnings }))
+    open_dir(&state, dir).map(Some)
+}
+
+/// File > Open project: pick a `.gnote` file (or a `ghostnote.toml`).
+#[tauri::command]
+pub fn project_open_file_dialog(state: State<AppState>) -> Result<Option<OpenedProjectDto>, String> {
+    require_git()?;
+    let Some(file) = rfd::FileDialog::new()
+        .set_title("Open a Ghostnote project")
+        .add_filter("Ghostnote project", &["gnote", "toml"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    open_dir(&state, gp::project_dir_for(&file).map_err(err)?).map(Some)
+}
+
+/// Opens whatever path the system handed over: a project folder, a `.gnote` file or `ghostnote.toml`.
+#[tauri::command]
+pub fn project_open_path(state: State<AppState>, path: String) -> Result<OpenedProjectDto, String> {
+    require_git()?;
+    open_dir(&state, gp::project_dir_for(Path::new(&path)).map_err(err)?)
+}
+
+/// The project the system asked Ghostnote to open (a double-clicked `.gnote` file), handed out once.
+#[tauri::command]
+pub fn project_pending_open(state: State<AppState>) -> Option<String> {
+    let mut pending = state.pending_open.lock().ok()?;
+    pending.take().map(|p| p.to_string_lossy().into_owned())
+}
+
+/// The first command-line argument that names a project: a `.gnote` file, a `ghostnote.toml`, or a
+/// project folder. `args[0]` is the program itself and is skipped.
+pub fn project_path_from_args(args: &[String]) -> Option<PathBuf> {
+    args.iter().skip(1).filter(|a| !a.starts_with('-')).map(PathBuf::from).find(|p| gp::project_dir_for(p).is_ok())
+}
+
+/// Remembers a project the system wants opened and tells the window, which then fetches it with
+/// `project_pending_open`. Used for a second launch and for macOS open events.
+pub fn request_open(app: &tauri::AppHandle, path: PathBuf) {
+    use tauri::{Emitter, Manager};
+    if let Ok(mut pending) = app.state::<AppState>().pending_open.lock() {
+        *pending = Some(path.clone());
+    }
+    let _ = app.emit("open-project", path.to_string_lossy().into_owned());
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
 }
 
 /// Ctrl+S: writes the project into its folder. Returns `None` when it has no folder yet, in which
@@ -465,4 +521,39 @@ pub fn project_resync_plugins(state: State<AppState>) -> Result<(), String> {
     let mut daw = state.daw.lock().map_err(err)?;
     daw.sync_all_channels_to_engine();
     Ok(())
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+
+    fn project() -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("ghostnote.toml"), "[project]\nname = \"x\"\n").unwrap();
+        std::fs::write(t.path().join("Song.gnote"), "format = 1\n").unwrap();
+        t
+    }
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_double_clicked_gnote_file_is_found_among_the_arguments() {
+        let t = project();
+        let file = t.path().join("Song.gnote").to_string_lossy().into_owned();
+        assert_eq!(project_path_from_args(&args(&["ghostnote.exe", &file])), Some(t.path().join("Song.gnote")));
+        // The program name is skipped, flags are ignored, and a folder works too.
+        let dir = t.path().to_string_lossy().into_owned();
+        assert_eq!(project_path_from_args(&args(&["ghostnote", "--verbose", &dir])), Some(t.path().to_path_buf()));
+    }
+
+    #[test]
+    fn arguments_that_are_not_projects_are_ignored() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::write(t.path().join("notes.txt"), "x").unwrap();
+        let other = t.path().join("notes.txt").to_string_lossy().into_owned();
+        assert_eq!(project_path_from_args(&args(&["ghostnote"])), None);
+        assert_eq!(project_path_from_args(&args(&["ghostnote", &other, "missing.gnote"])), None);
+    }
 }
