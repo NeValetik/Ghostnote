@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Plugin format (DSPF) documentation
+    url: https://github.com/TimurCravtov/Ghostnote/blob/main/docs/DSPF_SPEC.md
+    about: Read the plugin spec before reporting a plugin loading problem.

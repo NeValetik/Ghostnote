@@ -151,11 +151,10 @@ Then rescan plugins in the browser window and add **FM Bell** to the rack.
 
 ## Contributing
 
-Issues and pull requests are welcome. Use
-[conventional commits](https://www.conventionalcommits.org) (`feat:`, `fix:`, `style:`) for
-commit messages, and run the checks above before opening a pull request.
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks and
+commit conventions, and please follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-Dual-licensed under [MIT](https://opensource.org/license/mit) or
-[Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0), at your option.
+Dual-licensed under [MIT](LICENSE-MIT) or
+[Apache-2.0](LICENSE-APACHE), at your option.

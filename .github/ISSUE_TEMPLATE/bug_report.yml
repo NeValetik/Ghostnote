@@ -1,0 +1,74 @@
+name: Bug report
+description: Something in Ghostnote is broken or behaves unexpectedly.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please search the existing issues first.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      options:
+        - Channel Rack
+        - Piano Roll
+        - Playlist
+        - Mixer and effects
+        - Browser and samples
+        - Window layout (docking, floating)
+        - Audio engine or playback
+        - VST2 / VST3 plugins
+        - DSPF plugins
+        - Export (WAV / MP3)
+        - Saving or loading projects
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Ghostnote version
+      placeholder: "0.0.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version and audio device
+      placeholder: "Windows 11 23H2, Focusrite Scarlett 2i2"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, screenshots or a project file
+      description: Drag files in here. For crashes, run from a terminal and paste the output.
+      render: shell
