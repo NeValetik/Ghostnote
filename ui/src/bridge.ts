@@ -1006,9 +1006,8 @@ export const dawBridge = {
       const now = performance.now();
       const dt = (now - lastTime) / 1000;
       lastTime = now;
-      let pat = mockProject.patterns[mockProject.active_pattern] ?? mockProject.patterns[0];
-      let numSteps = patternLoopSteps(pat);
-      let localStep: number | null = null;
+      const activePat = mockProject.patterns[mockProject.active_pattern] ?? mockProject.patterns[0];
+      let numSteps = patternLoopSteps(activePat);
       if (mockSongMode) {
         numSteps = mockSongLength();
       }
@@ -1017,42 +1016,46 @@ export const dawBridge = {
         const stepsPerSec = (mockProject.bpm / 60) * 4;
         mockPlayhead = (mockPlayhead + dt * stepsPerSec) % numSteps;
         const curStep = Math.floor(mockPlayhead);
-        if (mockSongMode) {
-          // The clip under the playhead decides which pattern (and step) sounds.
-          const bar = mockPlayhead / 16;
-          const clip = mockProject.arrangement.find(
-            (c) => !c.muted && !mockProject.muted_tracks.includes(c.track) && bar >= c.bar && bar < c.bar + c.length_bars
-          );
-          if (clip) {
-            pat = mockProject.patterns[clip.pattern];
-            localStep = Math.floor((mockPlayhead - clip.bar * 16) % patternLoopSteps(pat));
-          }
-        } else {
-          localStep = curStep;
-        }
         if (curStep !== mockLastStep) {
           mockLastStep = curStep;
+          // What sounds on this step: the looping pattern, or, like the real engine, every
+          // audible clip under the playhead (clips on different tracks layer).
+          const plays: { pat: Pattern; local: number }[] = [];
+          if (mockSongMode) {
+            const bar = mockPlayhead / 16;
+            for (const c of mockProject.arrangement) {
+              if (c.muted || mockProject.muted_tracks.includes(c.track)) continue;
+              if (bar < c.bar || bar >= c.bar + c.length_bars) continue;
+              const pat = mockProject.patterns[c.pattern];
+              if (!pat) continue;
+              plays.push({ pat, local: Math.floor((mockPlayhead - c.bar * 16) % patternLoopSteps(pat)) });
+            }
+          } else if (activePat) {
+            plays.push({ pat: activePat, local: curStep });
+          }
           const stepSec = 60 / mockProject.bpm / 4;
           const anySolo = mockProject.channels.some((c) => c.solo);
-          for (const ch of mockProject.channels) {
-            if (ch.muted || (anySolo && !ch.solo) || localStep === null || !pat) continue;
-            const tr = pat.tracks.find((t) => t.channel_id === ch.id);
-            if (!tr) continue;
-            const cell = tr.steps[localStep];
-            if (cell?.active) {
-              auditionSynthPreview(ch.name, cell.note, { gain: ch.volume * cell.velocity });
-            }
-            // Piano-roll notes that start inside this step (sub-step starts are delayed).
-            for (const n of tr.notes) {
-              const off = n.start_step - localStep;
-              if (off < 0 || off >= 1) continue;
-              const play = () =>
-                auditionSynthPreview(ch.name, n.pitch, {
-                  gain: ch.volume * n.velocity,
-                  length: n.duration_steps * stepSec,
-                });
-              if (off === 0) play();
-              else window.setTimeout(play, off * stepSec * 1000);
+          for (const { pat, local } of plays) {
+            for (const ch of mockProject.channels) {
+              if (ch.muted || (anySolo && !ch.solo)) continue;
+              const tr = pat.tracks.find((t) => t.channel_id === ch.id);
+              if (!tr) continue;
+              const cell = tr.steps[local];
+              if (cell?.active) {
+                auditionSynthPreview(ch.name, cell.note, { gain: ch.volume * cell.velocity });
+              }
+              // Piano-roll notes that start inside this step (sub-step starts are delayed).
+              for (const n of tr.notes) {
+                const off = n.start_step - local;
+                if (off < 0 || off >= 1) continue;
+                const play = () =>
+                  auditionSynthPreview(ch.name, n.pitch, {
+                    gain: ch.volume * n.velocity,
+                    length: n.duration_steps * stepSec,
+                  });
+                if (off === 0) play();
+                else window.setTimeout(play, off * stepSec * 1000);
+              }
             }
           }
         }
