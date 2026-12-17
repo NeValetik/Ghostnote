@@ -9,6 +9,7 @@
 
 [![version](https://img.shields.io/badge/version-0.0.1-9b78fc?style=flat-square)](#status)
 [![platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-2d2d2d?style=flat-square)](#getting-started)
+[![plugins](https://img.shields.io/badge/plugins-VST3%20%C2%B7%20VST2%20%C2%B7%20DSPF-9b78fc?style=flat-square)](#plugin-compatibility)
 [![built with](https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Tauri%20%C2%B7%20React-2d2d2d?style=flat-square)](#architecture)
 [![license](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2d2d2d?style=flat-square)](#license)
 
@@ -69,8 +70,9 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
   (saw, square, triangle, sine, resonant filter, ADSR) and a sampler.
 - **Built-in effects.** A 7-band parametric equalizer with a live spectrum, a limiter and a
   master tone control.
-- **VST2 / VST3 hosting.** Plugins are scanned from `plugins/vst3`, `plugins/vst2` and your
-  system folders. Open-source synths such as Dexed and Surge XT can be fetched with one command.
+- **VST2 / VST3 hosting.** Load third-party instruments and effects. Plugins are scanned from
+  `plugins/vst3`, `plugins/vst2` and your system folders, and open-source ones such as Dexed and
+  Surge XT can be fetched with one command. See [Plugin compatibility](#plugin-compatibility).
 - **DSPF.** An open, C-ABI plugin format for instruments and effects, written in Rust or any
   language with C FFI. See [`docs/DSPF_SPEC.md`](docs/DSPF_SPEC.md).
 - **Sample packs.** Browse the packs in [`packs/`](packs) straight from the browser window.
@@ -78,6 +80,32 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
 **Projects**
 
 - Save and load human-readable `.dsp` (JSON) projects.
+
+## Plugin compatibility
+
+Ghostnote hosts third-party **VST3** and **VST2** plugins next to its built-in instruments and
+effects and the open **DSPF** format.
+
+| Format | As an instrument | As a mixer effect | The plugin's own window |
+| --- | :---: | :---: | :---: |
+| VST3 | yes | yes | Windows |
+| VST2 | yes | yes | Windows |
+| DSPF | yes | yes | parameter panel |
+
+- **Instruments** take MIDI notes from the step sequencer, the piano roll and your computer keyboard,
+  and appear in the Channel Rack like any built-in instrument.
+- **Effects** go into any of the 8 slots on each of the 14 mixer inserts, with drag-and-drop
+  ordering and bypass.
+- **Parameters.** Up to 256 parameters per plugin are exposed for automation-style control from the UI.
+- **Discovery.** Plugins are found in `plugins/vst3`, `plugins/vst2` and the system plugin folders.
+  Use the rescan button in the browser panel after installing one.
+- **Ready-made plugins.** `npm run fetch-plugins` downloads open-source ones: Dexed, Surge XT,
+  Surge XT Effects, Monique, JC303, String Machine, Airwindows Consolidated and the Dragonfly
+  reverbs. Those downloads are Windows x64 builds, and the binaries are never committed.
+- **Platforms.** The plugin's own editor window is only implemented on Windows so far. The VST
+  hosting code also covers macOS and Linux, but there you work through the plugin's parameters.
+- **Not supported yet:** AU, CLAP and AAX. The [browser demo](https://timurcravtov.github.io/Ghostnote/)
+  has no plugin hosting.
 
 ## Git-native projects (planned)
 
