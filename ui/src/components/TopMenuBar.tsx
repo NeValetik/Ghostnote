@@ -86,6 +86,7 @@ interface TopMenuBarProps {
   onSaveProject: () => void;
   /** Desktop app: project folders under Git. Absent in the browser demo. */
   onNewProjectFolder?: () => void;
+  onOpenProjectFile?: () => void;
   onOpenProjectFolder?: () => void;
   onSaveToFolder?: () => void;
   onSaveAsProjectFolder?: () => void;
@@ -145,6 +146,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onExportMidi,
   onSaveProject,
   onNewProjectFolder,
+  onOpenProjectFile,
   onOpenProjectFolder,
   onSaveToFolder,
   onSaveAsProjectFolder,
@@ -295,6 +297,10 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               <>
                 <button onClick={run(onNewProjectFolder)}>
                   <span>New project folder…</span>
+                </button>
+                <button onClick={run(onOpenProjectFile ?? (() => {}))}>
+                  <span>Open project…</span>
+                  <span className="menu-meta">.gnote</span>
                 </button>
                 <button onClick={run(onOpenProjectFolder ?? (() => {}))}>
                   <span>Open project folder…</span>

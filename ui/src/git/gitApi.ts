@@ -74,6 +74,14 @@ export const gitApi = {
 
   newProjectFolder: () => invoke<OpenedProject | null>("project_new_folder_dialog"),
   openProjectFolder: () => invoke<OpenedProject | null>("project_open_folder_dialog"),
+  /** Pick a `.gnote` file. */
+  openProjectFile: () => invoke<OpenedProject | null>("project_open_file_dialog"),
+  /** A project folder, `.gnote` file or `ghostnote.toml` the system handed over. */
+  openPath: (path: string) => invoke<OpenedProject>("project_open_path", { path }),
+  /** The project a double-click asked for, handed out once; null when there is none. */
+  pendingOpen: () => invoke<string | null>("project_pending_open"),
+  /** Fires when the system asks the running app to open a project (a second double-click). */
+  onOpenRequest: (fn: () => void): Promise<UnlistenFn> => listen("open-project", () => fn()),
   saveAsProjectFolder: () => invoke<OpenedProject | null>("project_save_folder_dialog"),
   /** Writes the project into its folder; `null` means it has no folder yet. */
   save: () => invoke<string | null>("project_save"),

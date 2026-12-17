@@ -386,6 +386,8 @@ export const App: React.FC = () => {
 
   const handleNewProjectFolder = () =>
     void gitApi.newProjectFolder().then((o) => o && applyOpened(o, "Created"), reportError);
+  const handleOpenProjectFile = () =>
+    void gitApi.openProjectFile().then((o) => o && applyOpened(o, "Opened"), reportError);
   const handleOpenProjectFolder = () =>
     void gitApi.openProjectFolder().then((o) => o && applyOpened(o, "Opened"), reportError);
   const handleSaveAsProjectFolder = () =>
@@ -418,6 +420,32 @@ export const App: React.FC = () => {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, []);
+
+  // Double-clicking a .gnote file starts Ghostnote with that project (or, if it is already running,
+  // asks it to open it). Wait for Git, which opening a project needs.
+  const openHandlersRef = useRef({ applyOpened, reportError });
+  openHandlersRef.current = { applyOpened, reportError };
+  const gitReady = isTauri && git.check?.installed === true && git.check.meets_minimum;
+  useEffect(() => {
+    if (!gitReady) return;
+    const openPending = () =>
+      void gitApi.pendingOpen().then((path) => {
+        if (!path) return;
+        const { applyOpened: apply, reportError: report } = openHandlersRef.current;
+        gitApi.openPath(path).then((o) => apply(o, "Opened"), report);
+      });
+    openPending();
+    let off: (() => void) | undefined;
+    let dead = false;
+    void gitApi.onOpenRequest(openPending).then((u) => {
+      if (dead) u();
+      else off = u;
+    });
+    return () => {
+      dead = true;
+      off?.();
+    };
+  }, [gitReady]);
 
   // After Source Control rewrote files (discard, switch branch, restore), pick up the project from disk.
   useEffect(() => {
@@ -1145,6 +1173,7 @@ export const App: React.FC = () => {
         }
         onSaveProject={() => void dawBridge.saveProjectDialog()}
         onNewProjectFolder={isTauri ? handleNewProjectFolder : undefined}
+        onOpenProjectFile={isTauri ? handleOpenProjectFile : undefined}
         onOpenProjectFolder={isTauri ? handleOpenProjectFolder : undefined}
         onSaveToFolder={isTauri ? () => void handleSaveToFolder() : undefined}
         onSaveAsProjectFolder={isTauri ? handleSaveAsProjectFolder : undefined}
