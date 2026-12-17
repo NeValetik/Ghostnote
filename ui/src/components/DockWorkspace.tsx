@@ -115,7 +115,7 @@ const HeaderActions: React.FC<IDockviewHeaderActionsProps> = ({ group, container
 
 const COMPONENTS = { panel: PanelBody };
 const TAB_COMPONENTS = { tab: PanelTab };
-const THEME = { name: "ghostnote", className: "dockview-theme-ghostnote", gap: 6 };
+const THEME = { name: "ghostnote", className: "dockview-theme-ghostnote", gap: 3 };
 
 function addPanel(
   api: DockviewApi,

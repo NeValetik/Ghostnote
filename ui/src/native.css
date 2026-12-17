@@ -1,0 +1,456 @@
+/*
+ * Ghostnote - native desktop look.
+ *
+ * Loaded after styles.css (see main.tsx) and only overrides it: squarer corners, no entrance
+ * animations, no blur, near-instant hover transitions, dense menus with a solid selection bar.
+ * To go back to the softer look, remove the `import "./native.css"` line in main.tsx.
+ */
+
+/* Faster, calmer motion. */
+:root {
+--fast: 50ms;
+  --med: 90ms;
+  --slow: 140ms;
+}
+
+/* Component radii, animations and blur, tightened wherever styles.css sets them. */
+.loading-screen img {
+  border-radius: 6px;
+}
+
+.view-switch {
+  border-radius: 5px;
+}
+
+.view-switch-pill {
+  border-radius: 4px;
+}
+
+.view-switch button {
+  border-radius: 4px;
+}
+
+.tb-logo {
+  border-radius: 4px;
+}
+
+.tb-center {
+  border-radius: 6px;
+}
+
+.tr-btn {
+  border-radius: 4px;
+}
+
+.tr-readout {
+  border-radius: 4px;
+}
+
+.tr-scope {
+  border-radius: 4px;
+}
+
+.dropdown, .context-menu {
+  backdrop-filter: none;
+  border-radius: 5px;
+  animation: none;
+}
+
+.dropdown button, .context-menu button {
+  border-radius: 4px;
+}
+
+.workspace-mixer-area {
+  animation: none;
+}
+
+.pane {
+  animation: none;
+}
+
+.pane-sub {
+  animation: none;
+}
+
+.seg {
+  border-radius: 4px;
+}
+
+.seg button {
+  border-radius: 3px;
+}
+
+.pattern-name {
+  animation: none;
+}
+
+.browser {
+  animation: none;
+}
+
+.browser-search input {
+  border-radius: 4px;
+}
+
+.browser-section-head {
+  border-radius: 4px;
+}
+
+.browser-section-body {
+  animation: none;
+}
+
+.browser-folder, .browser-item {
+  border-radius: 4px;
+}
+
+.item-add-btn {
+  border-radius: 3px;
+}
+
+.browser-wave {
+  border-radius: 4px;
+}
+
+.wave-meta-name {
+  animation: none;
+}
+
+.rack-row {
+  border-radius: 4px;
+  animation: none;
+}
+
+.rack-track-num {
+  border-radius: 3px;
+}
+
+.channel-pill {
+  border-radius: 4px;
+}
+
+.mini-piano-strip {
+  border-radius: 3px;
+}
+
+.rack-plus-btn {
+  border-radius: 4px;
+}
+
+.picker-item {
+  border-radius: 4px;
+}
+
+.picker-shadow, .pl-clip-shadow {
+  animation: none;
+}
+
+.edit-tools {
+  border-radius: 4px;
+}
+
+.pl-ghost {
+  border-radius: 4px;
+  animation: none;
+}
+
+.pl-clip {
+  border-radius: 4px;
+  animation: none;
+}
+
+.tb-select {
+  border-radius: 4px;
+}
+
+.edit-sel-count {
+  border-radius: 5px;
+  animation: none;
+}
+
+.mixer-strip {
+  border-radius: 4px;
+}
+
+.strip-name {
+  border-radius: 3px;
+}
+
+.mixer-fx-rack {
+  border-radius: 4px;
+}
+
+.fx-head span:last-child {
+  animation: none;
+}
+
+.fx-slot-row {
+  border-radius: 4px;
+}
+
+.fx-param-panel {
+  border-radius: 4px;
+}
+
+.mixer-eq-box {
+  border-radius: 4px;
+}
+
+.device-rack {
+  animation: none;
+}
+
+.device-rack-title {
+  animation: none;
+}
+
+.open-vst-ui-btn {
+  border-radius: 3px;
+}
+
+.device-param-search {
+  border-radius: 4px;
+}
+
+.device-knob-cell {
+  animation: none;
+}
+
+.status-hint {
+  animation: none;
+}
+
+.dnd-ghost {
+  border-radius: 4px;
+  backdrop-filter: none;
+}
+
+.rack-drop-row {
+  border-radius: 4px;
+}
+
+.plugin-icon {
+  border-radius: 3px;
+}
+
+.editor-tab {
+  border-radius: 4px 4px 0 0;
+  animation: none;
+}
+
+.editor-tab.active::after {
+  animation: none;
+}
+
+.rack-roll-btn {
+  border-radius: 3px;
+}
+
+.modal-backdrop {
+  backdrop-filter: none;
+  animation: none;
+}
+
+.modal {
+  border-radius: 6px;
+  animation: none;
+}
+
+.btn-primary, .btn-secondary {
+  border-radius: 4px;
+}
+
+.export-summary {
+  border-radius: 4px;
+}
+
+.export-error {
+  border-radius: 4px;
+}
+
+.export-choice {
+  border-radius: 4px;
+}
+
+.audio-out-btn {
+  border-radius: 3px;
+}
+
+.audio-out-menu {
+  backdrop-filter: none;
+  border-radius: 5px;
+  animation: none;
+}
+
+.audio-out-menu button {
+  border-radius: 4px;
+}
+
+.deq-window {
+  border-radius: 5px;
+  animation: none;
+}
+
+.deq-titlebar {
+  border-radius: 5px 5px 0 0;
+}
+
+.deq-hdr-btn {
+  border-radius: 3px;
+}
+
+.deq-main-col {
+  border-radius: 4px;
+}
+
+.deq-graph-wrap {
+  border-radius: 4px;
+}
+
+.deq-band-col {
+  border-radius: 4px;
+}
+
+.deq-footer {
+  border-radius: 0 0 5px 5px;
+}
+
+.dock-action {
+  border-radius: 3px;
+}
+
+.sc-icon {
+  border-radius: 3px;
+}
+
+.sc-menu > button {
+  border-radius: 3px;
+}
+
+.sc-menu-new input {
+  border-radius: 3px;
+}
+
+.sc-menu-new button {
+  border-radius: 3px;
+}
+
+.sc-count {
+  border-radius: 5px;
+}
+
+.gitreq {
+  border-radius: 4px;
+}
+
+.sc-error {
+  border-radius: 4px;
+}
+
+/* ==========================================================================
+   NATIVE — desktop-app conventions: squarer corners, flat docked panes,
+   dense instant menus with a solid selection bar, no entrance animations.
+   ========================================================================== */
+:root {
+  --radius: 4px;
+  --radius-sm: 3px;
+  --panel-shadow: none;
+}
+
+.pane,
+.workspace-mixer-area {
+  animation: none;
+}
+
+/* Menus: dense rows, native text size, appear instantly. */
+.dropdown,
+.context-menu {
+  width: max-content;
+  min-width: 220px;
+  max-width: 360px;
+  padding: 4px;
+  background: #262626;
+  backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.5),
+    0 0 0 0.5px rgba(0, 0, 0, 0.6);
+  animation: none;
+}
+
+.dropdown button,
+.context-menu button {
+  height: 24px;
+  padding: 0 10px;
+  gap: 24px;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  transition: none;
+}
+
+.dropdown button:hover,
+.context-menu button:hover,
+.dropdown button:focus-visible,
+.context-menu button:focus-visible {
+  background: #5a4fa6;
+  color: #fff;
+  outline: none;
+}
+
+.dropdown button:disabled,
+.context-menu button:disabled {
+  color: var(--text-dim);
+  background: transparent;
+}
+
+.dropdown button:hover .menu-meta,
+.context-menu button:hover .menu-meta {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+/* Shortcuts and hints read as plain dim text, not code. */
+.menu-meta {
+  font-family: inherit;
+  font-size: 11.5px;
+  letter-spacing: 0;
+  color: var(--text-dim);
+}
+
+.menu-sep {
+  margin: 4px -4px;
+}
+
+.menu-group-lbl,
+.menu-label {
+  padding: 4px 10px 2px;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+.auto-context-title {
+  margin: -1px -1px 3px;
+  padding: 5px 11px 6px;
+}
+
+/* The menu bar: flat text items, a plain highlight when open. */
+.tb-menu-btn {
+  border-radius: 4px;
+  padding: 4px 9px;
+  font-size: 12px;
+  transition: none;
+}
+
+.tb-menu-btn:hover,
+.tb-menu-btn.open {
+  background: var(--bg-3);
+}
+
+.tb-center {
+  border-radius: 6px;
+}
+
+.dockview-theme-ghostnote .dv-tab {
+  border-radius: 0;
+}
