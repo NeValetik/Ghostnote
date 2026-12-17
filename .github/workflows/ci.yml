@@ -2,7 +2,7 @@ name: CI
 
 # Runs on every push to main and every pull request.
 #   ui       type-check (tsc -b) and build the interface
-#   project  project folders and the Git integration. These tests run the real `git`,
+#   project  .gnote project files and their built-in version history,
 #            so they run on all three desktop systems.
 #   engine   the audio engine (rendering, stems, MIDI, loudness) and the `ghostnote`
 #            command-line tool, which the tests run as a real process.
