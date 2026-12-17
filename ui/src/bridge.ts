@@ -609,8 +609,12 @@ const MOCK_DISCOVERED_VST: PluginDescriptor[] = [
   },
 ];
 
-function makeSteps(activeIndices: number[], velMap?: Record<number, number>): { active: boolean; velocity: number; note: number }[] {
-  return Array.from({ length: 16 }, (_, i) => ({
+function makeSteps(
+  activeIndices: number[],
+  velMap?: Record<number, number>,
+  length = 16
+): { active: boolean; velocity: number; note: number }[] {
+  return Array.from({ length }, (_, i) => ({
     active: activeIndices.includes(i),
     velocity: velMap?.[i] ?? 0.85,
     note: 60,
@@ -649,8 +653,8 @@ function freeMixerTrack(p: Project): number | null {
 function makeStarterMockProject(): Project {
   const demo = buildDemoSong();
   return normalizeMockProject({
-    name: "Untitled Beat",
-    bpm: 122,
+    name: "Midnight Ghost",
+    bpm: 124,
     swing: 0,
     master_volume: 0.85,
     metronome: false,
@@ -658,14 +662,7 @@ function makeStarterMockProject(): Project {
     next_channel_id: 11,
     next_note_id: demo.nextNoteId,
     mixer: [],
-    // intro, groove, chorus, breakdown, chorus again (pattern indexes are into `patterns`)
-    arrangement: [
-      { id: 1, track: 0, bar: 0, pattern: 1, length_bars: 2, muted: false },
-      { id: 2, track: 1, bar: 2, pattern: 0, length_bars: 2, muted: false },
-      { id: 3, track: 2, bar: 4, pattern: 2, length_bars: 2, muted: false },
-      { id: 4, track: 3, bar: 6, pattern: 3, length_bars: 2, muted: false },
-      { id: 5, track: 2, bar: 8, pattern: 2, length_bars: 2, muted: false },
-    ],
+    arrangement: demo.arrangement,
     muted_tracks: [],
     channels: [
       {
@@ -806,10 +803,23 @@ function makeStarterMockProject(): Project {
 }
 
 /**
- * A small A-minor house sketch for the browser demo: Am - F - G - Am bass line, pad chords,
- * a pluck arpeggio, and four patterns that make a short song (intro, groove, chorus, breakdown).
+ * The browser demo song: "Midnight Ghost", A-minor melodic house at 124 BPM (Am - F - C - G).
+ * Patterns are split by role (drums, bass, chords, arp, lead) so the playlist can layer them
+ * on separate tracks like a real arrangement: intro, verse, build, drop, breakdown, drop, outro.
  */
-function buildDemoSong(): { patterns: Pattern[]; nextNoteId: number } {
+const DEMO_PATTERN = {
+  mainLoop: 0,
+  drums: 1,
+  drumsLite: 2,
+  drumsBuild: 3,
+  drumsDrop: 4,
+  bass: 5,
+  chords: 6,
+  arp: 7,
+  lead: 8,
+} as const;
+
+function buildDemoSong(): { patterns: Pattern[]; arrangement: ArrangementClip[]; nextNoteId: number } {
   let nid = 1;
   type NoteSpec = [pitch: number, start: number, dur: number, vel: number];
   const notes = (specs: NoteSpec[]) =>
@@ -820,89 +830,136 @@ function buildDemoSong(): { patterns: Pattern[]; nextNoteId: number } {
       duration_steps,
       velocity,
     }));
-  const none = () => makeSteps([]);
-
-  const bass: NoteSpec[] = [
-    [45, 0, 1.5, 0.9], [45, 2, 1.0, 0.78], [48, 4, 1.5, 0.85], [45, 6, 1.5, 0.82],
-    [41, 8, 1.5, 0.9], [41, 10, 1.0, 0.75], [43, 12, 1.5, 0.88], [45, 14, 1.5, 0.82],
-  ];
-  const lead: NoteSpec[] = [
-    [69, 0, 2.0, 0.75], [72, 3, 1.5, 0.72], [76, 6, 2.0, 0.8], [74, 10, 2.0, 0.74], [72, 13, 2.5, 0.78],
-  ];
-  const padChords: NoteSpec[] = [
-    [57, 0, 8, 0.6], [60, 0, 8, 0.6], [64, 0, 8, 0.6], // Am
-    [53, 8, 8, 0.6], [57, 8, 8, 0.6], [60, 8, 8, 0.6], // F
-  ];
-  const pluck: NoteSpec[] = [
-    [69, 0, 1, 0.75], [72, 2, 1, 0.65], [76, 4, 1, 0.7], [72, 6, 1, 0.6],
-    [65, 8, 1, 0.75], [69, 10, 1, 0.65], [72, 12, 1, 0.7], [69, 14, 1, 0.6],
-  ];
-  const hatAccents = { 0: 0.55, 2: 0.95, 4: 0.55, 6: 0.95, 8: 0.55, 10: 0.95, 12: 0.55, 14: 0.95, 15: 0.5 };
-  const hatsAll = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-  const hats16 = { ...Object.fromEntries(hatsAll.map((i) => [i, i % 2 ? 0.4 : 0.75])) };
-
-  const track = (channel_id: number, steps = none(), n: NoteSpec[] = []) => ({
+  const track = (channel_id: number, steps: ReturnType<typeof makeSteps>, n: NoteSpec[] = []) => ({
     channel_id,
     steps,
     notes: notes(n),
   });
+  const none = (len = 16) => makeSteps([], undefined, len);
+  const all16 = Array.from({ length: 16 }, (_, i) => i);
+  const sixteenths = Object.fromEntries(all16.map((i) => [i, i % 4 === 0 ? 0.8 : i % 2 ? 0.38 : 0.62]));
+  const offbeats = [2, 6, 10, 14];
 
-  // Pattern 1: the main groove, what you hear first.
-  const groove: Pattern = {
-    name: "Groove",
+  // Chord progression, 8 steps each: Am, F, C, G. Roots for the bass line.
+  const chords = [
+    [57, 60, 64],
+    [53, 57, 60],
+    [55, 60, 64],
+    [55, 59, 62],
+  ];
+  const roots = [45, 41, 48, 43];
+
+  const padNotes: NoteSpec[] = chords.flatMap((c, i) => c.map((p) => [p, i * 8, 8, 0.55] as NoteSpec));
+  const bassNotes: NoteSpec[] = roots.flatMap((r, i): NoteSpec[] => [
+    [r, i * 8, 1.5, 0.92],
+    [r, i * 8 + 2, 0.75, 0.7],
+    [r + 12, i * 8 + 3, 0.5, 0.62],
+    [r, i * 8 + 6, 1.0, 0.82],
+  ]);
+  const arpVel = [0.78, 0.6, 0.7, 0.6];
+  const arpNotes: NoteSpec[] = chords.flatMap((c, i): NoteSpec[] =>
+    [c[0], c[1], c[2], c[1]].map((p, k) => [p + 12, i * 8 + k * 2, 1, arpVel[k]] as NoteSpec)
+  );
+  const leadNotes: NoteSpec[] = [
+    [76, 0, 2, 0.82], [72, 3, 1, 0.7], [74, 5, 1.5, 0.76], // Am
+    [72, 8, 2, 0.8], [69, 11, 1, 0.7], [72, 13, 1.5, 0.76], // F
+    [76, 16, 2, 0.86], [79, 19, 1, 0.76], [76, 21, 1, 0.7], [74, 23, 1, 0.7], // C
+    [74, 24, 2, 0.8], [71, 27, 1.5, 0.7], [67, 29, 3, 0.82], // G
+  ];
+
+  // Drum parts (one bar) as reusable track lists.
+  const drumsVerse = () => [
+    track(1, makeSteps([0, 4, 8, 12])),
+    track(2, makeSteps([4, 12])),
+    track(3, makeSteps([0, 2, 4, 6, 8, 10, 12, 14, 15], { 0: 0.55, 2: 0.95, 4: 0.55, 6: 0.95, 8: 0.55, 10: 0.95, 12: 0.55, 14: 0.95, 15: 0.5 })),
+    track(4, makeSteps([12])),
+    track(7, makeSteps([6, 14], { 6: 0.75, 14: 0.85 })),
+    track(8, makeSteps([3, 11], { 3: 0.55, 11: 0.45 })),
+  ];
+  const drumsLite = () => [
+    track(1, makeSteps([0, 4, 8, 12], { 0: 0.8, 4: 0.8, 8: 0.8, 12: 0.8 })),
+    track(3, makeSteps(offbeats, { 2: 0.6, 6: 0.6, 10: 0.6, 14: 0.7 })),
+    track(7, makeSteps([14], { 14: 0.7 })),
+  ];
+  const drumsBuild = () => [
+    track(1, makeSteps([0, 4, 8, 12])),
+    track(2, makeSteps([8, 10, 12, 13, 14, 15], { 8: 0.4, 10: 0.5, 12: 0.65, 13: 0.75, 14: 0.9, 15: 1 })),
+    track(3, makeSteps(all16, sixteenths)),
+    track(4, makeSteps([15], { 15: 0.9 })),
+  ];
+  const drumsDrop = () => [
+    track(1, makeSteps([0, 4, 8, 12])),
+    track(2, makeSteps([4, 12])),
+    track(3, makeSteps(all16, sixteenths)),
+    track(4, makeSteps([4, 12], { 4: 0.85, 12: 0.95 })),
+    track(7, makeSteps(offbeats, { 2: 0.7, 6: 0.8, 10: 0.7, 14: 0.9 })),
+    track(8, makeSteps([3, 7, 11, 15], { 3: 0.55, 7: 0.4, 11: 0.5, 15: 0.4 })),
+  ];
+
+  // Pattern 1: everything at once (one bar, Am to F), so Play sounds great right away in
+  // pattern mode. The full Am - F - C - G progression plays in the arrangement.
+  const bar1 = (specs: NoteSpec[]) => specs.filter(([, start]) => start < 16);
+  const mainLoop: Pattern = {
+    name: "Main Loop",
     num_steps: 16,
     tracks: [
       track(1, makeSteps([0, 4, 8, 12])),
       track(2, makeSteps([4, 12])),
-      track(3, makeSteps([0, 2, 4, 6, 8, 10, 12, 14, 15], hatAccents)),
-      track(4, makeSteps([12])),
-      track(5, none(), bass),
-      track(6, none(), lead),
-      track(7, makeSteps([6, 14], { 6: 0.75, 14: 0.85 })),
-      track(8, makeSteps([3, 11], { 3: 0.55, 11: 0.45 })),
-      track(9, none(), padChords),
-    ],
-  };
-  // Pattern 2: intro, no bass/lead/snare.
-  const intro: Pattern = {
-    name: "Intro",
-    num_steps: 16,
-    tracks: [
-      track(1, makeSteps([0, 4, 8, 12])),
-      track(3, makeSteps([2, 6, 10, 14], { 2: 0.6, 6: 0.6, 10: 0.6, 14: 0.7 })),
-      track(7, makeSteps([14], { 14: 0.7 })),
-      track(9, none(), padChords),
-      track(10, none(), pluck.slice(0, 4)),
-    ],
-  };
-  // Pattern 3: chorus, everything plus the pluck arpeggio and 16th hats.
-  const chorus: Pattern = {
-    name: "Chorus",
-    num_steps: 16,
-    tracks: [
-      track(1, makeSteps([0, 4, 8, 12])),
-      track(2, makeSteps([4, 12])),
-      track(3, makeSteps(hatsAll, hats16)),
-      track(4, makeSteps([4, 12])),
-      track(5, none(), bass),
-      track(6, none(), lead.map(([p, s, d, v]) => [p + 12, s, d, v] as NoteSpec)),
-      track(7, makeSteps([6, 14], { 6: 0.8, 14: 0.9 })),
+      track(3, makeSteps(all16, sixteenths)),
+      track(4, makeSteps([4, 12], { 4: 0.85, 12: 0.95 })),
+      track(5, none(), bar1(bassNotes)),
+      track(6, none(), bar1(leadNotes)),
+      track(7, makeSteps(offbeats, { 2: 0.7, 6: 0.8, 10: 0.7, 14: 0.9 })),
       track(8, makeSteps([3, 7, 11, 15], { 3: 0.55, 7: 0.4, 11: 0.5, 15: 0.4 })),
-      track(9, none(), padChords),
-      track(10, none(), pluck),
+      track(9, none(), bar1(padNotes)),
+      track(10, none(), bar1(arpNotes)),
     ],
   };
-  // Pattern 4: breakdown, no drums.
-  const breakdown: Pattern = {
-    name: "Breakdown",
-    num_steps: 16,
-    tracks: [
-      track(5, none(), bass.filter((_, i) => i % 2 === 0)),
-      track(9, none(), padChords),
-      track(10, none(), pluck),
-    ],
-  };
-  return { patterns: [groove, intro, chorus, breakdown], nextNoteId: nid };
+  const patterns: Pattern[] = [
+    mainLoop,
+    { name: "Drums", num_steps: 16, tracks: drumsVerse() },
+    { name: "Drums Lite", num_steps: 16, tracks: drumsLite() },
+    { name: "Drums Build", num_steps: 16, tracks: drumsBuild() },
+    { name: "Drums Drop", num_steps: 16, tracks: drumsDrop() },
+    { name: "Bass", num_steps: 32, tracks: [track(5, none(32), bassNotes)] },
+    { name: "Chords", num_steps: 32, tracks: [track(9, none(32), padNotes)] },
+    { name: "Arp", num_steps: 32, tracks: [track(10, none(32), arpNotes)] },
+    { name: "Lead", num_steps: 32, tracks: [track(6, none(32), leadNotes)] },
+  ];
+
+  // Arrangement, 36 bars: one playlist track per role so the parts layer.
+  const P = DEMO_PATTERN;
+  let cid = 1;
+  const clip = (track: number, bar: number, pattern: number, length_bars: number): ArrangementClip => ({
+    id: cid++,
+    track,
+    bar,
+    pattern,
+    length_bars,
+    muted: false,
+  });
+  const arrangement: ArrangementClip[] = [
+    // Track 1, drums: intro, verse, build, drop, breakdown (none), riser, drop 2, outro
+    clip(0, 0, P.drumsLite, 4),
+    clip(0, 4, P.drums, 7),
+    clip(0, 11, P.drumsBuild, 1),
+    clip(0, 12, P.drumsDrop, 8),
+    clip(0, 23, P.drumsBuild, 1),
+    clip(0, 24, P.drumsDrop, 8),
+    clip(0, 32, P.drumsLite, 4),
+    // Track 2, bass: out for the first four bars and the breakdown
+    clip(1, 4, P.bass, 16),
+    clip(1, 22, P.bass, 10),
+    // Track 3, chords: the whole song
+    clip(2, 0, P.chords, 36),
+    // Track 4, arp: teases in at bar 2, then rides along
+    clip(3, 2, P.arp, 2),
+    clip(3, 8, P.arp, 28),
+    // Track 5, lead: the hook, on both drops
+    clip(4, 12, P.lead, 8),
+    clip(4, 24, P.lead, 8),
+  ];
+  return { patterns, arrangement, nextNoteId: nid };
 }
 
 let mockProject = makeStarterMockProject();
