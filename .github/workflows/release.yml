@@ -1,0 +1,163 @@
+name: Release
+
+# Builds the desktop installers and publishes a GitHub release.
+#
+# Starts when a v* tag is pushed (git tag v0.1.0 && git push origin v0.1.0), or from
+# tag-release.yml after a release PR is merged, or by hand with an existing tag.
+# The release is created as a draft, every installer is attached, and it is published only
+# once all builds succeeded. The installers are not code-signed yet, so Windows SmartScreen
+# and macOS Gatekeeper will warn on first launch.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release, e.g. v0.1.0"
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the tag matches the version in the repository
+        id: meta
+        run: |
+          set -euo pipefail
+          node scripts/bump-version.mjs --check "$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          case "$TAG" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
+
+      - name: Create the draft release (once)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate \
+            --jq ".[] | select(.tag_name == \"${TAG}\") | .id" | head -n1)"
+          if [ -n "$existing" ]; then
+            echo "Release for ${TAG} already exists (id ${existing}), reusing it."
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="$TAG" -f name="Ghostnote ${TAG}" \
+              -F draft=true -F prerelease="$PRERELEASE" -F generate_release_notes=true >/dev/null
+          fi
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-22.04
+            args: ""
+            rust_targets: ""
+          - name: macOS Apple Silicon
+            os: macos-latest
+            args: "--target aarch64-apple-darwin"
+            rust_targets: aarch64-apple-darwin
+          - name: macOS Intel
+            os: macos-latest
+            args: "--target x86_64-apple-darwin"
+            rust_targets: x86_64-apple-darwin
+          - name: Windows x64
+            os: windows-latest
+            args: ""
+            rust_targets: ""
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev libasound2-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      - name: Install UI dependencies
+        working-directory: ui
+        run: npm ci
+
+      - name: Build the installers
+        working-directory: ui
+        shell: bash
+        run: npm run tauri:build -- ${{ matrix.args }}
+
+      - name: Attach the installers to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files=()
+          while IFS= read -r f; do files+=("$f"); done < <(
+            find target -path '*/release/bundle/*' -type f \
+              \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' \
+                 -o -name '*.msi' -o -name '*-setup.exe' \) | sort
+          )
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No installers were produced"
+            exit 1
+          fi
+          printf 'Uploading:\n'; printf '  %s\n' "${files[@]}"
+          gh release upload "$TAG" "${files[@]}" --clobber
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          id="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate \
+            --jq ".[] | select(.tag_name == \"${TAG}\") | .id" | head -n1)"
+          [ -n "$id" ] || { echo "::error::No release found for ${TAG}"; exit 1; }
+          if [ "$PRERELEASE" = "true" ]; then latest=false; else latest=true; fi
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${id}" \
+            -F draft=false -F prerelease="$PRERELEASE" -f make_latest="$latest" >/dev/null
+          echo "Published ${TAG}"

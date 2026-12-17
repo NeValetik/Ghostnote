@@ -1,0 +1,46 @@
+name: Tag release
+
+# Step 2: when a release PR (branch release/vX.Y.Z) is merged, tag the merge commit and start
+# the release build.
+#
+# Tags pushed with the built-in GITHUB_TOKEN do not trigger other workflows, so this starts
+# release.yml explicitly with workflow_dispatch.
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  tag:
+    if: >-
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'release/v') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Tag the merge commit
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${HEAD_REF#release/}"                      # v1.2.3
+          node scripts/bump-version.mjs --check "$tag"    # files must say the same version
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" "$SHA" -m "Ghostnote ${tag}"
+          git push origin "refs/tags/${tag}"
+          gh workflow run release.yml --ref main -f tag="$tag"

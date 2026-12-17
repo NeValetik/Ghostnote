@@ -1,0 +1,94 @@
+name: Release PR
+
+# Step 1 of a release. Run it from the Actions tab: pick patch/minor/major (or type an exact
+# version). It bumps the version everywhere and opens a pull request with draft release notes.
+# Merging that PR tags the commit and builds the release (see tag-release.yml, release.yml).
+#
+# One-time setup: Settings -> Actions -> General -> Workflow permissions ->
+# "Allow GitHub Actions to create and approve pull requests".
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: "Exact version instead of a bump, e.g. 0.2.0 or 0.2.0-rc.1 (optional)"
+        type: string
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Bump the version
+        id: bump
+        env:
+          BUMP: ${{ inputs.bump }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          target="${VERSION:-$BUMP}"
+          node scripts/bump-version.mjs "$target"
+          node scripts/bump-version.mjs --check
+          echo "version=$(node scripts/bump-version.mjs --current)" >> "$GITHUB_OUTPUT"
+
+      - name: Make sure the tag is free
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null; then
+            echo "::error::Tag v${VERSION} already exists"
+            exit 1
+          fi
+
+      - name: Draft the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f tag_name="v${VERSION}" -f target_commitish=main --jq .body > "$RUNNER_TEMP/notes.md"
+          echo "Draft notes:"; cat "$RUNNER_TEMP/notes.md"
+
+      - name: Commit, push and open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          set -euo pipefail
+          branch="release/v${VERSION}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -A
+          git commit -m "chore(release): v${VERSION}"
+          git push origin "$branch"
+          {
+            echo "Bumps Ghostnote to **v${VERSION}**."
+            echo
+            echo "Merging this pull request tags the merge commit \`v${VERSION}\`, builds the installers for"
+            echo "Windows, macOS and Linux and publishes a GitHub release."
+            echo
+            echo "## Draft release notes"
+            echo
+            cat "$RUNNER_TEMP/notes.md"
+          } > "$RUNNER_TEMP/body.md"
+          gh pr create --base main --head "$branch" \
+            --title "chore(release): v${VERSION}" --body-file "$RUNNER_TEMP/body.md"
