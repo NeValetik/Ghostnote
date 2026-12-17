@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { Project } from "../types";
 
 /** What the desktop app says about the system's Git. */
@@ -36,6 +37,36 @@ export interface OpenedProject {
   warnings: string[];
 }
 
+/** A plugin the open project asks for, and how to get it if this machine lacks it. */
+export interface PluginNeed {
+  id: string;
+  name: string;
+  /** `vst3`, `vst2`, or null for built-in and DSPF plugins. */
+  kind: string | null;
+  status: "installed" | "downloadable" | "manual";
+  /** Where a download would come from: `registry`, `url` or `manual`. */
+  origin: string;
+  version: string | null;
+  /** A page about the plugin. Shown as text, never opened automatically. */
+  link: string | null;
+  /** Why it cannot be downloaded, or what differs from the project's lock file. */
+  note: string | null;
+}
+
+export interface PluginInstallResult {
+  id: string;
+  name: string;
+  ok: boolean;
+  path: string | null;
+  error: string | null;
+}
+
+export interface PluginProgress {
+  id: string;
+  downloaded: number;
+  total: number | null;
+}
+
 /** Calls into the desktop app. Only valid inside Tauri; the browser demo uses a simulation instead. */
 export const gitApi = {
   check: () => invoke<GitCheck>("git_check"),
@@ -47,6 +78,12 @@ export const gitApi = {
   /** Writes the project into its folder; `null` means it has no folder yet. */
   save: () => invoke<string | null>("project_save"),
   initGit: () => invoke<GitStatePayload>("project_init_git"),
+
+  pluginNeeds: () => invoke<PluginNeed[]>("project_plugin_needs"),
+  installPlugins: (ids: string[]) => invoke<PluginInstallResult[]>("project_install_plugins", { ids }),
+  resyncPlugins: () => invoke<void>("project_resync_plugins"),
+  onPluginProgress: (fn: (p: PluginProgress) => void): Promise<UnlistenFn> =>
+    listen<PluginProgress>("plugin-install-progress", (e) => fn(e.payload)),
 
   state: (sync: boolean) => invoke<GitStatePayload>("git_state", { sync }),
   stage: (path: string | null) => invoke<GitActionResult>("git_stage", { path }),

@@ -89,6 +89,8 @@ interface TopMenuBarProps {
   onOpenProjectFolder?: () => void;
   onSaveToFolder?: () => void;
   onSaveAsProjectFolder?: () => void;
+  /** Checks the open project folder for plugins this computer lacks. */
+  onCheckProjectPlugins?: () => void;
   /** Opens the export dialog with this format chosen. */
   onExport: (format: ExportFormat) => void;
   /** Song mode plays the arrangement; pattern mode loops the current pattern. */
@@ -146,6 +148,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onOpenProjectFolder,
   onSaveToFolder,
   onSaveAsProjectFolder,
+  onCheckProjectPlugins,
   onExport,
   songMode,
   onSetSongMode,
@@ -303,6 +306,11 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
                 <button onClick={run(onSaveAsProjectFolder ?? (() => {}))}>
                   <span>Save as project folder…</span>
                 </button>
+                {onCheckProjectPlugins && (
+                  <button onClick={run(onCheckProjectPlugins)}>
+                    <span>Project plugins…</span>
+                  </button>
+                )}
                 <div className="menu-sep" />
               </>
             )}

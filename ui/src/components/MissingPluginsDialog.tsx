@@ -1,0 +1,163 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Check, Copy, Download, X } from "lucide-react";
+import { gitApi, type PluginInstallResult, type PluginNeed, type PluginProgress } from "../git/gitApi";
+
+interface Props {
+  needs: PluginNeed[];
+  /** Called after downloads finished, so the app can rescan plugins and hand them to the engine. */
+  onInstalled: () => Promise<void>;
+  onClose: () => void;
+}
+
+const mb = (n: number) => `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`;
+
+/**
+ * Lists the plugins a project was made with that this computer does not have. Open-source ones
+ * can be downloaded (every download is checked against a pinned SHA-256); the rest say what to
+ * install yourself. The project keeps working either way: channels stay in place and start
+ * playing as soon as their plugin is there.
+ */
+export const MissingPluginsDialog: React.FC<Props> = ({ needs, onInstalled, onClose }) => {
+  const missing = useMemo(() => needs.filter((n) => n.status !== "installed"), [needs]);
+  const downloadable = missing.filter((n) => n.status === "downloadable");
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<Record<string, PluginProgress>>({});
+  const [results, setResults] = useState<Record<string, PluginInstallResult>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let dead = false;
+    void gitApi.onPluginProgress((p) => setProgress((cur) => ({ ...cur, [p.id]: p }))).then((u) => {
+      if (dead) u();
+      else off = u;
+    });
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && closeRef.current();
+    window.addEventListener("keydown", onKey);
+    return () => {
+      dead = true;
+      off?.();
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [busy]);
+
+  const remaining = missing.filter((n) => !results[n.id]?.ok);
+  const pending = downloadable.filter((n) => !results[n.id]?.ok);
+  const done = downloadable.length > 0 && pending.length === 0;
+
+  const download = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const out = await gitApi.installPlugins(pending.map((n) => n.id));
+      setResults((cur) => ({ ...cur, ...Object.fromEntries(out.map((r) => [r.id, r])) }));
+      if (out.some((r) => r.ok)) await onInstalled();
+    } catch (e) {
+      setError(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(text);
+      setTimeout(() => setCopied((c) => (c === text ? null : c)), 1500);
+    } catch {
+      /* the link is selectable text, too */
+    }
+  };
+
+  const statusOf = (n: PluginNeed): { text: string; tone: "ok" | "bad" | "dim" } => {
+    const r = results[n.id];
+    if (r?.ok) return { text: "Installed", tone: "ok" };
+    if (r && !r.ok) return { text: "Failed", tone: "bad" };
+    const p = progress[n.id];
+    if (busy && p) return { text: p.total ? `${Math.round((p.downloaded / p.total) * 100)}%` : mb(p.downloaded), tone: "dim" };
+    if (busy && n.status === "downloadable") return { text: "Waiting…", tone: "dim" };
+    return n.status === "downloadable" ? { text: "Can download", tone: "dim" } : { text: "Install yourself", tone: "dim" };
+  };
+
+  return (
+    <div className="gitreq-backdrop">
+      <div className="gitreq plugreq" role="dialog" aria-modal="true" aria-labelledby="plugreq-title">
+        <div className="gitreq-titlebar">
+          <span className="gitreq-titlebar-mark" aria-hidden="true" />
+          Ghostnote
+          <button className="plugreq-x" onClick={onClose} disabled={busy} aria-label="Close" title="Close">
+            <X size={13} />
+          </button>
+        </div>
+
+        <div className="gitreq-main">
+          <span className="gitreq-ico" aria-hidden="true">
+            <AlertTriangle size={26} strokeWidth={1.75} />
+          </span>
+          <div className="gitreq-content">
+            <h2 id="plugreq-title" className="gitreq-title">
+              {remaining.length === 0
+                ? "All plugins are installed"
+                : `This project needs ${remaining.length === 1 ? "a plugin" : `${remaining.length} plugins`} you do not have`}
+            </h2>
+            <p className="gitreq-text">
+              Channels that use them stay in the project and play as soon as the plugin is there.
+              {downloadable.length > 0 && " Downloads are checked against a pinned checksum before anything is installed."}
+            </p>
+
+            <ul className="plugreq-list">
+              {missing.map((n) => {
+                const st = statusOf(n);
+                const r = results[n.id];
+                // The row already names the plugin, so drop the "Name: " the backend puts in front.
+                const note = r && !r.ok ? r.error?.replace(`${n.name}: `, "") : n.note;
+                return (
+                  <li key={n.id} className="plugreq-row">
+                    <div className="plugreq-main">
+                      <span className="plugreq-name">{n.name}</span>
+                      <span className="plugreq-meta">
+                        {[n.kind?.toUpperCase(), n.version && `v${n.version}`].filter(Boolean).join(" · ") || n.id}
+                      </span>
+                    </div>
+                    <span className={`plugreq-status ${st.tone}`}>
+                      {st.tone === "ok" && <Check size={12} />}
+                      {st.text}
+                    </span>
+                    {note && <div className={`plugreq-note ${r && !r.ok ? "bad" : ""}`}>{note}</div>}
+                    {n.status === "manual" && n.link && (
+                      <div className="plugreq-link">
+                        <code>{n.link}</code>
+                        <button className="gitreq-copy" onClick={() => copy(n.link!)} title="Copy link" aria-label={`Copy link for ${n.name}`}>
+                          {copied === n.link ? <Check size={13} /> : <Copy size={13} />}
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {error && <div className="gitreq-error">{error}</div>}
+          </div>
+        </div>
+
+        <div className="gitreq-foot">
+          <span className="gitreq-hint">
+            {downloadable.length === 0 ? "Nothing here can be downloaded automatically." : "Plugins are saved in Ghostnote's plugins folder."}
+          </span>
+          <button className="gitreq-btn" onClick={onClose} disabled={busy}>
+            {done ? "Close" : "Not Now"}
+          </button>
+          {pending.length > 0 && (
+            <button className="gitreq-btn default" onClick={download} disabled={busy} autoFocus>
+              <Download size={12} />
+              {busy ? "Downloading…" : pending.length === 1 ? "Download" : `Download ${pending.length}`}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

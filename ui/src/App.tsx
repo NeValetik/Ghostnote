@@ -14,7 +14,8 @@ import { DockWorkspace } from "./components/DockWorkspace";
 import { SourceControlView } from "./components/SourceControlView";
 import { MetersView } from "./components/MetersView";
 import { GitRequiredDialog } from "./components/GitRequiredDialog";
-import { gitApi, type OpenedProject } from "./git/gitApi";
+import { MissingPluginsDialog } from "./components/MissingPluginsDialog";
+import { gitApi, type OpenedProject, type PluginNeed } from "./git/gitApi";
 import { gitActions, useGit } from "./git/gitStore";
 import { GitBranch } from "lucide-react";
 import { DEPECHE_EQ_ID } from "./types";
@@ -357,12 +358,29 @@ export const App: React.FC = () => {
 
   /* ---- project folders and Git (desktop app) ---- */
 
+  // Plugins the open project names that this computer lacks; the dialog offers to download them.
+  const [pluginNeeds, setPluginNeeds] = useState<PluginNeed[] | null>(null);
+  const checkProjectPlugins = (announceWhenNone: boolean) =>
+    void gitApi.pluginNeeds().then((needs) => {
+      const missing = needs.filter((n) => n.status !== "installed");
+      if (missing.length > 0) setPluginNeeds(needs);
+      else if (announceWhenNone) setHintText("Every plugin this project uses is installed");
+    }, reportError);
+  const handlePluginsInstalled = async () => {
+    const res = await dawBridge.rescanPlugins();
+    setPlugins(res.plugins);
+    setDiscoveredVst(res.discovered_vst);
+    await gitApi.resyncPlugins();
+    setHintText("Plugins installed");
+  };
+
   const applyOpened = (opened: OpenedProject, verb: string) => {
     setProject(opened.project);
     setSelectedChannelId(opened.project.channels[0]?.id ?? 1);
     gitActions.adopt(opened);
     const warn = opened.warnings[0];
     setHintText(warn ? `${verb}: ${warn}` : `${verb} ${opened.dir}`);
+    checkProjectPlugins(false);
   };
   const reportError = (e: unknown) => setHintText(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 
@@ -1063,6 +1081,9 @@ export const App: React.FC = () => {
     >
     <div className="daw-root">
       {gitMissing && git.check && <GitRequiredDialog check={git.check} onRecheck={async () => void (await gitActions.checkInstalled())} />}
+      {!gitMissing && pluginNeeds && (
+        <MissingPluginsDialog needs={pluginNeeds} onInstalled={handlePluginsInstalled} onClose={() => setPluginNeeds(null)} />
+      )}
       <TopMenuBar
         project={project}
         plugins={addablePlugins}
@@ -1127,6 +1148,7 @@ export const App: React.FC = () => {
         onOpenProjectFolder={isTauri ? handleOpenProjectFolder : undefined}
         onSaveToFolder={isTauri ? () => void handleSaveToFolder() : undefined}
         onSaveAsProjectFolder={isTauri ? handleSaveAsProjectFolder : undefined}
+        onCheckProjectPlugins={isTauri ? () => checkProjectPlugins(true) : undefined}
         onRescanPlugins={handleRescanPlugins}
         onSetView={(next) => {
           setView(next);

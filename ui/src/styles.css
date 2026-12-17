@@ -5567,3 +5567,107 @@ textarea:focus-visible {
 .midi-light.on {
   color: var(--accent-hi);
 }
+
+/* ---- Missing plugins (opens with a project that needs plugins this computer lacks) ---- */
+.plugreq {
+  width: 520px;
+}
+.plugreq .gitreq-titlebar {
+  position: relative;
+}
+.plugreq-x {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: default;
+}
+.plugreq-x:hover:not(:disabled) {
+  background: var(--bg-3);
+  color: var(--text-hi);
+}
+.plugreq-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  margin: 12px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-0);
+  list-style: none;
+}
+.plugreq-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  align-items: center;
+  padding: 7px 10px;
+}
+.plugreq-row + .plugreq-row {
+  border-top: 1px solid var(--line);
+}
+.plugreq-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+.plugreq-name {
+  overflow: hidden;
+  color: var(--text-hi);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plugreq-meta {
+  color: var(--text-dim);
+  font-size: 10.5px;
+}
+.plugreq-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.plugreq-status.ok {
+  color: #7fbf7f;
+}
+.plugreq-status.bad {
+  color: var(--rec);
+}
+.plugreq-note {
+  grid-column: 1 / -1;
+  color: var(--text-sub);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.plugreq-note.bad {
+  color: var(--rec);
+}
+.plugreq-link {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.plugreq-link code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
