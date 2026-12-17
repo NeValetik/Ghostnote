@@ -214,6 +214,10 @@ export interface Telemetry {
   insert_peaks: number[];
   /** Log-spaced 20 Hz..20 kHz FFT spectrum magnitudes (0..1, -72..0 dB). */
   spectrum?: number[];
+  /** Master loudness in LUFS: the last 400 ms, the last 3 s and the whole run. -120 means silence. */
+  lufs_momentary?: number;
+  lufs_short_term?: number;
+  lufs_integrated?: number;
 }
 
 export interface InitialState {

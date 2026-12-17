@@ -12,6 +12,7 @@ import { RightBrowser } from "./components/RightBrowser";
 import { TopMenuBar } from "./components/TopMenuBar";
 import { DockWorkspace } from "./components/DockWorkspace";
 import { SourceControlView } from "./components/SourceControlView";
+import { MetersView } from "./components/MetersView";
 import { GitRequiredDialog } from "./components/GitRequiredDialog";
 import { gitApi, type OpenedProject } from "./git/gitApi";
 import { gitActions, useGit } from "./git/gitStore";
@@ -102,6 +103,7 @@ export const App: React.FC = () => {
   const [showMixer, setShowMixer] = useState(true);
   const [showDeviceRack, setShowDeviceRack] = useState(false);
   const [showGit, setShowGit] = useState(false);
+  const [showMeters, setShowMeters] = useState(false);
   const git = useGit();
   const [editorExpanded, setEditorExpanded] = useState(false);
   const [openEq, setOpenEq] = useState<{ bus: number; slot: number } | null>(null);
@@ -1047,6 +1049,7 @@ export const App: React.FC = () => {
     mixer: mixerElement,
     device: deviceElement,
     git: <SourceControlView onOpenFolder={handleOpenProjectFolder} onSaveAsFolder={handleSaveAsProjectFolder} />,
+    meters: <MetersView telemetryRef={telemetryRef} />,
   };
 
   return (
@@ -1133,6 +1136,8 @@ export const App: React.FC = () => {
         }}
         showGit={showGit}
         onToggleGit={() => setShowGit((v) => !v)}
+        showMeters={showMeters}
+        onToggleMeters={() => setShowMeters((v) => !v)}
         onToggleDeviceRack={() => setShowDeviceRack((v) => !v)}
         onResetLayout={() => setLayoutResetToken((n) => n + 1)}
         onToggleQwerty={() => setQwertyEnabled((v) => !v)}
@@ -1142,11 +1147,12 @@ export const App: React.FC = () => {
         <div className="dock-host" style={{ display: view === "studio" ? "flex" : "none" }}>
           <DockWorkspace
             panels={dockPanels}
-            visible={{ browser: showBrowser, mixer: showMixer, device: showDeviceRack, git: showGit }}
+            visible={{ browser: showBrowser, mixer: showMixer, device: showDeviceRack, git: showGit, meters: showMeters }}
             onVisibleChange={(id, v) => {
               if (id === "browser") setShowBrowser(v);
               else if (id === "mixer") setShowMixer(v);
               else if (id === "git") setShowGit(v);
+              else if (id === "meters") setShowMeters(v);
               else setShowDeviceRack(v);
             }}
             editorExpanded={editorExpanded}

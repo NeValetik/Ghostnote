@@ -1392,6 +1392,10 @@ function makeDemoProject(id?: DemoSongId): Project {
 }
 
 let mockProject = makeDemoProject();
+const LUFS_FLOOR = -120;
+/** The demo has no real signal: it derives plausible loudness from the animated level. */
+const mockLoud = { momentary: LUFS_FLOOR, shortTerm: LUFS_FLOOR, integrated: LUFS_FLOOR, energy: 0, blocks: 0 };
+
 let mockPlaying = false;
 let mockSongMode = false;
 /** Song length in steps: the end of the last audible clip. */
@@ -1566,7 +1570,21 @@ export const dawBridge = {
         return Math.min(1, bass + mid + hi + Math.abs(Math.sin(phase * 0.9 + i * 0.7)) * 0.08 * level);
       });
 
+      {
+        const target = mockPlaying ? -22 + 12 * level : LUFS_FLOOR;
+        mockLoud.momentary = mockLoud.momentary <= LUFS_FLOOR ? target : mockLoud.momentary + (target - mockLoud.momentary) * 0.35;
+        mockLoud.shortTerm = mockLoud.shortTerm <= LUFS_FLOOR || target <= LUFS_FLOOR ? target : mockLoud.shortTerm + (target - mockLoud.shortTerm) * 0.03;
+        if (mockPlaying) {
+          mockLoud.energy += Math.pow(10, mockLoud.momentary / 10);
+          mockLoud.blocks += 1;
+          mockLoud.integrated = 10 * Math.log10(mockLoud.energy / mockLoud.blocks);
+        }
+      }
+
       cb({
+        lufs_momentary: mockLoud.momentary,
+        lufs_short_term: mockLoud.shortTerm,
+        lufs_integrated: mockLoud.integrated,
         playhead_step: mockPlayhead,
         is_playing: mockPlaying,
         song_mode: mockSongMode,
@@ -2028,6 +2046,14 @@ export const dawBridge = {
 
   async setSpectrumBus(bus: number): Promise<void> {
     if (isTauri) return invoke<void>("set_spectrum_bus", { bus });
+  },
+
+  /** Starts the integrated loudness reading over. */
+  async resetLoudness(): Promise<void> {
+    if (isTauri) return invoke<void>("reset_loudness");
+    mockLoud.integrated = LUFS_FLOOR;
+    mockLoud.energy = 0;
+    mockLoud.blocks = 0;
   },
 
   /** Opens the plugin's own editor window (VST channels, desktop app only). */

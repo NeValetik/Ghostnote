@@ -61,6 +61,8 @@ interface TopMenuBarProps {
   showDeviceRack: boolean;
   showGit: boolean;
   onToggleGit: () => void;
+  showMeters: boolean;
+  onToggleMeters: () => void;
   qwertyEnabled: boolean;
   onSetHint: (text: string) => void;
   onTogglePlay: () => void;
@@ -118,6 +120,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   showDeviceRack,
   showGit,
   onToggleGit,
+  showMeters,
+  onToggleMeters,
   qwertyEnabled,
   onSetHint,
   onTogglePlay,
@@ -385,6 +389,10 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               <span>Source control</span>
               <span className="menu-meta">Ctrl+Shift+G</span>
               <span className={`menu-check ${showGit ? "on" : ""}`} />
+            </button>
+            <button onClick={run(onToggleMeters)}>
+              <span>Meters (loudness, spectrum)</span>
+              <span className={`menu-check ${showMeters ? "on" : ""}`} />
             </button>
             <button onClick={run(onResetLayout)}>
               <span>Reset window layout</span>

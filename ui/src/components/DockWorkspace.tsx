@@ -16,8 +16,8 @@ import { Maximize2, Minimize2, Pin, PictureInPicture2, X } from "lucide-react";
  * as a floating window, maximize, or resize by its edges. The layout is saved between sessions.
  */
 
-export type DockPanelId = "browser" | "rack" | "editor" | "mixer" | "device" | "git";
-export type OptionalPanelId = "browser" | "mixer" | "device" | "git";
+export type DockPanelId = "browser" | "rack" | "editor" | "mixer" | "device" | "git" | "meters";
+export type OptionalPanelId = "browser" | "mixer" | "device" | "git" | "meters";
 
 const PANEL_TITLES: Record<DockPanelId, string> = {
   browser: "Browser",
@@ -26,6 +26,7 @@ const PANEL_TITLES: Record<DockPanelId, string> = {
   mixer: "Mixer",
   device: "Device Rack",
   git: "Git",
+  meters: "Meters",
 };
 
 const CLOSABLE: Record<DockPanelId, boolean> = {
@@ -35,6 +36,7 @@ const CLOSABLE: Record<DockPanelId, boolean> = {
   mixer: true,
   device: true,
   git: true,
+  meters: true,
 };
 
 const LAYOUT_KEY = "ghostnote.layout.v1";
@@ -140,6 +142,15 @@ function addGitPanel(api: DockviewApi) {
   return addPanel(api, "git", browser ? { referencePanel: browser, direction: "within" } : { direction: "left" });
 }
 
+/** Meters sit to the right of the mixer when there is one. */
+function addMetersPanel(api: DockviewApi) {
+  const mixer = api.getPanel("mixer");
+  const anchor = mixer ?? api.getPanel("rack") ?? api.getPanel("editor");
+  const panel = addPanel(api, "meters", anchor ? { referencePanel: anchor, direction: mixer ? "right" : "below" } : { direction: "below" });
+  panel.api.setSize({ width: 460 });
+  return panel;
+}
+
 function buildDefaultLayout(api: DockviewApi, visible: Record<OptionalPanelId, boolean>) {
   api.clear();
   const rack = addPanel(api, "rack");
@@ -148,6 +159,7 @@ function buildDefaultLayout(api: DockviewApi, visible: Record<OptionalPanelId, b
   const browser = visible.browser ? addPanel(api, "browser", { direction: "left" }) : null;
   if (visible.device) addPanel(api, "device", { direction: "below" });
   if (visible.git) addGitPanel(api);
+  if (visible.meters) addMetersPanel(api);
 
   const w = api.width;
   const h = api.height;
@@ -207,7 +219,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
       }, 300);
     });
     api.onDidRemovePanel((p) => {
-      if (p.id === "browser" || p.id === "mixer" || p.id === "device" || p.id === "git") {
+      if (p.id === "browser" || p.id === "mixer" || p.id === "device" || p.id === "git" || p.id === "meters") {
         latest.current.onVisibleChange(p.id, false);
       }
     });
@@ -223,18 +235,19 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
   useEffect(() => {
     const api = apiRef.current;
     if (!ready || !api) return;
-    (["browser", "mixer", "device", "git"] as const).forEach((id) => {
+    (["browser", "mixer", "device", "git", "meters"] as const).forEach((id) => {
       const existing = api.getPanel(id);
       if (visible[id] && !existing) {
         const anchor = api.getPanel("rack") ?? api.getPanel("editor");
         if (id === "browser") addPanel(api, id, { direction: "left" });
         else if (id === "git") addGitPanel(api).api.setActive();
+        else if (id === "meters") addMetersPanel(api).api.setActive();
         else addPanel(api, id, anchor ? { referencePanel: anchor, direction: "below" } : { direction: "below" });
       } else if (!visible[id] && existing) {
         api.removePanel(existing);
       }
     });
-  }, [ready, visible.browser, visible.mixer, visible.device, visible.git]);
+  }, [ready, visible.browser, visible.mixer, visible.device, visible.git, visible.meters]);
 
   // Maximize / restore the editor from its own expand button or Esc.
   useEffect(() => {
@@ -256,7 +269,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
       /* storage unavailable */
     }
     const v = latest.current.visible;
-    buildDefaultLayout(api, { browser: true, mixer: true, device: v.device, git: v.git });
+    buildDefaultLayout(api, { browser: true, mixer: true, device: v.device, git: v.git, meters: v.meters });
     (["browser", "mixer"] as const).forEach((id) => latest.current.onVisibleChange(id, true));
   }, [ready, resetToken]);
 
