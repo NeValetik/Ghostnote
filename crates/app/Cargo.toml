@@ -10,6 +10,7 @@ dspf-api.workspace = true
 dspf-host.workspace = true
 plugins-builtin.workspace = true
 engine.workspace = true
+ghostnote-project.workspace = true
 eframe.workspace = true
 egui.workspace = true
 env_logger.workspace = true

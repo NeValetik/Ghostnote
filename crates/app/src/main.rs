@@ -57,6 +57,8 @@ enum ViewMode {
 
 struct DepecheApp {
     project: Project,
+    /// The `.gnote` file the project lives in, once it has one.
+    document: Option<ghostnote_project::Document>,
     registry: PluginRegistry,
     engine: AudioEngine,
     emblem_tex: Option<TextureHandle>,
@@ -112,6 +114,7 @@ impl DepecheApp {
         let num_ch = project.channels.len();
         let mut app = Self {
             project,
+            document: None,
             registry,
             engine,
             emblem_tex,
@@ -282,29 +285,35 @@ impl DepecheApp {
     }
 
     fn save_project_dialog(&mut self) {
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Depeche Studio Project", &["dsp", "json"])
-            .set_file_name(format!("{}.dsp", self.project.name.replace(' ', "_")))
-            .save_file()
-        {
-            match self.project.to_json() {
-                Ok(json) => match std::fs::write(&path, json) {
-                    Ok(_) => self.status_message = format!("Saved {}", path.display()),
-                    Err(err) => self.status_message = format!("Save failed: {err}"),
-                },
-                Err(err) => self.status_message = format!("Serialize failed: {err}"),
-            }
-        }
+        let result = if let Some(doc) = &self.document {
+            doc.save(&mut self.project).map(|_| doc.path().to_path_buf())
+        } else {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("Ghostnote project", &["gnote"])
+                .set_file_name(format!("{}.gnote", self.project.name))
+                .save_file()
+            else {
+                return;
+            };
+            ghostnote_project::Document::create(&path, &mut self.project, "First version").map(|(doc, _)| {
+                self.document = Some(doc);
+                path
+            })
+        };
+        self.status_message = match result {
+            Ok(path) => format!("Saved {}", path.display()),
+            Err(err) => format!("Save failed: {err}"),
+        };
     }
 
     fn load_project_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Depeche Studio Project", &["dsp", "json"])
+            .add_filter("Ghostnote project", &["gnote"])
             .pick_file()
         {
-            match std::fs::read_to_string(&path) {
-                Ok(text) => match Project::from_json(&text) {
-                    Ok(proj) => {
+            match ghostnote_project::Document::open(&path) {
+                Ok((doc, proj, _)) => {
+                        self.document = Some(doc);
                         self.project = proj;
                         self.selected_channel_id = self
                             .project
@@ -322,10 +331,8 @@ impl DepecheApp {
                             .send(EngineCommand::SetMetronome(self.project.metronome));
                         self.sync_all_channels_to_engine();
                         self.status_message = format!("Opened {}", path.display());
-                    }
-                    Err(err) => self.status_message = format!("Invalid project file: {err}"),
-                },
-                Err(err) => self.status_message = format!("Read failed: {err}"),
+                }
+                Err(err) => self.status_message = format!("Open failed: {err}"),
             }
         }
     }

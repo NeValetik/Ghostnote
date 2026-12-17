@@ -1400,6 +1400,7 @@ dependencies = [
  "egui",
  "engine",
  "env_logger",
+ "ghostnote-project",
  "image",
  "log",
  "plugins-builtin",
