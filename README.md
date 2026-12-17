@@ -59,6 +59,33 @@ VST2/VST3 plugins or the open **DSPF** plugin format.
 
 - Save and load human-readable `.dsp` (JSON) projects.
 
+## Git-native projects (planned)
+
+Ghostnote is being designed so a song behaves like source code. Today a project is a single `.dsp`
+file; the goal is a project **folder** you can version, branch, share and rebuild on any machine.
+
+```text
+my-song/
+├─ ghostnote.toml     # manifest: tempo, format version, plugin IDs and version requirements
+├─ ghostnote.lock     # resolved plugins: exact version, source and SHA-256
+├─ channels/  patterns/  arrangement.json  mixer.json   # small, sorted, diff-friendly files
+├─ samples/           # your audio (Git LFS ready)
+├─ .gitignore         # generated: caches, exports and plugin binaries stay out of Git
+└─ .ghostnote/        # local cache, never committed
+```
+
+- **Plugins by ID, not by path.** Projects record plugin IDs and versions. On a new machine,
+  Ghostnote resolves them from a registry or a direct source, downloads them and checks the SHA-256
+  from the lock file. Plugins that cannot be redistributed are listed as "install manually" and the
+  project still opens.
+- **Readable diffs and clean merges.** Stable IDs, deterministic output and one small file per
+  channel and pattern, so a Git diff says what changed musically.
+- **Built-in `.gitignore` and `.gitattributes`.** Created with every project, including Git LFS
+  rules for audio files.
+- **Git in the app.** One-click checkpoints, history, restore, and branches as song variations.
+
+The full design, plugin ID scheme and rollout stages are in [`docs/GIT_NATIVE.md`](docs/GIT_NATIVE.md).
+
 ## Getting started
 
 You need [Rust](https://rustup.rs) (stable) and [Node.js](https://nodejs.org) 18 or newer.
