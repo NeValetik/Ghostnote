@@ -234,7 +234,8 @@ fn samples_are_copied_into_the_project_and_hashed() {
     assert_eq!(r.copied_samples, ["samples/kick.wav"], "{r:?}");
     assert!(dir.path().join("samples/kick.wav").is_file());
     // The in-memory project now points at the copy.
-    assert!(p.channels[0].sample_path.as_ref().unwrap().ends_with("samples/kick.wav"));
+    // Compared as a path: the in-memory value uses the OS separator, the file on disk always uses `/`.
+    assert!(std::path::Path::new(p.channels[0].sample_path.as_ref().unwrap()).ends_with("samples/kick.wav"));
 
     let channel = fs::read_to_string(dir.path().join("channels/001-kick.json")).unwrap();
     assert!(channel.contains("\"path\": \"samples/kick.wav\"") && channel.contains("sha256"), "{channel}");
