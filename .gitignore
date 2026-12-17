@@ -13,3 +13,5 @@ Thumbs.db
 /ui/dist
 /ui/*.tsbuildinfo
 /crates/tauri-app/gen/schemas
+/site/node_modules
+/site/dist

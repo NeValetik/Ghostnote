@@ -1,0 +1,15 @@
+{
+  "name": "ghostnote-site",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "The Ghostnote website: landing page, downloads, docs and about. Built into static files for GitHub Pages.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^5.1.0",
+    "@fontsource-variable/jetbrains-mono": "^5.1.0",
+    "marked": "^15.0.0"
+  }
+}
