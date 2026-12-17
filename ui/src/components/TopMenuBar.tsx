@@ -371,7 +371,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   return (
     <header className="topbar" ref={menuRef} data-tauri-drag-region>
       <div className="tb-left" data-tauri-drag-region>
-        <img src="/logo.png" alt="" className="tb-logo" draggable={false} data-tauri-drag-region />
+        <img src={`${import.meta.env.BASE_URL}logo.png`} alt="" className="tb-logo" draggable={false} data-tauri-drag-region />
         <ProjectNameField name={project.name} onRename={onRenameProject} />
         <nav className="tb-menus">
           {menus.map(([id, label]) => (

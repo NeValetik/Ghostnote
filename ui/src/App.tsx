@@ -342,7 +342,7 @@ export const App: React.FC = () => {
   if (!project) {
     return (
       <div className="loading-screen">
-        <img src="/logo.png" alt="" />
+        <img src={`${import.meta.env.BASE_URL}logo.png`} alt="" />
         <span>GHOSTNOTE</span>
       </div>
     );
@@ -1105,6 +1105,17 @@ export const App: React.FC = () => {
           </span>
         </div>
         <div className="status-right">
+          {import.meta.env.VITE_DEMO && (
+            <a
+              className="status-demo"
+              href="https://github.com/TimurCravtov/Ghostnote"
+              target="_blank"
+              rel="noreferrer"
+              title="This is the browser demo with a simulated backend. Get the desktop app on GitHub."
+            >
+              DEMO
+            </a>
+          )}
           {qwertyEnabled && <span className="status-item">OCT {qwertyOctave}</span>}
           <span className="status-item">{project.channels.length} CH</span>
           <AudioOutputMenu

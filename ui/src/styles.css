@@ -4586,3 +4586,19 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text-hi);
 }
+
+/* Browser demo chip (GitHub Pages build only) */
+.status-demo {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+}
+.status-demo:hover {
+  background: var(--accent);
+  color: #111;
+}
