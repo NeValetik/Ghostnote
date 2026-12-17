@@ -13,7 +13,7 @@ use crate::ops;
 
 const SUPPORTED: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Ghostnote is a DAW whose projects are folders (ghostnote.toml). Every tool takes \
+const INSTRUCTIONS: &str = "Ghostnote is a DAW whose projects are single .gnote files. Every tool takes \
 `project`: the project folder. Use ghostnote_info to see what is in a project, ghostnote_validate to check it \
 can be played, ghostnote_render / ghostnote_stems / ghostnote_loudness for audio, ghostnote_midi_export and \
 ghostnote_midi_import for MIDI, and ghostnote_plugins / ghostnote_install_plugins for plugins the project \
@@ -82,7 +82,7 @@ fn schema(props: Value, required: &[&str]) -> Value {
 }
 
 fn tools() -> Value {
-    let project = json!({ "type": "string", "description": "Path to the project folder (or its ghostnote.toml, or a legacy .dsp file)." });
+    let project = json!({ "type": "string", "description": "Path to the .gnote project file (or an older project folder)." });
     let overwrite = json!({ "type": "boolean", "description": "Replace the output if it already exists. Default false." });
     let rate = json!({ "type": "integer", "minimum": 22050, "maximum": 192000, "description": "Sample rate in Hz. Default 44100." });
     let bits = json!({ "type": "integer", "enum": [16, 24, 32], "description": "WAV bit depth (32 is float). Default 24." });

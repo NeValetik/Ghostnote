@@ -55,12 +55,26 @@ fn the_manifest_path_and_a_missing_project_are_handled() {
     let t = tempfile::tempdir().unwrap();
     let folder = song(t.path());
     ok(&bin().arg("info").arg(folder.join("ghostnote.toml")).output().unwrap());
-    // The .gnote file Ghostnote leaves in every project opens it too.
-    let launcher = fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|e| e == "gnote")).expect("a .gnote file");
-    assert!(ok(&bin().arg("info").arg(&launcher).output().unwrap()).contains("CLI Test"));
     let out = bin().arg("info").arg(t.path().join("nope")).output().unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("no such project"));
+}
+
+#[test]
+fn a_gnote_file_can_be_read_and_imported_into() {
+    let t = tempfile::tempdir().unwrap();
+    let file = t.path().join("Song.gnote");
+    let mut p = Project::starter();
+    p.name = "One File".into();
+    p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 1.0, muted: false }];
+    drop(ghostnote_project::Document::create(&file, &mut p, "init").unwrap());
+    assert!(ok(&bin().arg("info").arg(&file).output().unwrap()).contains("One File"));
+
+    let mid = t.path().join("song.mid");
+    ok(&bin().args(["midi", "export"]).arg(&file).arg("-o").arg(&mid).output().unwrap());
+    ok(&bin().args(["midi", "import"]).arg(&file).arg(&mid).output().unwrap());
+    let after = json_of(&bin().args(["--json", "info"]).arg(&file).output().unwrap());
+    assert!(after["patterns"].as_array().unwrap().len() > p.patterns.len(), "the import was saved into the file: {after}");
 }
 
 #[test]

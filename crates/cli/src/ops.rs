@@ -27,34 +27,42 @@ const DEFAULT_RATE: u32 = 44_100;
 /// A project read from disk.
 pub struct Loaded {
     pub project: Project,
-    /// The project folder; `None` for a legacy single-file `.dsp` project.
-    pub dir: Option<PathBuf>,
+    /// The folder with the manifest and samples: the project folder itself, or the unpacked
+    /// working copy of a `.gnote` file.
+    pub dir: PathBuf,
+    /// Set when the project came from a `.gnote` file.
+    pub document: Option<gp::Document>,
     pub warnings: Vec<String>,
 }
 
-/// Opens a project folder, its `Name.gnote` file or its `ghostnote.toml`, or a legacy `.dsp` file.
+/// Opens a `.gnote` file, or a folder project from an older Ghostnote (the folder or its
+/// `ghostnote.toml`).
 pub fn load_project(path: &Path) -> Result<Loaded> {
-    let dir = if path.is_dir() || gp::is_launcher(path) || path.file_name().is_some_and(|n| n == gp::files::MANIFEST) {
-        Some(gp::project_dir_for(path).map_err(|e| e.to_string())?)
+    if path.is_file() && gp::document::has_extension(path) {
+        let (doc, project, report) = gp::Document::open(path).map_err(|e| e.to_string())?;
+        let dir = doc.work_dir().to_path_buf();
+        return Ok(Loaded { project, dir, document: Some(doc), warnings: report.warnings });
+    }
+    let dir = if path.is_dir() {
+        path.to_path_buf()
+    } else if path.is_file() && path.file_name().is_some_and(|n| n == gp::files::MANIFEST) {
+        path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf()
+    } else if path.exists() {
+        return Err(format!("{}: not a Ghostnote project (give a .gnote file)", path.display()));
     } else {
-        None
+        return Err(format!("{}: no such project (give a .gnote file)", path.display()));
     };
-    if let Some(dir) = dir {
-        let (project, report) = gp::load(&dir).map_err(|e| e.to_string())?;
-        return Ok(Loaded { project, dir: Some(dir), warnings: report.warnings });
-    }
-    if path.is_file() {
-        let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let project = Project::from_json(&text).map_err(|e| format!("{}: not a Ghostnote project: {e}", path.display()))?;
-        return Ok(Loaded { project, dir: None, warnings: Vec::new() });
-    }
-    Err(format!("{}: no such project (give a project folder, its ghostnote.toml, or a .dsp file)", path.display()))
+    let (project, report) = gp::load(&dir).map_err(|e| e.to_string())?;
+    Ok(Loaded { project, dir, document: None, warnings: report.warnings })
 }
 
-/// Writes the project back into its folder.
+/// Writes the project back where it came from.
 pub fn save_project(l: &mut Loaded) -> Result<()> {
-    let dir = l.dir.clone().ok_or("this project is a single .dsp file; save it as a project folder in the app first")?;
-    gp::save(&mut l.project, &dir).map(drop).map_err(|e| e.to_string())
+    match &l.document {
+        Some(doc) => doc.save(&mut l.project).map(drop),
+        None => gp::save(&mut l.project, &l.dir).map(drop),
+    }
+    .map_err(|e| e.to_string())
 }
 
 /* ================================================================== plugins */
@@ -227,7 +235,10 @@ pub fn info(l: &Loaded) -> Info {
     let bpm = p.bpm.clamp(40.0, 260.0) as f64;
     Info {
         name: p.name.clone(),
-        folder: l.dir.as_ref().map(|d| d.display().to_string()),
+        folder: match &l.document {
+            Some(_) => None,
+            None => Some(l.dir.display().to_string()),
+        },
         bpm: p.bpm,
         swing: p.swing,
         channels: p
@@ -527,9 +538,6 @@ pub fn midi_import(l: &mut Loaded, h: &mut Headless, midi: &Path, save: bool) ->
     if plan.channels.is_empty() {
         return Err(plan.warnings.first().cloned().unwrap_or_else(|| "the file has no notes".into()));
     }
-    if save && l.dir.is_none() {
-        return Err("this project is a single .dsp file; import into a project folder, or run without saving".into());
-    }
     let mut ids = Vec::new();
     let mut names = Vec::new();
     for planned in &plan.channels {
@@ -571,7 +579,7 @@ pub fn midi_import(l: &mut Loaded, h: &mut Headless, midi: &Path, save: bool) ->
 
 /// What the project needs that this machine lacks, and how to get each plugin.
 pub fn plugin_needs(l: &Loaded, h: &Headless) -> Result<Vec<gp::resolve::PluginNeed>> {
-    let dir = l.dir.as_ref().ok_or("a .dsp file has no plugin list; open a project folder")?;
+    let dir = &l.dir;
     let installed: std::collections::HashSet<String> =
         vst_host::scan_all(h.plugins_dir()).iter().map(vst_host::plugin_id).collect();
     gp::resolve::plan(dir, &|id| h.has_builtin_or(id, &installed), &gp::registry::current_platform()).map_err(|e| e.to_string())
@@ -594,7 +602,7 @@ pub struct InstallOutcome {
 
 /// Downloads the named plugins (every download is checked against a pinned SHA-256).
 pub fn plugin_install(l: &Loaded, h: &Headless, ids: &[String], progress: &mut dyn FnMut(&str, u64, Option<u64>)) -> Result<Vec<InstallOutcome>> {
-    let dir = l.dir.as_ref().ok_or("a .dsp file has no plugin list; open a project folder")?;
+    let dir = &l.dir;
     let platform = gp::registry::current_platform();
     let mut out = Vec::new();
     for id in ids {
