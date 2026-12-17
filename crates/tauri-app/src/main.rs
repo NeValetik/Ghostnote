@@ -2172,6 +2172,84 @@ fn export_stems(
     Ok(Some(shown))
 }
 
+/// Writes the song (or just the active pattern) as a Standard MIDI File the user picks the
+/// place for. Returns the path, or `None` if the dialog was cancelled.
+#[tauri::command]
+fn export_midi(state: State<AppState>, pattern_only: bool) -> Result<Option<String>, String> {
+    let (name, bytes) = {
+        let daw = state.daw.lock().map_err(|e| e.to_string())?;
+        let bytes = if pattern_only {
+            engine::midi::write_pattern(&daw.project, daw.project.active_pattern)?
+        } else {
+            engine::midi::write_song(&daw.project)?
+        };
+        let stem = if pattern_only {
+            format!("{} - {}", daw.project.name, daw.project.active_pattern().name)
+        } else {
+            daw.project.name.clone()
+        };
+        (stem, bytes)
+    };
+    let clean: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Export MIDI")
+        .add_filter("MIDI file", &["mid"])
+        .set_file_name(format!("{}.mid", clean.trim()))
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    std::fs::write(&path, bytes).map_err(|e| format!("Save failed: {e}"))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[derive(Serialize)]
+struct MidiImportDto {
+    project: Project,
+    /// The new pattern's index.
+    pattern: usize,
+    /// Instruments created.
+    channels: usize,
+    warnings: Vec<String>,
+}
+
+/// Asks for a `.mid` file and adds it as a new pattern (placed after the song), creating a
+/// synth for each melodic track and drum instruments for the drum channel.
+#[tauri::command]
+fn import_midi(state: State<AppState>) -> Result<Option<MidiImportDto>, String> {
+    let Some(path) = rfd::FileDialog::new().set_title("Import MIDI").add_filter("MIDI file", &["mid", "midi"]).pick_file() else {
+        return Ok(None);
+    };
+    let bytes = std::fs::read(&path).map_err(|e| format!("Read failed: {e}"))?;
+    let file = engine::midi::parse(&bytes)?;
+    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "MIDI".into());
+    let plan = engine::midi::plan_import(&file, &name);
+    if plan.channels.is_empty() {
+        return Err(plan.warnings.first().cloned().unwrap_or_else(|| "The file has no notes".into()));
+    }
+    {
+        let daw = state.daw.lock().map_err(|e| e.to_string())?;
+        if daw.project.patterns.len() >= 8 {
+            return Err("The project already has 8 patterns; delete one first".into());
+        }
+    }
+    let mut ids = Vec::with_capacity(plan.channels.len());
+    for planned in &plan.channels {
+        let project = add_channel(state.clone(), planned.plugin_id.clone(), Some(planned.name.clone()))?;
+        ids.push(project.channels.last().map(|c| c.id).ok_or("The instrument could not be created")?);
+    }
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    let index = engine::midi::apply_import(&mut daw.project, &plan, &ids)?;
+    daw.project.active_pattern = index;
+    if plan.bpm.is_some() {
+        let bpm = daw.project.bpm;
+        daw.engine.send(EngineCommand::SetBpm(bpm));
+    }
+    daw.sync_active_pattern();
+    daw.sync_song();
+    Ok(Some(MidiImportDto { project: daw.project.clone(), pattern: index, channels: ids.len(), warnings: plan.warnings }))
+}
+
 #[tauri::command]
 fn cancel_export(state: State<AppState>) -> Result<(), String> {
     let daw = state.daw.lock().map_err(|e| e.to_string())?;
@@ -2789,6 +2867,8 @@ fn main() {
             get_telemetry,
             set_spectrum_bus,
             export_stems,
+            export_midi,
+            import_midi,
             reset_loudness,
             set_playing,
             stop_playback,

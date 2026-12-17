@@ -2163,6 +2163,18 @@ export const dawBridge = {
     return "preview-only.dsp";
   },
 
+  /** Writes the song, or the active pattern, as a .mid file. Resolves to the path, or null if cancelled. */
+  async exportMidi(patternOnly: boolean): Promise<string | null> {
+    if (isTauri) return invoke<string | null>("export_midi", { patternOnly });
+    throw new Error("MIDI export runs in the desktop app (npm run tauri:dev), not the browser preview");
+  },
+
+  /** Adds a .mid file as a new pattern after the song. Resolves to null if the dialog was cancelled. */
+  async importMidi(): Promise<{ project: Project; pattern: number; channels: number; warnings: string[] } | null> {
+    if (isTauri) return invoke("import_midi");
+    throw new Error("MIDI import runs in the desktop app (npm run tauri:dev), not the browser preview");
+  },
+
   async openProjectDialog(): Promise<Project | null> {
     if (isTauri) return invoke<Project | null>("open_project_dialog");
     return null;

@@ -80,6 +80,8 @@ interface TopMenuBarProps {
   onLoadDemo?: (id: DemoSongId) => void;
   /** Opens a single `.dsp` file. */
   onOpenProject: () => void;
+  onImportMidi: () => void;
+  onExportMidi: (patternOnly: boolean) => void;
   /** Saves a single `.dsp` file. */
   onSaveProject: () => void;
   /** Desktop app: project folders under Git. Absent in the browser demo. */
@@ -137,6 +139,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onLoadStarter,
   onLoadDemo,
   onOpenProject,
+  onImportMidi,
+  onExportMidi,
   onSaveProject,
   onNewProjectFolder,
   onOpenProjectFolder,
@@ -325,6 +329,10 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             <button onClick={run(onSaveProject)}>
               <span>{onNewProjectFolder ? "Export .dsp file…" : "Save as…"}</span>
             </button>
+            <button onClick={run(onImportMidi)}>
+              <span>Import MIDI…</span>
+              <span className="menu-meta">.mid</span>
+            </button>
             <div className="menu-sep" />
             <div className="menu-label">Export song</div>
             <button onClick={run(() => onExport("wav"))}>
@@ -338,6 +346,14 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             <button onClick={run(() => onExport("stems"))}>
               <span>As stems…</span>
               <span className="menu-meta">one WAV per mixer track</span>
+            </button>
+            <button onClick={run(() => onExportMidi(false))}>
+              <span>As MIDI…</span>
+              <span className="menu-meta">whole song</span>
+            </button>
+            <button onClick={run(() => onExportMidi(true))}>
+              <span>Current pattern as MIDI…</span>
+              <span className="menu-meta">.mid</span>
             </button>
           </>
         );

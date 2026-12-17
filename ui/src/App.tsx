@@ -1102,6 +1102,25 @@ export const App: React.FC = () => {
             }
           })
         }
+        onImportMidi={() =>
+          void dawBridge
+            .importMidi()
+            .then((res) => {
+              if (!res) return;
+              setProject(res.project);
+              setHintText(
+                `Imported ${res.channels} instrument${res.channels === 1 ? "" : "s"} as a new pattern after the song` +
+                  (res.warnings.length ? ` · ${res.warnings[0]}` : ""),
+              );
+            })
+            .catch((err) => setHintText(String(err)))
+        }
+        onExportMidi={(patternOnly) =>
+          void dawBridge
+            .exportMidi(patternOnly)
+            .then((path) => path && setHintText(`Exported MIDI to ${path}`))
+            .catch((err) => setHintText(String(err)))
+        }
         onSaveProject={() => void dawBridge.saveProjectDialog()}
         onNewProjectFolder={isTauri ? handleNewProjectFolder : undefined}
         onOpenProjectFolder={isTauri ? handleOpenProjectFolder : undefined}
