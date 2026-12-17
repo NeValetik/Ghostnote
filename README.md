@@ -13,7 +13,8 @@
 [![built with](https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Tauri%20%C2%B7%20React-2d2d2d?style=flat-square)](#architecture)
 [![license](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2d2d2d?style=flat-square)](#license)
 
-Try the [live demo](https://timurcravtov.github.io/Ghostnote/) in your browser · no install, simulated backend, sound via WebAudio
+Try the [live demo](https://timurcravtov.github.io/Ghostnote/preview/) in your browser · no install, simulated backend, sound via WebAudio
+<br>[Website](https://timurcravtov.github.io/Ghostnote/) · [Downloads](https://timurcravtov.github.io/Ghostnote/downloads/) · [Docs](https://timurcravtov.github.io/Ghostnote/docs/)
 
 </div>
 
@@ -104,7 +105,7 @@ effects and the open **DSPF** format.
   reverbs. Those downloads are Windows x64 builds, and the binaries are never committed.
 - **Platforms.** The plugin's own editor window is only implemented on Windows so far. The VST
   hosting code also covers macOS and Linux, but there you work through the plugin's parameters.
-- **Not supported yet:** AU, CLAP and AAX. The [browser demo](https://timurcravtov.github.io/Ghostnote/)
+- **Not supported yet:** AU, CLAP and AAX. The [browser demo](https://timurcravtov.github.io/Ghostnote/preview/)
   has no plugin hosting.
 
 ## Git-native projects (planned)
@@ -145,7 +146,7 @@ connected to a real repository yet.
 
 ## Getting started
 
-> **Just want to look around?** Open the [live demo](https://timurcravtov.github.io/Ghostnote/). It is the same
+> **Just want to look around?** Open the [live demo](https://timurcravtov.github.io/Ghostnote/preview/). It is the same
 > interface running in the browser with a mock backend (no VST hosting, no files). It is built from `ui/` by
 > `.github/workflows/pages.yml` on every push to `main`.
 
