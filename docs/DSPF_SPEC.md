@@ -1,12 +1,12 @@
-# Depeche Studio Plugin Format (DSPF v1)
+# Ghostnote Plugin Format (DSPF v1)
 
-DSPF is an open-source, C-ABI compatible dynamic plugin format designed for **Depeche Studio**. Plugins can be authored in **Rust** (using the safe `dspf-api` SDK) or in any language with C FFI (**C, C++, Zig, Nim**) and compiled into a standard shared library (`.dll` on Windows, `.so` on Linux, `.dylib` on macOS, or renamed `.dspf`).
+DSPF is an open-source, C-ABI compatible dynamic plugin format designed for **Ghostnote**. Plugins can be authored in **Rust** (using the safe `dspf-api` SDK) or in any language with C FFI (**C, C++, Zig, Nim**) and compiled into a standard shared library (`.dll` on Windows, `.so` on Linux, `.dylib` on macOS, or renamed `.dspf`).
 
 ---
 
 ## 1. Discovery & Loading
 
-At startup (or when clicking **Rescan plugins/ Folder**), Depeche Studio scans the `plugins/` directory for shared libraries matching the platform extension (`.dll` / `.so` / `.dylib` / `.dspf`) and resolves a single C symbol:
+At startup (or when clicking **Rescan plugins/ Folder**), Ghostnote scans the `plugins/` directory for shared libraries matching the platform extension (`.dll` / `.so` / `.dylib` / `.dspf`) and resolves a single C symbol:
 
 ```c
 const DspfPluginDescriptor* dspf_get_descriptor(void);
