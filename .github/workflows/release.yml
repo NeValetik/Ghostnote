@@ -3,7 +3,8 @@ name: Release
 # Builds the desktop installers and publishes a GitHub release.
 #
 # Starts when a v* tag is pushed (git tag v0.1.0 && git push origin v0.1.0), or from
-# tag-release.yml after a release PR is merged, or by hand with an existing tag.
+# tag-release.yml after a release PR is merged, or by hand from the Actions tab: give a tag
+# and, if it does not exist yet, the current commit of main is tagged with it.
 # The release is created as a draft, every installer is attached, and it is published only
 # once all builds succeeded. The installers are not code-signed yet, so Windows SmartScreen
 # and macOS Gatekeeper will warn on first launch.
@@ -14,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to release, e.g. v0.1.0"
+        description: "Tag to release, e.g. v0.1.0 (created on main if it does not exist)"
         type: string
         required: true
 
@@ -36,17 +37,29 @@ jobs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Check the tag matches the version in the repository
+      - name: Check the version and make sure the tag exists
         id: meta
         run: |
           set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Run this workflow from the main branch"
+            exit 1
+          fi
+          # The files at this commit must say the version being released.
           node scripts/bump-version.mjs --check "$TAG"
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists."
+          else
+            # A manual run for a new version tags the current commit of main.
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Ghostnote ${TAG}"
+            git push origin "refs/tags/${TAG}"
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           case "$TAG" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
 

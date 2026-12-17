@@ -85,9 +85,11 @@ files (`Cargo.toml`, `Cargo.lock`, `ui/package.json`, `ui/package-lock.json` and
    and Linux, attaches them to a draft release and publishes it once every build has succeeded.
    A version with a suffix (`-rc.1`) is published as a pre-release.
 
-Pushing a tag by hand also works (`git tag v0.2.0 && git push origin v0.2.0`), as long as the
-version files already say `0.2.0`: the workflow refuses a tag that does not match them. To rebuild
-an existing tag, run **Release** from the Actions tab and give the tag.
+Shortcuts: run **Release** from the Actions tab and type a tag such as `v0.2.0`; if the tag does
+not exist yet, the current commit of `main` is tagged with it. Pushing a tag by hand works too
+(`git tag v0.2.0 && git push origin v0.2.0`). Either way the version files must already say
+`0.2.0`: the workflow refuses a tag that does not match them. To rebuild an existing tag, run
+**Release** and give that tag.
 
 One-time repository setup: *Settings, Actions, General, Workflow permissions, Allow GitHub Actions
 to create and approve pull requests*. Pull requests opened by a workflow do not start other
