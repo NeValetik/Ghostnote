@@ -17,6 +17,7 @@ import { MissingPluginsDialog } from "./components/MissingPluginsDialog";
 import { vcsApi, type OpenedProject, type PluginNeed } from "./vcs/vcsApi";
 import { vcsActions, useVcs } from "./vcs/vcsStore";
 import { SaveVersionDialog } from "./components/SaveVersionDialog";
+import { AboutDialog } from "./components/AboutDialog";
 import { GitBranch } from "lucide-react";
 import { DEPECHE_EQ_ID } from "./types";
 import type {
@@ -1119,6 +1120,7 @@ export const App: React.FC = () => {
       onEdit={handleEditAutomation}
     >
     <div className="daw-root">
+      <AboutDialog />
       {saveVersionFor && <SaveVersionDialog file={saveVersionFor} onSaved={setHintText} onClose={closeSaveVersion} />}
       {pluginNeeds && (
         <MissingPluginsDialog needs={pluginNeeds} onInstalled={handlePluginsInstalled} onClose={() => setPluginNeeds(null)} />

@@ -9,6 +9,8 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    // The About window shows CHANGELOG.md from the repository root.
+    fs: { allow: [".."] },
     watch: {
       ignored: ["**/target/**"],
     },

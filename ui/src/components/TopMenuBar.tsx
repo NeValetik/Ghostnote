@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { openAbout } from "./AboutDialog";
 import {
   Play,
   Pause,
@@ -442,13 +443,17 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
         );
       case "help":
         return (
-          <button
-            onClick={run(() =>
-              onSetHint("Space play · F5 studio · F6 rack · F7 piano roll · F9 mixer · Alt+F8 browser · [ ] octave")
-            )}
-          >
-            Keyboard shortcuts
-          </button>
+          <>
+            <button
+              onClick={run(() =>
+                onSetHint("Space play · F5 studio · F6 rack · F7 piano roll · F9 mixer · Alt+F8 browser · [ ] octave")
+              )}
+            >
+              Keyboard shortcuts
+            </button>
+            <button onClick={run(() => openAbout("news"))}>What's new</button>
+            <button onClick={run(() => openAbout("about"))}>About Ghostnote</button>
+          </>
         );
       default:
         return null;
