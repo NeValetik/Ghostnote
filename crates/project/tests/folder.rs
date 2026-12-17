@@ -1,0 +1,344 @@
+use std::fs;
+use std::path::Path;
+
+use engine::{EffectSlot, Project};
+use ghostnote_project::files::{FORMAT_VERSION, MANIFEST};
+use ghostnote_project::{ProjectError, is_project_dir, load, save};
+
+fn rich_project() -> Project {
+    let mut p = Project::starter();
+    p.name = "My Song".into();
+    p.bpm = 123.5;
+    p.swing = 0.12;
+    // A third-party effect and a master effect, so the mixer and lock file have something to say.
+    p.mixer[2].effects[1] = Some(EffectSlot {
+        plugin_id: "ext.vst3.dexed".into(),
+        name: "Dexed".into(),
+        enabled: false,
+        param_values: vec![(7, 0.25), (2, 0.5)],
+        plugin_path: Some("/some/where/Dexed.vst3".into()),
+    });
+    p.master_effects[0] = Some(EffectSlot {
+        plugin_id: "org.depeche.limiter".into(),
+        name: "Limiter".into(),
+        enabled: true,
+        param_values: vec![],
+        plugin_path: None,
+    });
+    p.channels[4].plugin_path = Some("/another/path/Bass.vst3".into());
+    p
+}
+
+fn names(dir: &Path, sub: &str) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(dir.join(sub)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn a_project_survives_a_trip_through_a_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut original = rich_project();
+    save(&mut original, dir.path()).unwrap();
+    let (loaded, report) = load(dir.path()).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+
+    assert_eq!(loaded.name, "My Song");
+    assert_eq!(loaded.bpm, 123.5);
+    assert_eq!(loaded.swing, 0.12);
+    assert_eq!(loaded.master_volume, original.master_volume);
+    assert_eq!(loaded.channels.len(), original.channels.len());
+    for (a, b) in original.channels.iter().zip(&loaded.channels) {
+        assert_eq!((a.id, &a.name, &a.plugin_id, a.color), (b.id, &b.name, &b.plugin_id, b.color));
+        assert_eq!((a.volume, a.pan, a.muted, a.solo, a.mixer_track), (b.volume, b.pan, b.muted, b.solo, b.mixer_track));
+        let mut want = a.param_values.clone();
+        want.sort_by_key(|p| p.0);
+        assert_eq!(want, b.param_values);
+    }
+    assert_eq!(loaded.patterns.len(), original.patterns.len());
+    for (a, b) in original.patterns.iter().zip(&loaded.patterns) {
+        assert_eq!((&a.name, a.num_steps), (&b.name, b.num_steps));
+        for ta in &a.tracks {
+            let tb = b.track(ta.channel_id).expect("track survives");
+            let on = |t: &engine::ChannelPattern| t.steps.iter().enumerate().filter(|(_, s)| s.active).map(|(i, s)| (i, s.velocity, s.note)).collect::<Vec<_>>();
+            assert_eq!(on(ta), on(tb), "pattern {} channel {}", a.name, ta.channel_id);
+            let notes = |t: &engine::ChannelPattern| {
+                let mut v: Vec<_> = t.notes.iter().map(|n| (n.id, n.pitch, n.start_step, n.duration_steps, n.velocity)).collect();
+                v.sort_by(|x, y| x.0.cmp(&y.0));
+                v
+            };
+            assert_eq!(notes(ta), notes(tb));
+        }
+    }
+    assert_eq!(loaded.arrangement.len(), original.arrangement.len());
+    for a in &original.arrangement {
+        assert!(loaded.arrangement.contains(a), "clip {a:?}");
+    }
+    assert_eq!(loaded.mixer.len(), original.mixer.len());
+    let fx = loaded.mixer[2].effects[1].as_ref().unwrap();
+    assert_eq!((fx.plugin_id.as_str(), fx.enabled), ("ext.vst3.dexed", false));
+    assert_eq!(loaded.master_effects[0].as_ref().unwrap().plugin_id, "org.depeche.limiter");
+    assert_eq!(loaded.next_channel_id, original.next_channel_id);
+    assert_eq!(loaded.next_note_id, original.next_note_id);
+}
+
+#[test]
+fn no_path_on_this_machine_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = rich_project();
+    save(&mut p, dir.path()).unwrap();
+    for sub in ["channels", "patterns"] {
+        for f in names(dir.path(), sub) {
+            let text = fs::read_to_string(dir.path().join(sub).join(&f)).unwrap();
+            assert!(!text.contains("/some/where") && !text.contains("/another/path") && !text.contains("plugin_path"), "{f}");
+        }
+    }
+    let mixer = fs::read_to_string(dir.path().join("mixer.json")).unwrap();
+    assert!(!mixer.contains("/some/where"));
+    let (loaded, _) = load(dir.path()).unwrap();
+    assert!(loaded.channels.iter().all(|c| c.plugin_path.is_none()));
+}
+
+#[test]
+fn saving_twice_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = rich_project();
+    let first = save(&mut p, dir.path()).unwrap();
+    assert!(first.written.contains(&"ghostnote.toml".to_string()));
+    let second = save(&mut p, dir.path()).unwrap();
+    assert!(second.written.is_empty() && second.removed.is_empty(), "{second:?}");
+
+    // And after a load, too: load then save is a no-op.
+    let (mut loaded, _) = load(dir.path()).unwrap();
+    let third = save(&mut loaded, dir.path()).unwrap();
+    assert!(third.written.is_empty(), "load then save rewrote: {:?}", third.written);
+}
+
+#[test]
+fn files_are_small_sorted_and_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Project::starter();
+    save(&mut p, dir.path()).unwrap();
+
+    assert_eq!(
+        names(dir.path(), "channels"),
+        ["001-kick.json", "002-snare.json", "003-closed-hat.json", "004-clap.json", "005-bass-synth.json", "006-lead-synth.json"]
+    );
+    assert_eq!(names(dir.path(), "patterns"), ["01-pattern-1.json", "02-pattern-2.json", "03-pattern-3.json", "04-pattern-4.json"]);
+
+    // Only the hits that are on are written, with plain numbers.
+    let kick = fs::read_to_string(dir.path().join("patterns/01-pattern-1.json")).unwrap();
+    assert!(kick.ends_with('\n'));
+    assert!(kick.contains("\"hits\"") && kick.contains("\"velocity\": 0.85") && !kick.contains("0.8500000"), "{kick}");
+    // Empty patterns carry no tracks at all.
+    let empty = fs::read_to_string(dir.path().join("patterns/02-pattern-2.json")).unwrap();
+    assert!(!empty.contains("hits") && !empty.contains("notes"), "{empty}");
+
+    let manifest = fs::read_to_string(dir.path().join(MANIFEST)).unwrap();
+    assert!(manifest.contains(&format!("format = {FORMAT_VERSION}")));
+    assert!(manifest.contains("tempo = 122.0") && manifest.contains("master_volume = 0.85"), "{manifest}");
+    assert!(manifest.contains("[plugins.\"org.depeche.sub-synth\"]"), "{manifest}");
+    assert!(!manifest.contains("0.8500000"));
+}
+
+#[test]
+fn changing_one_pattern_touches_one_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Project::starter();
+    save(&mut p, dir.path()).unwrap();
+
+    p.patterns[0].track_mut(2).unwrap().steps[4].active = false; // snare hit removed
+    p.patterns[0].track_mut(2).unwrap().steps[5].active = true; //  ...and moved to step 6
+    let report = save(&mut p, dir.path()).unwrap();
+    assert_eq!(report.written, ["patterns/01-pattern-1.json"], "{report:?}");
+}
+
+#[test]
+fn deleting_a_channel_removes_its_file_and_renaming_moves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Project::starter();
+    save(&mut p, dir.path()).unwrap();
+
+    p.channels.retain(|c| c.id != 4);
+    let r = save(&mut p, dir.path()).unwrap();
+    assert!(r.removed.contains(&"channels/004-clap.json".to_string()), "{r:?}");
+    assert!(!dir.path().join("channels/004-clap.json").exists());
+
+    p.channels[0].name = "Big Kick".into();
+    let r = save(&mut p, dir.path()).unwrap();
+    assert!(r.removed.contains(&"channels/001-kick.json".to_string()));
+    assert!(r.written.contains(&"channels/001-big-kick.json".to_string()));
+
+    let (loaded, _) = load(dir.path()).unwrap();
+    assert_eq!(loaded.channels.len(), 5);
+    assert_eq!(loaded.channels[0].name, "Big Kick");
+}
+
+#[test]
+fn rack_order_is_kept_without_renaming_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Project::starter();
+    save(&mut p, dir.path()).unwrap();
+    p.channels.reverse();
+    let r = save(&mut p, dir.path()).unwrap();
+    assert_eq!(r.written, ["ghostnote.toml"], "reordering must touch one file: {r:?}");
+    let (loaded, _) = load(dir.path()).unwrap();
+    let ids: Vec<u32> = loaded.channels.iter().map(|c| c.id).collect();
+    assert_eq!(ids, [6, 5, 4, 3, 2, 1]);
+}
+
+#[test]
+fn third_party_plugins_are_recorded_in_manifest_and_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = rich_project();
+    save(&mut p, dir.path()).unwrap();
+    let manifest = fs::read_to_string(dir.path().join(MANIFEST)).unwrap();
+    assert!(manifest.contains("[plugins.\"ext.vst3.dexed\"]") && manifest.contains("kind = \"vst3\""), "{manifest}");
+    let lock = fs::read_to_string(dir.path().join("ghostnote.lock")).unwrap();
+    assert!(lock.contains("[[plugin]]") && lock.contains("id = \"ext.vst3.dexed\"") && lock.contains("source = \"manual\""), "{lock}");
+    // Built-in plugins need no lock entry.
+    assert!(!lock.contains("org.depeche"), "{lock}");
+}
+
+#[test]
+fn hand_written_manifest_and_lock_entries_survive_a_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = rich_project();
+    save(&mut p, dir.path()).unwrap();
+
+    let manifest_path = dir.path().join(MANIFEST);
+    let manifest = fs::read_to_string(&manifest_path).unwrap().replace("kind = \"vst3\"", "kind = \"vst3\"\nversion = \"^1.0\"\nsource = \"https://example.com/dexed\"");
+    fs::write(&manifest_path, manifest).unwrap();
+    let lock_path = dir.path().join("ghostnote.lock");
+    fs::write(&lock_path, "[[plugin]]\nid = \"ext.vst3.dexed\"\nversion = \"1.0.2\"\nsource = \"registry\"\nsha256 = \"abc123\"\n\n[[plugin]]\nid = \"ext.vst3.unused\"\nsource = \"manual\"\n").unwrap();
+
+    save(&mut p, dir.path()).unwrap();
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    assert!(manifest.contains("version = \"^1.0\"") && manifest.contains("https://example.com/dexed"), "{manifest}");
+    let lock = fs::read_to_string(&lock_path).unwrap();
+    assert!(lock.contains("sha256 = \"abc123\"") && lock.contains("source = \"registry\""), "{lock}");
+    assert!(!lock.contains("unused"), "an entry nothing uses is dropped: {lock}");
+}
+
+#[test]
+fn samples_are_copied_into_the_project_and_hashed() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let wav = elsewhere.path().join("kick.wav");
+    fs::write(&wav, b"RIFF....fake audio").unwrap();
+
+    let mut p = Project::starter();
+    p.channels[0].plugin_id = "org.depeche.sampler".into();
+    p.channels[0].sample_path = Some(wav.to_string_lossy().into_owned());
+    let r = save(&mut p, dir.path()).unwrap();
+    assert_eq!(r.copied_samples, ["samples/kick.wav"], "{r:?}");
+    assert!(dir.path().join("samples/kick.wav").is_file());
+    // The in-memory project now points at the copy.
+    assert!(p.channels[0].sample_path.as_ref().unwrap().ends_with("samples/kick.wav"));
+
+    let channel = fs::read_to_string(dir.path().join("channels/001-kick.json")).unwrap();
+    assert!(channel.contains("\"path\": \"samples/kick.wav\"") && channel.contains("sha256"), "{channel}");
+    assert!(!channel.contains(&elsewhere.path().to_string_lossy().into_owned()));
+
+    // Saving again copies nothing and changes nothing.
+    let again = save(&mut p, dir.path()).unwrap();
+    assert!(again.copied_samples.is_empty() && again.written.is_empty(), "{again:?}");
+
+    let (loaded, report) = load(dir.path()).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert!(Path::new(loaded.channels[0].sample_path.as_ref().unwrap()).is_file());
+
+    // A changed sample is noticed, a missing one too.
+    fs::write(dir.path().join("samples/kick.wav"), b"different").unwrap();
+    let (_, report) = load(dir.path()).unwrap();
+    assert!(report.warnings.iter().any(|w| w.contains("changed")), "{:?}", report.warnings);
+    fs::remove_file(dir.path().join("samples/kick.wav")).unwrap();
+    let (_, report) = load(dir.path()).unwrap();
+    assert!(report.warnings.iter().any(|w| w.contains("missing")), "{:?}", report.warnings);
+}
+
+#[test]
+fn two_different_samples_with_the_same_name_do_not_overwrite_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    fs::write(a.path().join("hit.wav"), b"one").unwrap();
+    fs::write(b.path().join("hit.wav"), b"two").unwrap();
+    let mut p = Project::starter();
+    p.channels[0].sample_path = Some(a.path().join("hit.wav").to_string_lossy().into_owned());
+    p.channels[1].sample_path = Some(b.path().join("hit.wav").to_string_lossy().into_owned());
+    let r = save(&mut p, dir.path()).unwrap();
+    assert_eq!(r.copied_samples.len(), 2, "{r:?}");
+    assert_eq!(fs::read(dir.path().join("samples/hit.wav")).unwrap(), b"one");
+    assert!(names(dir.path(), "samples").len() == 2);
+}
+
+#[test]
+fn a_missing_sample_is_reported_not_fatal() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Project::starter();
+    p.channels[0].sample_path = Some("/definitely/not/here.wav".into());
+    let r = save(&mut p, dir.path()).unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("not found")), "{r:?}");
+}
+
+#[test]
+fn loading_something_that_is_not_a_project_fails_clearly() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!is_project_dir(dir.path()));
+    assert!(matches!(load(dir.path()), Err(ProjectError::NotAProject(_))));
+}
+
+#[test]
+fn a_newer_format_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Project::starter();
+    save(&mut p, dir.path()).unwrap();
+    let path = dir.path().join(MANIFEST);
+    let text = fs::read_to_string(&path).unwrap().replace(&format!("format = {FORMAT_VERSION}"), "format = 99");
+    fs::write(&path, text).unwrap();
+    match load(dir.path()) {
+        Err(ProjectError::UnsupportedFormat { found: 99, supported }) => assert_eq!(supported, FORMAT_VERSION),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn damaged_files_name_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Project::starter();
+    save(&mut p, dir.path()).unwrap();
+    fs::write(dir.path().join("channels/001-kick.json"), "{ not json").unwrap();
+    let err = load(dir.path()).unwrap_err().to_string();
+    assert!(err.contains("001-kick.json"), "{err}");
+}
+
+#[test]
+fn a_channel_missing_from_the_manifest_list_is_still_loaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Project::starter();
+    save(&mut p, dir.path()).unwrap();
+    let path = dir.path().join(MANIFEST);
+    let text = fs::read_to_string(&path).unwrap();
+    let text = text.lines().filter(|l| !l.trim_start().starts_with("channels")).collect::<Vec<_>>().join("\n");
+    fs::write(&path, text).unwrap();
+    // Remove the multi-line array body, too, if the serializer wrapped it.
+    let text = fs::read_to_string(&path).unwrap();
+    let cleaned: String = text.lines().filter(|l| !l.trim().ends_with(',') && l.trim() != "]").collect::<Vec<_>>().join("\n");
+    fs::write(&path, cleaned).unwrap();
+    let (loaded, _) = load(dir.path()).unwrap();
+    assert_eq!(loaded.channels.len(), 6, "channels not in the list go last, by id");
+    assert_eq!(loaded.channels[0].id, 1);
+}
+
+#[test]
+fn legacy_dsp_json_converts_losslessly_enough_to_play() {
+    // A .dsp file is the same Project; opening one and saving it as a folder is the migration path.
+    let json = Project::starter().to_json().unwrap();
+    let mut from_dsp = Project::from_json(&json).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    save(&mut from_dsp, dir.path()).unwrap();
+    let (back, _) = load(dir.path()).unwrap();
+    assert_eq!(back.channels.len(), from_dsp.channels.len());
+    assert_eq!(back.arrangement.len(), from_dsp.arrangement.len());
+}
