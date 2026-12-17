@@ -12,7 +12,7 @@
 [![built with](https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Tauri%20%C2%B7%20React-2d2d2d?style=flat-square)](#architecture)
 [![license](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2d2d2d?style=flat-square)](#license)
 
-**[▶ Try the live demo in your browser](https://timurcravtov.github.io/Ghostnote/)** · no install, simulated backend, sound via WebAudio
+Try the [live demo](https://timurcravtov.github.io/Ghostnote/) in your browser · no install, simulated backend, sound via WebAudio
 
 </div>
 
