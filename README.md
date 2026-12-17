@@ -37,10 +37,10 @@ gaps they leave:
 
 | Gap in most DAWs | What Ghostnote does about it |
 | --- | --- |
-| Projects are opaque binary blobs, so no diff, no merge | Git-native project folders with small, diffable files ([design](docs/GIT_NATIVE.md)) |
+| No history: going back means a folder of `song-final-v7` copies | Version control built in: save, see and open versions of a song, all inside one `.gnote` file ([how it works](docs/PROJECT_FORMAT.md)) |
 | A project breaks a year later: "missing plugin", a plugin update that sounds different | Plugins are requested by ID and recorded in a lock file; opening a project lists what is missing and downloads open-source plugins with a checked SHA-256 |
-| Proprietary, hard-to-read project formats | Open, documented, human-readable files, plus the open [DSPF](docs/DSPF_SPEC.md) plugin format |
-| "What if the chorus were half-time?" means copying the project | Versions of a song are Git branches |
+| Proprietary, hard-to-read project formats | An open, documented project file (SQLite holding readable JSON), plus the open [DSPF](docs/DSPF_SPEC.md) plugin format |
+| "What if the chorus were half-time?" means copying the project | Versions of a song are branches inside the project file |
 | Limited scripting, no way for tools or agents to drive the app | A scriptable engine; an MCP server is planned |
 | Rendering needs the GUI | The engine already renders offline, so a command-line render is a natural next step |
 | Locked to one OS, or paid-only | Windows, macOS and Linux, free and open source |
@@ -89,7 +89,7 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
 
 **Projects**
 
-- Save and load human-readable `.dsp` (JSON) projects.
+- Save a song as one `.gnote` file, with version history built in.
 
 ## Plugin compatibility
 
@@ -120,49 +120,27 @@ effects and the open **DSPF** format.
 - **Not supported yet:** AU, CLAP and AAX. The [browser demo](https://timurcravtov.github.io/Ghostnote/preview/)
   has no plugin hosting.
 
-## Git-native projects
+## Version control, built in
 
-A Ghostnote project is a **folder** you can version, branch and share, not a single binary blob.
-**Git 2.23 or newer is required** for the desktop app: Ghostnote checks for it on startup and, if
-it is missing, shows a dialog with the download page and an install command for your system.
+A project is one `.gnote` file holding the song, its samples and its whole version history. There is
+no Git to install and no folder to manage.
 
-```text
-my-song/
-├─ my-song.gnote      # double-click to open the project in Ghostnote (holds no music)
-├─ ghostnote.toml     # manifest: name, tempo, rack order, plugin requirements
-├─ ghostnote.lock     # plugins the project uses
-├─ channels/  patterns/  arrangement.json  mixer.json   # small files, stable field order
-├─ samples/           # your audio, copied in and hashed (Git LFS ready)
-├─ .gitignore         # generated: caches, exports and plugin binaries stay out of Git
-├─ .gitattributes     # generated: LF line endings and LFS rules for audio
-└─ .ghostnote/        # local cache, never committed
-```
-
-- **Double-click to open.** Every project holds a small `<folder name>.gnote` file, and the
-  installed app registers the `.gnote` type, so opening that file opens the project. Projects saved
-  before this get one the next time you open them in the app. **File → Open project…** picks a
-  `.gnote` file too, and `ghostnote info my-song/my-song.gnote` works on the command line.
-- **Save as project folder** (**File** menu, `Ctrl`+`S`): writes only the files that changed, so a
-  small edit is a small Git diff. **Open project folder** loads one back; **Open .dsp file** still
-  works for old projects.
-- **Git in the app.** The **Source Control** window (`Ctrl`+`Shift`+`G`, or the branch in the
-  status bar) runs the real `git` in your project folder: initialize a repository, stage and
-  discard changes, commit, browse history, switch or create branches (song versions) and restore an
-  earlier version.
-- **Plugins by ID, not by path.** Projects record plugin IDs such as `ext.vst3.Dexed`, never file
-  paths. Opening a project on a new machine lists the plugins it lacks and downloads the
-  open-source ones with a checked SHA-256 (File → Project plugins…).
-- **Built-in `.gitignore` and `.gitattributes`.** Created with every project and never overwritten.
-
-Implemented today: the folder format, the Git integration, the Git requirement and the plugin
-resolver. Still planned: a side-by-side "what changed" view for song variations, and a merge driver
-that understands patterns. The design and rollout stages are in
-[`docs/GIT_NATIVE.md`](docs/GIT_NATIVE.md). The [browser demo](https://timurcravtov.github.io/Ghostnote/preview/)
-has no filesystem, so its Source Control window runs on simulated data.
+- **Save a version** (**File > Save version…**): give it a name, and optionally pick a directory to
+  also get that version as a `.gnote` file of its own.
+- **See your versions** in the **History** panel (`Ctrl`+`Shift`+`G`, or the branch in the status
+  bar), with the files each one changed.
+- **Open any version** to look at the song as it was, then go back to the latest, restore it, or
+  start a branch from it.
+- **Branch** to try an idea ("what if the chorus was half-time?"), and stage and commit only some
+  changes when you want that level of control.
 
 <p align="center">
-  <img src="docs/assets/screenshot-git.png" alt="The Source Control window next to the channel rack" width="900">
+  <img src="docs/assets/screenshot-history.png" alt="Ghostnote with the History panel open on an older version of a song" width="900">
 </p>
+
+**File > Save** (`Ctrl`+`S`) saves without making a version. Folder projects from older releases
+come in with **File > Import project folder**. Details, including the file layout, are in
+[`docs/PROJECT_FORMAT.md`](docs/PROJECT_FORMAT.md).
 
 ## Getting started
 
@@ -171,7 +149,7 @@ has no filesystem, so its Source Control window runs on simulated data.
 > `.github/workflows/pages.yml` on every push to `main`.
 
 You need [Rust](https://rustup.rs) (stable), [Node.js](https://nodejs.org) 18 or newer and
-[Git](https://git-scm.com/downloads) 2.23 or newer (the app uses it for project history).
+[Git](https://git-scm.com/downloads) to clone the repository.
 On Linux, install the Tauri system dependencies first (see the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)).
 
@@ -241,7 +219,7 @@ Ghostnote is a Cargo workspace plus a web UI.
 | `crates/dspf-host` | Dynamic library loader and unified plugin registry |
 | `crates/plugins-builtin` | Built-in drums, synths, sampler and effects |
 | `crates/vst-host` | VST2 and VST3 plugin hosting |
-| `crates/project` | Git-native project folders, the plugin registry and downloads, and the system `git` wrapper |
+| `crates/project` | `.gnote` project files with built-in version history, the plugin registry and downloads |
 | `crates/cli` | The `ghostnote` command-line tool and MCP server |
 | `crates/example-plugin` | `FM Bell`, an external DSPF plugin proving dynamic loading end to end |
 | `crates/app` | Early `egui` frontend (the workspace default member, not the main app) |
@@ -251,7 +229,7 @@ Useful checks:
 ```bash
 cd ui && npx tsc -b          # type-check the interface
 cargo check -p depeche-tauri # check the Tauri crate and its capabilities
-cargo test -p engine -p ghostnote-project -p ghostnote-cli   # engine, project folders and the CLI
+cargo test -p engine -p ghostnote-project -p ghostnote-cli   # engine, project files and the CLI
 ```
 
 ### Writing a plugin
