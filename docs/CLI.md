@@ -8,8 +8,7 @@ server. It also runs an **MCP server**, so an AI agent can look inside a project
 cargo run --release -p ghostnote-cli -- --help      # or build it and use the `ghostnote` binary
 ```
 
-A *project* is a project folder (see [Git-native projects](GIT_NATIVE.md)), its `ghostnote.toml`,
-or a legacy `.dsp` file.
+A *project* is a `.gnote` file (see [Project files](PROJECT_FORMAT.md)), or an older project folder or its `ghostnote.toml`.
 
 ## Commands
 
@@ -72,7 +71,7 @@ For Claude Code: `claude mcp add ghostnote -- ghostnote mcp`.
 | `ghostnote_render` | writes one audio file |
 | `ghostnote_stems` | writes a folder of WAV files |
 | `ghostnote_midi_export` | writes one `.mid` file |
-| `ghostnote_midi_import` | **changes the project folder** (adds a pattern and instruments) |
+| `ghostnote_midi_import` | **changes the project** (adds a pattern and instruments) |
 | `ghostnote_install_plugins` | downloads into the plugins folder (uses the network) |
 
 Every tool takes `project`. Tools that write files refuse to replace one unless the call says
