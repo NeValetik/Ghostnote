@@ -269,6 +269,24 @@ function playSynthVoice(ctx: BaseAudioContext, kindOrName: string, midi: number,
   out.connect(voiceBus(ctx));
   const hold = Math.max(0.06, opts.length ?? 0.3);
 
+  // Plain waveform instruments: a bare oscillator with a short attack and release.
+  const wave = /^(sine|triangle|square|saw)/.exec(lower)?.[1];
+  if (wave) {
+    const osc = ctx.createOscillator();
+    osc.type = wave === "saw" ? "sawtooth" : (wave as OscillatorType);
+    osc.frequency.value = 440 * Math.pow(2, (midi - 69) / 12);
+    const g = ctx.createGain();
+    const end = now + hold;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.004);
+    g.gain.setValueAtTime(0.22, end);
+    g.gain.exponentialRampToValueAtTime(0.0001, end + 0.12);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(end + 0.14);
+    return hold + 0.14;
+  }
+
   if (lower.includes("kick")) {
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
@@ -576,6 +594,66 @@ const MOCK_PLUGINS: PluginDescriptor[] = [
       { id: 5, name: "Decay", unit: "ms", min: 10, max: 1500, default_value: 190 },
       { id: 6, name: "Sustain", unit: "%", min: 0, max: 100, default_value: 45 },
       { id: 7, name: "Release", unit: "ms", min: 10, max: 2000, default_value: 110 },
+    ],
+  },
+  {
+    id: "org.depeche.wave-sine",
+    name: "Sine",
+    vendor: "Ghostnote",
+    version: "0.1.0",
+    category: "Instrument",
+    format: "builtin",
+    is_external: false,
+    loadable: true,
+    path: null,
+    params: [
+      { id: 0, name: "Attack", unit: "ms", min: 1, max: 500, default_value: 4 },
+      { id: 1, name: "Release", unit: "ms", min: 10, max: 1500, default_value: 120 },
+    ],
+  },
+  {
+    id: "org.depeche.wave-triangle",
+    name: "Triangle",
+    vendor: "Ghostnote",
+    version: "0.1.0",
+    category: "Instrument",
+    format: "builtin",
+    is_external: false,
+    loadable: true,
+    path: null,
+    params: [
+      { id: 0, name: "Attack", unit: "ms", min: 1, max: 500, default_value: 4 },
+      { id: 1, name: "Release", unit: "ms", min: 10, max: 1500, default_value: 120 },
+    ],
+  },
+  {
+    id: "org.depeche.wave-square",
+    name: "Square",
+    vendor: "Ghostnote",
+    version: "0.1.0",
+    category: "Instrument",
+    format: "builtin",
+    is_external: false,
+    loadable: true,
+    path: null,
+    params: [
+      { id: 0, name: "Attack", unit: "ms", min: 1, max: 500, default_value: 4 },
+      { id: 1, name: "Release", unit: "ms", min: 10, max: 1500, default_value: 120 },
+    ],
+  },
+  {
+    id: "org.depeche.wave-saw",
+    name: "Saw",
+    vendor: "Ghostnote",
+    version: "0.1.0",
+    category: "Instrument",
+    format: "builtin",
+    is_external: false,
+    loadable: true,
+    path: null,
+    params: [
+      { id: 0, name: "Attack", unit: "ms", min: 1, max: 500, default_value: 4 },
+      { id: 1, name: "Release", unit: "ms", min: 10, max: 1500, default_value: 120 },
     ],
   },
   {
