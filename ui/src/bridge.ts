@@ -11,6 +11,7 @@ import type {
   InitialState,
   MixerInsert,
   PianoNote,
+  Pattern,
   PluginDescriptor,
   Project,
   RescanResult,
@@ -210,9 +211,48 @@ export async function auditionLocalSample(filePath: string): Promise<PreviewHand
  * Builds one preview voice on any audio context and returns its length in seconds.
  * Shared by live audition and offline waveform rendering so both match.
  */
-function playSynthVoice(ctx: BaseAudioContext, kindOrName: string, midi: number): number {
+interface VoiceOpts {
+  /** Linear gain multiplier (channel volume × note velocity). */
+  gain?: number;
+  /** Held note length in seconds, for sustained voices. */
+  length?: number;
+}
+
+const voiceBuses = new WeakMap<BaseAudioContext, AudioNode>();
+/** One soft limiter per context so dense patterns don't clip. */
+function voiceBus(ctx: BaseAudioContext): AudioNode {
+  let bus = voiceBuses.get(ctx);
+  if (!bus) {
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.knee.value = 12;
+    comp.ratio.value = 5;
+    comp.attack.value = 0.004;
+    comp.release.value = 0.15;
+    comp.connect(ctx.destination);
+    bus = comp;
+    voiceBuses.set(ctx, bus);
+  }
+  return bus;
+}
+
+function noiseBurst(ctx: BaseAudioContext, dur: number, decay: number): AudioBufferSourceNode {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * decay));
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  return src;
+}
+
+function playSynthVoice(ctx: BaseAudioContext, kindOrName: string, midi: number, opts: VoiceOpts = {}): number {
   const now = ctx.currentTime;
   const lower = kindOrName.toLowerCase();
+  const out = ctx.createGain();
+  out.gain.value = opts.gain ?? 1;
+  out.connect(voiceBus(ctx));
+  const hold = Math.max(0.06, opts.length ?? 0.3);
 
   if (lower.includes("kick")) {
     const osc = ctx.createOscillator();
@@ -221,53 +261,138 @@ function playSynthVoice(ctx: BaseAudioContext, kindOrName: string, midi: number)
     osc.frequency.exponentialRampToValueAtTime(46, now + 0.12);
     g.gain.setValueAtTime(0.65, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-    osc.connect(g).connect(ctx.destination);
+    osc.connect(g).connect(out);
     osc.start(now);
     osc.stop(now + 0.3);
     return 0.3;
   }
 
-  if (lower.includes("hat") || lower.includes("clap") || lower.includes("snare")) {
-    const dur = lower.includes("hat") ? 0.08 : 0.18;
-    const len = Math.floor(ctx.sampleRate * dur);
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
-    }
-    const noise = ctx.createBufferSource();
-    noise.buffer = buf;
-    const filter = ctx.createBiquadFilter();
-    filter.type = lower.includes("hat") ? "highpass" : "bandpass";
-    filter.frequency.value = Math.min(lower.includes("hat") ? 7200 : 1800, ctx.sampleRate * 0.45);
-    const g = ctx.createGain();
-    g.gain.value = 0.45;
-    noise.connect(filter).connect(g).connect(ctx.destination);
+  if (lower.includes("rim") || lower.includes("perc")) {
+    const click = ctx.createOscillator();
+    const cg = ctx.createGain();
+    click.type = "triangle";
+    click.frequency.setValueAtTime(1700, now);
+    click.frequency.exponentialRampToValueAtTime(900, now + 0.03);
+    cg.gain.setValueAtTime(0.3, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    click.connect(cg).connect(out);
+    click.start(now);
+    click.stop(now + 0.06);
+    const noise = noiseBurst(ctx, 0.05, 0.3);
+    const f = ctx.createBiquadFilter();
+    f.type = "bandpass";
+    f.frequency.value = 3200;
+    const ng = ctx.createGain();
+    ng.gain.value = 0.25;
+    noise.connect(f).connect(ng).connect(out);
     noise.start(now);
+    return 0.06;
+  }
+
+  if (lower.includes("hat") || lower.includes("clap") || lower.includes("snare")) {
+    const isHat = lower.includes("hat");
+    const open = lower.includes("open");
+    const dur = isHat ? (open ? 0.3 : 0.08) : 0.18;
+    const noise = noiseBurst(ctx, dur, open ? 0.45 : 0.28);
+    const filter = ctx.createBiquadFilter();
+    filter.type = isHat ? "highpass" : "bandpass";
+    filter.frequency.value = Math.min(isHat ? 7200 : 1800, ctx.sampleRate * 0.45);
+    const g = ctx.createGain();
+    g.gain.value = isHat ? 0.32 : 0.45;
+    noise.connect(filter).connect(g).connect(out);
+    noise.start(now);
+    if (lower.includes("snare")) {
+      // a short tonal body under the noise
+      const body = ctx.createOscillator();
+      const bg = ctx.createGain();
+      body.type = "triangle";
+      body.frequency.setValueAtTime(220, now);
+      body.frequency.exponentialRampToValueAtTime(150, now + 0.08);
+      bg.gain.setValueAtTime(0.3, now);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      body.connect(bg).connect(out);
+      body.start(now);
+      body.stop(now + 0.12);
+    }
     return dur;
   }
 
   const freq = 440 * Math.pow(2, (midi - 69) / 12);
-  const osc = ctx.createOscillator();
   const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
   const g = ctx.createGain();
+
+  if (lower.includes("pad")) {
+    // Slow, detuned saws for chords.
+    filter.frequency.value = 1500;
+    const end = now + hold;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.09, now + Math.min(0.2, hold * 0.4));
+    g.gain.setValueAtTime(0.09, end);
+    g.gain.exponentialRampToValueAtTime(0.0001, end + 0.45);
+    for (const det of [-7, 7]) {
+      const osc = ctx.createOscillator();
+      osc.type = "sawtooth";
+      osc.frequency.value = freq;
+      osc.detune.value = det;
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(end + 0.5);
+    }
+    filter.connect(g).connect(out);
+    return hold + 0.45;
+  }
+
+  if (lower.includes("pluck") || lower.includes("bell")) {
+    filter.frequency.value = 5200;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.32, now + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    for (const [type, mul, lvl] of [["triangle", 1, 1], ["sine", 2, 0.35]] as const) {
+      const osc = ctx.createOscillator();
+      const og = ctx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq * mul;
+      og.gain.value = lvl;
+      osc.connect(og).connect(filter);
+      osc.start(now);
+      osc.stop(now + 0.42);
+    }
+    filter.connect(g).connect(out);
+    return 0.42;
+  }
+
+  const osc = ctx.createOscillator();
   osc.type = lower.includes("lead") ? "square" : "sawtooth";
   osc.frequency.setValueAtTime(freq, now);
-  filter.type = "lowpass";
-  filter.frequency.setValueAtTime(2400, now);
-  filter.frequency.exponentialRampToValueAtTime(520, now + 0.25);
-  g.gain.setValueAtTime(0.25, now);
-  g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
-  osc.connect(filter).connect(g).connect(ctx.destination);
+  filter.frequency.setValueAtTime(lower.includes("lead") ? 3000 : 2400, now);
+  filter.frequency.exponentialRampToValueAtTime(520, now + Math.min(0.25, hold));
+  const level = lower.includes("lead") ? 0.14 : 0.25;
+  g.gain.setValueAtTime(level, now);
+  g.gain.setValueAtTime(level, now + Math.max(0.05, hold - 0.04));
+  g.gain.exponentialRampToValueAtTime(0.001, now + Math.max(0.05, hold - 0.04) + 0.1);
+  osc.connect(filter).connect(g).connect(out);
   osc.start(now);
-  osc.stop(now + 0.35);
-  return 0.35;
+  osc.stop(now + hold + 0.1);
+  if (lower.includes("bass")) {
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = "sine";
+    sub.frequency.value = freq;
+    sg.gain.setValueAtTime(0.3, now);
+    sg.gain.setValueAtTime(0.3, now + Math.max(0.05, hold - 0.04));
+    sg.gain.exponentialRampToValueAtTime(0.001, now + Math.max(0.05, hold - 0.04) + 0.1);
+    sub.connect(sg).connect(out);
+    sub.start(now);
+    sub.stop(now + hold + 0.1);
+  }
+  return hold + 0.1;
 }
 
-export function auditionSynthPreview(kindOrName: string, midi = 60): PreviewHandle {
+export function auditionSynthPreview(kindOrName: string, midi = 60, opts?: VoiceOpts): PreviewHandle {
   const ctx = ensureAudioCtx();
   const startedAt = ctx.currentTime;
-  const duration = playSynthVoice(ctx, kindOrName, midi);
+  const duration = playSynthVoice(ctx, kindOrName, midi, opts);
   return { duration, startedAt, context: ctx };
 }
 
@@ -522,6 +647,7 @@ function freeMixerTrack(p: Project): number | null {
 }
 
 function makeStarterMockProject(): Project {
+  const demo = buildDemoSong();
   return normalizeMockProject({
     name: "Untitled Beat",
     bpm: 122,
@@ -529,10 +655,17 @@ function makeStarterMockProject(): Project {
     master_volume: 0.85,
     metronome: false,
     active_pattern: 0,
-    next_channel_id: 7,
-    next_note_id: 20,
+    next_channel_id: 11,
+    next_note_id: demo.nextNoteId,
     mixer: [],
-    arrangement: [],
+    // intro, groove, chorus, breakdown, chorus again (pattern indexes are into `patterns`)
+    arrangement: [
+      { id: 1, track: 0, bar: 0, pattern: 1, length_bars: 2, muted: false },
+      { id: 2, track: 1, bar: 2, pattern: 0, length_bars: 2, muted: false },
+      { id: 3, track: 2, bar: 4, pattern: 2, length_bars: 2, muted: false },
+      { id: 4, track: 3, bar: 6, pattern: 3, length_bars: 2, muted: false },
+      { id: 5, track: 2, bar: 8, pattern: 2, length_bars: 2, muted: false },
+    ],
     muted_tracks: [],
     channels: [
       {
@@ -613,48 +746,163 @@ function makeStarterMockProject(): Project {
           [4, 12], [5, 240], [6, 55], [7, 260],
         ],
       },
-    ],
-    patterns: [
       {
-        name: "Pattern 1",
-        num_steps: 16,
-        tracks: [
-          { channel_id: 1, steps: makeSteps([0, 4, 8, 12]), notes: [] },
-          { channel_id: 2, steps: makeSteps([4, 12]), notes: [] },
-          { channel_id: 3, steps: makeSteps([0, 2, 4, 6, 8, 10, 12, 14, 15]), notes: [] },
-          { channel_id: 4, steps: makeSteps([12]), notes: [] },
-          {
-            channel_id: 5,
-            steps: makeSteps([]),
-            notes: [
-              { id: 1, pitch: 45, start_step: 0, duration_steps: 1.5, velocity: 0.9 },
-              { id: 2, pitch: 45, start_step: 2, duration_steps: 1.0, velocity: 0.78 },
-              { id: 3, pitch: 48, start_step: 4, duration_steps: 1.5, velocity: 0.85 },
-              { id: 4, pitch: 45, start_step: 6, duration_steps: 1.5, velocity: 0.82 },
-              { id: 5, pitch: 41, start_step: 8, duration_steps: 1.5, velocity: 0.9 },
-              { id: 6, pitch: 41, start_step: 10, duration_steps: 1.0, velocity: 0.75 },
-              { id: 7, pitch: 43, start_step: 12, duration_steps: 1.5, velocity: 0.88 },
-              { id: 8, pitch: 45, start_step: 14, duration_steps: 1.5, velocity: 0.82 },
-            ],
-          },
-          {
-            channel_id: 6,
-            steps: makeSteps([]),
-            notes: [
-              { id: 9, pitch: 69, start_step: 0, duration_steps: 2.0, velocity: 0.75 },
-              { id: 10, pitch: 72, start_step: 3, duration_steps: 1.5, velocity: 0.72 },
-              { id: 11, pitch: 76, start_step: 6, duration_steps: 2.0, velocity: 0.8 },
-              { id: 12, pitch: 74, start_step: 10, duration_steps: 2.0, velocity: 0.74 },
-              { id: 13, pitch: 72, start_step: 13, duration_steps: 2.5, velocity: 0.78 },
-            ],
-          },
+        id: 7,
+        name: "Open Hat",
+        plugin_id: "org.depeche.hihat",
+        color: [150, 180, 160],
+        volume: 0.6,
+        pan: 0.22,
+        muted: false,
+        solo: false,
+        mixer_track: null,
+        param_values: [[0, 230], [1, 66], [2, 55]],
+      },
+      {
+        id: 8,
+        name: "Rim",
+        plugin_id: "org.depeche.snare",
+        color: [190, 140, 120],
+        volume: 0.55,
+        pan: -0.25,
+        muted: false,
+        solo: false,
+        mixer_track: null,
+        param_values: [[0, 300], [1, 20], [2, 60], [3, 10]],
+      },
+      {
+        id: 9,
+        name: "Pad",
+        plugin_id: "org.depeche.sub-synth",
+        color: [140, 120, 200],
+        volume: 0.6,
+        pan: 0,
+        muted: false,
+        solo: false,
+        mixer_track: null,
+        param_values: [
+          [0, 1], [1, 1400], [2, 12], [3, 14],
+          [4, 380], [5, 600], [6, 80], [7, 900],
         ],
       },
-      { name: "Pattern 2", num_steps: 16, tracks: [] },
-      { name: "Pattern 3", num_steps: 16, tracks: [] },
-      { name: "Pattern 4", num_steps: 16, tracks: [] },
+      {
+        id: 10,
+        name: "Pluck",
+        plugin_id: "org.depeche.sub-synth",
+        color: [98, 168, 176],
+        volume: 0.55,
+        pan: -0.1,
+        muted: false,
+        solo: false,
+        mixer_track: null,
+        param_values: [
+          [0, 2], [1, 4200], [2, 22], [3, 5],
+          [4, 2], [5, 150], [6, 10], [7, 140],
+        ],
+      },
     ],
+    patterns: demo.patterns,
   });
+}
+
+/**
+ * A small A-minor house sketch for the browser demo: Am - F - G - Am bass line, pad chords,
+ * a pluck arpeggio, and four patterns that make a short song (intro, groove, chorus, breakdown).
+ */
+function buildDemoSong(): { patterns: Pattern[]; nextNoteId: number } {
+  let nid = 1;
+  type NoteSpec = [pitch: number, start: number, dur: number, vel: number];
+  const notes = (specs: NoteSpec[]) =>
+    specs.map(([pitch, start_step, duration_steps, velocity]) => ({
+      id: nid++,
+      pitch,
+      start_step,
+      duration_steps,
+      velocity,
+    }));
+  const none = () => makeSteps([]);
+
+  const bass: NoteSpec[] = [
+    [45, 0, 1.5, 0.9], [45, 2, 1.0, 0.78], [48, 4, 1.5, 0.85], [45, 6, 1.5, 0.82],
+    [41, 8, 1.5, 0.9], [41, 10, 1.0, 0.75], [43, 12, 1.5, 0.88], [45, 14, 1.5, 0.82],
+  ];
+  const lead: NoteSpec[] = [
+    [69, 0, 2.0, 0.75], [72, 3, 1.5, 0.72], [76, 6, 2.0, 0.8], [74, 10, 2.0, 0.74], [72, 13, 2.5, 0.78],
+  ];
+  const padChords: NoteSpec[] = [
+    [57, 0, 8, 0.6], [60, 0, 8, 0.6], [64, 0, 8, 0.6], // Am
+    [53, 8, 8, 0.6], [57, 8, 8, 0.6], [60, 8, 8, 0.6], // F
+  ];
+  const pluck: NoteSpec[] = [
+    [69, 0, 1, 0.75], [72, 2, 1, 0.65], [76, 4, 1, 0.7], [72, 6, 1, 0.6],
+    [65, 8, 1, 0.75], [69, 10, 1, 0.65], [72, 12, 1, 0.7], [69, 14, 1, 0.6],
+  ];
+  const hatAccents = { 0: 0.55, 2: 0.95, 4: 0.55, 6: 0.95, 8: 0.55, 10: 0.95, 12: 0.55, 14: 0.95, 15: 0.5 };
+  const hatsAll = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+  const hats16 = { ...Object.fromEntries(hatsAll.map((i) => [i, i % 2 ? 0.4 : 0.75])) };
+
+  const track = (channel_id: number, steps = none(), n: NoteSpec[] = []) => ({
+    channel_id,
+    steps,
+    notes: notes(n),
+  });
+
+  // Pattern 1: the main groove, what you hear first.
+  const groove: Pattern = {
+    name: "Groove",
+    num_steps: 16,
+    tracks: [
+      track(1, makeSteps([0, 4, 8, 12])),
+      track(2, makeSteps([4, 12])),
+      track(3, makeSteps([0, 2, 4, 6, 8, 10, 12, 14, 15], hatAccents)),
+      track(4, makeSteps([12])),
+      track(5, none(), bass),
+      track(6, none(), lead),
+      track(7, makeSteps([6, 14], { 6: 0.75, 14: 0.85 })),
+      track(8, makeSteps([3, 11], { 3: 0.55, 11: 0.45 })),
+      track(9, none(), padChords),
+    ],
+  };
+  // Pattern 2: intro, no bass/lead/snare.
+  const intro: Pattern = {
+    name: "Intro",
+    num_steps: 16,
+    tracks: [
+      track(1, makeSteps([0, 4, 8, 12])),
+      track(3, makeSteps([2, 6, 10, 14], { 2: 0.6, 6: 0.6, 10: 0.6, 14: 0.7 })),
+      track(7, makeSteps([14], { 14: 0.7 })),
+      track(9, none(), padChords),
+      track(10, none(), pluck.slice(0, 4)),
+    ],
+  };
+  // Pattern 3: chorus, everything plus the pluck arpeggio and 16th hats.
+  const chorus: Pattern = {
+    name: "Chorus",
+    num_steps: 16,
+    tracks: [
+      track(1, makeSteps([0, 4, 8, 12])),
+      track(2, makeSteps([4, 12])),
+      track(3, makeSteps(hatsAll, hats16)),
+      track(4, makeSteps([4, 12])),
+      track(5, none(), bass),
+      track(6, none(), lead.map(([p, s, d, v]) => [p + 12, s, d, v] as NoteSpec)),
+      track(7, makeSteps([6, 14], { 6: 0.8, 14: 0.9 })),
+      track(8, makeSteps([3, 7, 11, 15], { 3: 0.55, 7: 0.4, 11: 0.5, 15: 0.4 })),
+      track(9, none(), padChords),
+      track(10, none(), pluck),
+    ],
+  };
+  // Pattern 4: breakdown, no drums.
+  const breakdown: Pattern = {
+    name: "Breakdown",
+    num_steps: 16,
+    tracks: [
+      track(5, none(), bass.filter((_, i) => i % 2 === 0)),
+      track(9, none(), padChords),
+      track(10, none(), pluck),
+    ],
+  };
+  return { patterns: [groove, intro, chorus, breakdown], nextNoteId: nid };
 }
 
 let mockProject = makeStarterMockProject();
@@ -784,11 +1032,27 @@ export const dawBridge = {
         }
         if (curStep !== mockLastStep) {
           mockLastStep = curStep;
+          const stepSec = 60 / mockProject.bpm / 4;
+          const anySolo = mockProject.channels.some((c) => c.solo);
           for (const ch of mockProject.channels) {
-            if (ch.muted || localStep === null || !pat) continue;
+            if (ch.muted || (anySolo && !ch.solo) || localStep === null || !pat) continue;
             const tr = pat.tracks.find((t) => t.channel_id === ch.id);
-            if (tr?.steps[localStep]?.active) {
-              auditionSynthPreview(ch.name, tr.steps[localStep].note);
+            if (!tr) continue;
+            const cell = tr.steps[localStep];
+            if (cell?.active) {
+              auditionSynthPreview(ch.name, cell.note, { gain: ch.volume * cell.velocity });
+            }
+            // Piano-roll notes that start inside this step (sub-step starts are delayed).
+            for (const n of tr.notes) {
+              const off = n.start_step - localStep;
+              if (off < 0 || off >= 1) continue;
+              const play = () =>
+                auditionSynthPreview(ch.name, n.pitch, {
+                  gain: ch.volume * n.velocity,
+                  length: n.duration_steps * stepSec,
+                });
+              if (off === 0) play();
+              else window.setTimeout(play, off * stepSec * 1000);
             }
           }
         }
