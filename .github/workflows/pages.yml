@@ -1,6 +1,8 @@
-name: Deploy demo
+name: Deploy site
 
-# Builds the UI in browser mode (mock backend + WebAudio) and publishes it to GitHub Pages.
+# Builds the website (site/) and the browser demo (ui/) and publishes both to GitHub Pages:
+#   /          website: home, downloads, docs, about
+#   /preview/  the live demo (mock backend + WebAudio)
 # One-time setup: Settings -> Pages -> Source: "GitHub Actions".
 
 on:
@@ -8,6 +10,10 @@ on:
     branches: [main]
     paths:
       - "ui/**"
+      - "site/**"
+      - "docs/**"
+      - "README.md"
+      - "CONTRIBUTING.md"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -25,25 +31,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+        id: pages
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - name: Install
-        working-directory: ui
-        run: npm ci
-      - name: Build
+          cache-dependency-path: |
+            ui/package-lock.json
+            site/package-lock.json
+      - name: Build the website
+        working-directory: site
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          npm ci
+          npm run build
+      - name: Build the live demo into /preview
         working-directory: ui
         env:
-          GHOSTNOTE_BASE: /${{ github.event.repository.name }}/
+          GHOSTNOTE_BASE: ${{ steps.pages.outputs.base_path }}/preview/
           VITE_DEMO: "1"
-        run: npm run build
-      - name: SPA fallback
-        run: cp ui/dist/index.html ui/dist/404.html
+        run: |
+          npm ci
+          npm run build -- --outDir ../site/dist/preview --emptyOutDir
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: ui/dist
+          path: site/dist
 
   deploy:
     needs: build
