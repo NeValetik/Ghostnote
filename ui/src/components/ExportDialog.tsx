@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Download, X } from "lucide-react";
 import { dawBridge } from "../bridge";
-import type { ExportFormat, ExportOptions, Project } from "../types";
+import type { ExportDone, ExportFormat, ExportOptions, Project } from "../types";
+import { stemList } from "../stems";
 
 interface ExportDialogProps {
   project: Project;
@@ -14,7 +15,7 @@ interface ExportDialogProps {
 type Phase =
   | { kind: "setup"; error?: string }
   | { kind: "rendering"; path: string; progress: number }
-  | { kind: "done"; path: string; seconds: number }
+  | { kind: "done"; path: string; seconds: number; files?: number; lufs?: number; peak_db?: number }
   | { kind: "failed"; error: string };
 
 const WAV_DEPTHS = [
@@ -83,18 +84,22 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   const songSeconds = (songBars * 4 * 60) / project.bpm;
 
   // Estimated file size: WAV is exact, MP3 follows the bitrate.
+  const stems = useMemo(() => (format === "stems" ? stemList(project) : []), [format, project]);
+  const wavMb = (songSeconds + 4) * saved.sampleRate * 2 * (saved.bits / 8) / 1e6;
   const sizeMb =
-    format === "wav"
-      ? (songSeconds * saved.sampleRate * 2 * (saved.bits / 8)) / 1e6
-      : (songSeconds * saved.kbps * 1000) / 8 / 1e6;
+    format === "stems"
+      ? wavMb * stems.length
+      : format === "wav"
+        ? (songSeconds * saved.sampleRate * 2 * (saved.bits / 8)) / 1e6
+        : (songSeconds * saved.kbps * 1000) / 8 / 1e6;
 
   useEffect(
     () =>
       dawBridge.onExportEvents({
         progress: (p) => setPhase((ph) => (ph.kind === "rendering" ? { ...ph, progress: p } : ph)),
-        done: ({ path, seconds }) => {
-          setPhase({ kind: "done", path, seconds });
-          onSetHint(`Exported ${fmtTime(seconds)} to ${path}`);
+        done: (r: ExportDone) => {
+          setPhase({ kind: "done", ...r });
+          onSetHint(r.files ? `Exported ${r.files} stems to ${r.path}` : `Exported ${fmtTime(r.seconds)} to ${r.path}`);
         },
         failed: (error) => setPhase({ kind: "failed", error }),
       }),
@@ -112,9 +117,9 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
 
   const start = () => {
     const options: ExportOptions =
-      format === "wav"
-        ? { format, bits: saved.bits, sample_rate: saved.sampleRate }
-        : { format, kbps: saved.kbps, sample_rate: saved.sampleRate };
+      format === "mp3"
+        ? { format, kbps: saved.kbps, sample_rate: saved.sampleRate }
+        : { format, bits: saved.bits, sample_rate: saved.sampleRate };
     void dawBridge
       .exportSong(options)
       .then((path) => {
@@ -129,7 +134,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && phase.kind !== "rendering" && onClose()}>
       <div className="modal export-dialog" role="dialog" aria-label="Export song">
         <div className="modal-head">
-          <span className="modal-title">Export song</span>
+          <span className="modal-title">{format === "stems" ? "Export stems" : "Export song"}</span>
           {phase.kind !== "rendering" && (
             <button className="icon-btn sm" onClick={onClose} title="Close (Esc)">
               <X size={13} />
@@ -162,12 +167,15 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                 <button className={format === "mp3" ? "active" : ""} onClick={() => setFormat("mp3")}>
                   MP3
                 </button>
+                <button className={format === "stems" ? "active" : ""} onClick={() => setFormat("stems")} title="One WAV per mixer track">
+                  Stems
+                </button>
               </div>
             </div>
 
             <div className="export-row">
               <span className="export-label">Quality</span>
-              {format === "wav" ? (
+              {format !== "mp3" ? (
                 <div className="export-choices">
                   {WAV_DEPTHS.map((d) => (
                     <button
@@ -213,11 +221,30 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               </div>
             </div>
 
+            {format === "stems" && songBars > 0 && (
+              <div className="export-stems">
+                <div className="export-stems-head">
+                  {stems.length > 0
+                    ? `${stems.length} WAV files, one per mixer track, all the same length. Master effects and the master fader are not applied.`
+                    : "No instrument plays in the arrangement, so there is nothing to export."}
+                </div>
+                <ol className="export-stem-list">
+                  {stems.map((s, i) => (
+                    <li key={`${s.insert ?? "m"}`}>
+                      <span className="export-stem-n">{String(i + 1).padStart(2, "0")}</span>
+                      <span className="export-stem-name">{s.name}</span>
+                      <span className="item-meta">{s.insert === null ? "direct to master" : `mixer ${s.insert}`}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+
             {phase.error && <div className="export-error">{phase.error}</div>}
 
             <div className="modal-foot">
               <span className="item-meta">{songBars > 0 ? `≈ ${sizeMb.toFixed(1)} MB` : ""}</span>
-              <button className="btn-primary" disabled={songBars <= 0} onClick={start}>
+              <button className="btn-primary" disabled={songBars <= 0 || (format === "stems" && stems.length === 0)} onClick={start}>
                 <Download size={13} />
                 Export…
               </button>
@@ -228,7 +255,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
         {phase.kind === "rendering" && (
           <>
             <div className="export-summary">
-              <span className="export-name">Rendering {fileName(phase.path)}</span>
+              <span className="export-name">{format === "stems" ? "Rendering stems" : `Rendering ${fileName(phase.path)}`}</span>
               <span className="item-meta">{Math.round(phase.progress * 100)}%</span>
             </div>
             <div className="export-progress">
@@ -246,12 +273,20 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
         {phase.kind === "done" && (
           <>
             <div className="export-summary">
-              <span className="export-name export-ok">Exported {fileName(phase.path)}</span>
+              <span className="export-name export-ok">
+                {phase.files ? `Exported ${phase.files} stems` : `Exported ${fileName(phase.path)}`}
+              </span>
               <span className="item-meta">{fmtTime(phase.seconds)}</span>
             </div>
             <div className="export-path" title={phase.path}>
               {phase.path}
             </div>
+            {phase.lufs !== undefined && (
+              <div className="item-meta export-loud">
+                Integrated {phase.lufs.toFixed(1).replace("-", "−")} LUFS
+                {phase.peak_db !== undefined ? ` · peak ${phase.peak_db.toFixed(1).replace("-", "−")} dBFS` : ""}
+              </div>
+            )}
             <div className="modal-foot">
               <span />
               <button className="btn-primary" onClick={onClose}>

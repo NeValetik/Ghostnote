@@ -9,6 +9,7 @@ import type {
   AutomationClip,
   AudioOutputs,
   BrowserNode,
+  ExportDone,
   ExportOptions,
   InitialState,
   MixerInsert,
@@ -1637,7 +1638,13 @@ export const dawBridge = {
 
   /** Asks where to save, then renders in the background. Resolves to the path, or null if cancelled. */
   async exportSong(options: ExportOptions): Promise<string | null> {
-    if (isTauri) return invoke<string | null>("export_song", { options });
+    if (isTauri) {
+      // Stems are WAV files, one per mixer track, in a folder the user picks.
+      if (options.format === "stems") {
+        return invoke<string | null>("export_stems", { options: { bits: options.bits, sample_rate: options.sample_rate } });
+      }
+      return invoke<string | null>("export_song", { options });
+    }
     throw new Error("Export runs in the desktop app (npm run tauri:dev), not the browser preview");
   },
 
@@ -1648,7 +1655,7 @@ export const dawBridge = {
   /** Export progress (0..1), then done or failed. */
   onExportEvents(handlers: {
     progress: (p: number) => void;
-    done: (r: { path: string; seconds: number }) => void;
+    done: (r: ExportDone) => void;
     failed: (error: string) => void;
   }): () => void {
     if (!isTauri) return () => {};
@@ -1659,7 +1666,7 @@ export const dawBridge = {
         if (active) cb(ev.payload);
       }).then((fn) => (active ? stops.push(fn) : fn()));
     add<number>("export-progress", handlers.progress);
-    add<{ path: string; seconds: number }>("export-done", handlers.done);
+    add<ExportDone>("export-done", handlers.done);
     add<string>("export-failed", handlers.failed);
     return () => {
       active = false;

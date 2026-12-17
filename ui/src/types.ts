@@ -147,7 +147,18 @@ export interface AutomationClip {
   muted: boolean;
 }
 
-export type ExportFormat = "wav" | "mp3";
+export type ExportFormat = "wav" | "mp3" | "stems";
+
+/** What the engine reports when an export finishes. */
+export interface ExportDone {
+  path: string;
+  seconds: number;
+  /** Stems: how many files were written. */
+  files?: number;
+  /** Song: gated programme loudness (LUFS) and highest sample (dBFS). */
+  lufs?: number;
+  peak_db?: number;
+}
 
 export interface ExportOptions {
   format: ExportFormat;

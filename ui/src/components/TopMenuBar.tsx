@@ -335,6 +335,10 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               <span>As MP3…</span>
               <span className="menu-meta">128–320 kbps</span>
             </button>
+            <button onClick={run(() => onExport("stems"))}>
+              <span>As stems…</span>
+              <span className="menu-meta">one WAV per mixer track</span>
+            </button>
           </>
         );
       case "edit":
