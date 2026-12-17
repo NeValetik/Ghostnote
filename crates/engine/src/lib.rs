@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod loudness;
+pub mod midi;
 pub mod model;
 pub mod render;
 pub mod stems;

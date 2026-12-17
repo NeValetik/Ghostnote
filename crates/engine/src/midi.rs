@@ -1,0 +1,738 @@
+//! Standard MIDI Files: export the song (or one pattern) and import `.mid` files as patterns.
+//!
+//! Only what a DAW needs: formats 0 and 1, notes, track names and the first tempo. Controllers,
+//! pitch bend and sysex are skipped on import and never written.
+
+use std::collections::HashMap;
+
+use crate::model::{ArrangementClip, Channel, ChannelPattern, Pattern, PianoNote, Project};
+use crate::render::SongSchedule;
+
+/// Ticks per quarter note on export. One 16th-note step is `PPQ / 4` ticks.
+pub const PPQ: u16 = 480;
+const MAX_IMPORT_CHANNELS: usize = 16;
+const MAX_PATTERNS: usize = 8;
+
+// ---------------------------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MidiNote {
+    pub start_tick: u64,
+    pub length_ticks: u64,
+    pub pitch: u8,
+    /// 1..=127.
+    pub velocity: u8,
+    /// MIDI channel 0..=15 (channel 10, index 9, is drums by convention).
+    pub channel: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MidiTrack {
+    pub name: String,
+    pub notes: Vec<MidiNote>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MidiFile {
+    /// Ticks per quarter note.
+    pub ppq: u16,
+    /// The first tempo in the file, in beats per minute.
+    pub bpm: Option<f32>,
+    pub tracks: Vec<MidiTrack>,
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn u8(&mut self) -> Result<u8, String> {
+        let b = *self.data.get(self.pos).ok_or("The MIDI file ends in the middle of an event")?;
+        self.pos += 1;
+        Ok(b)
+    }
+
+    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+        let end = self.pos.checked_add(n).filter(|&e| e <= self.data.len()).ok_or("The MIDI file is truncated")?;
+        let out = &self.data[self.pos..end];
+        self.pos = end;
+        Ok(out)
+    }
+
+    fn vlq(&mut self) -> Result<u64, String> {
+        let mut value = 0u64;
+        for _ in 0..4 {
+            let b = self.u8()?;
+            value = (value << 7) | (b & 0x7f) as u64;
+            if b & 0x80 == 0 {
+                return Ok(value);
+            }
+        }
+        Err("A MIDI delta time is longer than four bytes".into())
+    }
+
+    fn be16(&mut self) -> Result<u16, String> {
+        let b = self.take(2)?;
+        Ok(u16::from_be_bytes([b[0], b[1]]))
+    }
+
+    fn be32(&mut self) -> Result<u32, String> {
+        let b = self.take(4)?;
+        Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    }
+}
+
+/// Parses a Standard MIDI File.
+pub fn parse(bytes: &[u8]) -> Result<MidiFile, String> {
+    let mut r = Reader { data: bytes, pos: 0 };
+    if r.take(4).ok() != Some(b"MThd") {
+        return Err("This is not a MIDI file (no MThd header)".into());
+    }
+    let header_len = r.be32()? as usize;
+    if header_len < 6 {
+        return Err("The MIDI header is too short".into());
+    }
+    let format = r.be16()?;
+    let track_count = r.be16()?;
+    let division = r.be16()?;
+    r.take(header_len - 6)?;
+    if format > 2 {
+        return Err(format!("MIDI format {format} is not supported"));
+    }
+    if division & 0x8000 != 0 {
+        return Err("MIDI files timed in SMPTE frames are not supported, only ticks per beat".into());
+    }
+    if division == 0 {
+        return Err("The MIDI file has no time division".into());
+    }
+
+    let mut bpm = None;
+    let mut tracks = Vec::new();
+    for _ in 0..track_count {
+        if r.pos >= bytes.len() {
+            break;
+        }
+        let tag = r.take(4)?;
+        let len = r.be32()? as usize;
+        let body = r.take(len.min(bytes.len() - r.pos))?;
+        if tag != b"MTrk" {
+            continue; // unknown chunk: skipped
+        }
+        let (track, tempo) = parse_track(body)?;
+        if bpm.is_none() {
+            bpm = tempo;
+        }
+        tracks.push(track);
+    }
+    Ok(MidiFile { ppq: division, bpm, tracks })
+}
+
+fn parse_track(body: &[u8]) -> Result<(MidiTrack, Option<f32>), String> {
+    let mut r = Reader { data: body, pos: 0 };
+    let mut track = MidiTrack::default();
+    let mut tempo = None;
+    let mut tick = 0u64;
+    let mut running = 0u8;
+    // Notes that have started and not ended, per (channel, pitch), oldest first.
+    let mut open: HashMap<(u8, u8), Vec<(u64, u8)>> = HashMap::new();
+
+    while r.pos < body.len() {
+        tick += r.vlq()?;
+        let mut status = r.u8()?;
+        if status < 0x80 {
+            // Running status: this byte is already the first data byte.
+            if running == 0 {
+                return Err("A MIDI event has no status byte".into());
+            }
+            r.pos -= 1;
+            status = running;
+        }
+        match status {
+            0xFF => {
+                let kind = r.u8()?;
+                let len = r.vlq()? as usize;
+                let data = r.take(len)?;
+                match kind {
+                    0x03 if track.name.is_empty() => track.name = String::from_utf8_lossy(data).trim().to_string(),
+                    0x51 if data.len() == 3 && tempo.is_none() => {
+                        let micros = u32::from_be_bytes([0, data[0], data[1], data[2]]);
+                        if micros > 0 {
+                            tempo = Some(60_000_000.0 / micros as f32);
+                        }
+                    }
+                    0x2F => break,
+                    _ => {}
+                }
+            }
+            0xF0 | 0xF7 => {
+                let len = r.vlq()? as usize;
+                r.take(len)?;
+            }
+            0x80..=0xEF => {
+                running = status;
+                let channel = status & 0x0f;
+                match status & 0xf0 {
+                    0x80 | 0x90 => {
+                        let pitch = r.u8()? & 0x7f;
+                        let velocity = r.u8()? & 0x7f;
+                        let on = status & 0xf0 == 0x90 && velocity > 0;
+                        if on {
+                            open.entry((channel, pitch)).or_default().push((tick, velocity));
+                        } else if let Some(stack) = open.get_mut(&(channel, pitch)) {
+                            if !stack.is_empty() {
+                                let (start, velocity) = stack.remove(0);
+                                track.notes.push(MidiNote {
+                                    start_tick: start,
+                                    length_ticks: tick.saturating_sub(start),
+                                    pitch,
+                                    velocity,
+                                    channel,
+                                });
+                            }
+                        }
+                    }
+                    0xA0 | 0xB0 | 0xE0 => {
+                        r.take(2)?;
+                    }
+                    _ => {
+                        r.take(1)?; // program change, channel pressure
+                    }
+                }
+            }
+            _ => return Err(format!("Unexpected MIDI status byte {status:#04x}")),
+        }
+    }
+    // Notes still sounding at the end of the track end with it.
+    for ((channel, pitch), stack) in open {
+        for (start, velocity) in stack {
+            track.notes.push(MidiNote { start_tick: start, length_ticks: tick.saturating_sub(start), pitch, velocity, channel });
+        }
+    }
+    track.notes.sort_by_key(|n| (n.start_tick, n.pitch, n.channel));
+    Ok((track, tempo))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------------------------
+
+fn push_vlq(out: &mut Vec<u8>, mut value: u64) {
+    let mut bytes = [0u8; 10];
+    let mut n = 0;
+    bytes[n] = (value & 0x7f) as u8;
+    value >>= 7;
+    n += 1;
+    while value > 0 {
+        bytes[n] = (value & 0x7f) as u8 | 0x80;
+        value >>= 7;
+        n += 1;
+    }
+    out.extend(bytes[..n].iter().rev());
+}
+
+fn meta(out: &mut Vec<u8>, delta: u64, kind: u8, data: &[u8]) {
+    push_vlq(out, delta);
+    out.extend([0xFF, kind]);
+    push_vlq(out, data.len() as u64);
+    out.extend(data);
+}
+
+fn chunk(file: &mut Vec<u8>, body: Vec<u8>) {
+    file.extend(b"MTrk");
+    file.extend((body.len() as u32).to_be_bytes());
+    file.extend(body);
+}
+
+fn looks_like_drums(ch: &Channel) -> bool {
+    let id = ch.plugin_id.to_lowercase();
+    let name = ch.name.to_lowercase();
+    ["kick", "snare", "hihat", "hat", "clap", "drum", "perc", "tom", "crash", "rim"]
+        .iter()
+        .any(|k| id.contains(k) || name.contains(k))
+}
+
+/// The whole arrangement as a format-1 file: a tempo track and one track per instrument that
+/// plays. Notes follow the playlist exactly, swing included.
+pub fn write_song(project: &Project) -> Result<Vec<u8>, String> {
+    let song = SongSchedule::build(project);
+    if song.length_steps <= 0.0 {
+        return Err("The arrangement is empty: place some patterns on the playlist first".into());
+    }
+    let ticks_per_step = PPQ as f64 / 4.0;
+    let bar_ticks = (PPQ as u64) * 4;
+
+    let mut tracks: Vec<Vec<u8>> = Vec::new();
+
+    // Track 0: name, tempo, time signature.
+    let mut conductor = Vec::new();
+    meta(&mut conductor, 0, 0x03, project.name.as_bytes());
+    let micros = (60_000_000.0 / project.bpm.clamp(40.0, 260.0) as f64).round() as u32;
+    meta(&mut conductor, 0, 0x51, &micros.to_be_bytes()[1..]);
+    meta(&mut conductor, 0, 0x58, &[4, 2, 24, 8]);
+    let song_ticks = (song.length_steps * ticks_per_step).round() as u64;
+    meta(&mut conductor, song_ticks.div_ceil(bar_ticks) * bar_ticks, 0x2F, &[]);
+    tracks.push(conductor);
+
+    let mut melodic = 0u8;
+    for ch in &project.channels {
+        let Some(events) = song.events.get(&ch.id).filter(|e| !e.is_empty()) else { continue };
+        let channel = if looks_like_drums(ch) {
+            9
+        } else {
+            let c = melodic % 15; // 0..=14 skips 9 when shifted below
+            melodic += 1;
+            if c >= 9 { c + 1 } else { c }
+        };
+
+        // Pair each note-on with its note-off (first in, first out per pitch).
+        let mut open: HashMap<u8, Vec<(u64, u8)>> = HashMap::new();
+        let mut notes: Vec<(u64, u64, u8, u8)> = Vec::new(); // start, end, pitch, velocity
+        for e in events {
+            let tick = (e.step * ticks_per_step).round() as u64;
+            if e.on {
+                open.entry(e.note).or_default().push((tick, (e.velocity.clamp(0.0, 1.0) * 127.0).round().max(1.0) as u8));
+            } else if let Some(stack) = open.get_mut(&e.note) {
+                if !stack.is_empty() {
+                    let (start, velocity) = stack.remove(0);
+                    notes.push((start, tick.max(start + 1), e.note, velocity));
+                }
+            }
+        }
+        if notes.is_empty() {
+            continue;
+        }
+
+        // Turn notes into timed on/off events, offs before ons at the same tick.
+        let mut timeline: Vec<(u64, bool, u8, u8)> = Vec::new();
+        for (start, end, pitch, velocity) in notes {
+            timeline.push((start, true, pitch, velocity));
+            timeline.push((end, false, pitch, 0));
+        }
+        timeline.sort_by_key(|&(tick, on, pitch, _)| (tick, on, pitch));
+
+        let mut body = Vec::new();
+        meta(&mut body, 0, 0x03, ch.name.as_bytes());
+        let mut last = 0u64;
+        for (tick, on, pitch, velocity) in timeline {
+            push_vlq(&mut body, tick - last);
+            last = tick;
+            body.extend([if on { 0x90 } else { 0x80 } | channel, pitch & 0x7f, if on { velocity } else { 0 }]);
+        }
+        meta(&mut body, 0, 0x2F, &[]);
+        tracks.push(body);
+    }
+
+    let mut file = Vec::new();
+    file.extend(b"MThd");
+    file.extend(6u32.to_be_bytes());
+    file.extend(1u16.to_be_bytes());
+    file.extend((tracks.len() as u16).to_be_bytes());
+    file.extend(PPQ.to_be_bytes());
+    for body in tracks {
+        chunk(&mut file, body);
+    }
+    Ok(file)
+}
+
+/// One pattern, played once from its start, as a MIDI file.
+pub fn write_pattern(project: &Project, pattern: usize) -> Result<Vec<u8>, String> {
+    let pat = project.patterns.get(pattern).ok_or("No such pattern")?;
+    let bars = (pat.effective_len_steps() as f64 / 16.0).ceil().max(1.0);
+    let mut solo = project.clone();
+    solo.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern, length_bars: bars, muted: false }];
+    solo.muted_tracks.clear();
+    solo.automation.clear();
+    solo.name = format!("{} - {}", project.name, pat.name);
+    write_song(&solo)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Importing
+// ---------------------------------------------------------------------------------------------
+
+/// A note ready for the piano roll.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlannedNote {
+    pub pitch: u8,
+    pub start_step: f32,
+    pub duration_steps: f32,
+    pub velocity: f32,
+}
+
+/// An instrument the import wants to create, with its notes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlannedChannel {
+    pub name: String,
+    pub plugin_id: String,
+    pub notes: Vec<PlannedNote>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportPlan {
+    /// The pattern's name (the file name).
+    pub name: String,
+    /// Tempo from the file, if it had one.
+    pub bpm: Option<f32>,
+    /// Length in bars, rounded up.
+    pub bars: u32,
+    pub channels: Vec<PlannedChannel>,
+    pub warnings: Vec<String>,
+}
+
+const SYNTH: &str = "org.depeche.sub-synth";
+const KICK: &str = "org.depeche.kick";
+const SNARE: &str = "org.depeche.snare";
+const HIHAT: &str = "org.depeche.hihat";
+const CLAP: &str = "org.depeche.clap";
+
+/// Which drum instrument plays a General MIDI percussion note, if we have one.
+fn gm_drum(pitch: u8) -> Option<(&'static str, &'static str)> {
+    match pitch {
+        35 | 36 => Some((KICK, "Kick")),
+        37 | 38 | 40 => Some((SNARE, "Snare")),
+        39 => Some((CLAP, "Clap")),
+        42 | 44 | 46 => Some((HIHAT, "Hi-Hat")),
+        _ => None,
+    }
+}
+
+/// Decides which instruments a MIDI file becomes: one synth per melodic track, and the drum
+/// channel split into kick, snare, clap and hi-hat.
+pub fn plan_import(file: &MidiFile, name: &str) -> ImportPlan {
+    let step_ticks = file.ppq as f64 / 4.0;
+    let mut warnings = Vec::new();
+    let mut channels: Vec<PlannedChannel> = Vec::new();
+    let mut skipped_drums = 0usize;
+    let mut end_step = 0.0f64;
+
+    let note_of = |n: &MidiNote| PlannedNote {
+        pitch: n.pitch,
+        start_step: (n.start_tick as f64 / step_ticks) as f32,
+        duration_steps: ((n.length_ticks as f64 / step_ticks) as f32).max(0.25),
+        velocity: (n.velocity as f32 / 127.0).clamp(0.05, 1.0),
+    };
+
+    for (i, track) in file.tracks.iter().enumerate() {
+        let melodic: Vec<&MidiNote> = track.notes.iter().filter(|n| n.channel != 9).collect();
+        if !melodic.is_empty() {
+            let label = if track.name.is_empty() { format!("Track {}", i + 1) } else { track.name.clone() };
+            channels.push(PlannedChannel { name: label, plugin_id: SYNTH.into(), notes: melodic.iter().map(|n| note_of(n)).collect() });
+        }
+        for n in track.notes.iter().filter(|n| n.channel == 9) {
+            match gm_drum(n.pitch) {
+                Some((plugin, label)) => {
+                    let idx = match channels.iter().position(|c| c.plugin_id == plugin && c.name == label) {
+                        Some(idx) => idx,
+                        None => {
+                            channels.push(PlannedChannel { name: label.into(), plugin_id: plugin.into(), notes: Vec::new() });
+                            channels.len() - 1
+                        }
+                    };
+                    channels[idx].notes.push(PlannedNote { pitch: 60, duration_steps: 0.5, ..note_of(n) });
+                }
+                None => skipped_drums += 1,
+            }
+        }
+    }
+    if skipped_drums > 0 {
+        warnings.push(format!("{skipped_drums} drum hits (toms, cymbals, percussion) were skipped: Ghostnote has no instrument for them yet"));
+    }
+    if channels.len() > MAX_IMPORT_CHANNELS {
+        warnings.push(format!("Only the first {MAX_IMPORT_CHANNELS} of {} instruments were imported", channels.len()));
+        channels.truncate(MAX_IMPORT_CHANNELS);
+    }
+    for c in &mut channels {
+        c.notes.sort_by(|a, b| a.start_step.total_cmp(&b.start_step).then(a.pitch.cmp(&b.pitch)));
+        for n in &c.notes {
+            end_step = end_step.max((n.start_step + n.duration_steps) as f64);
+        }
+    }
+    if file.tracks.iter().filter(|t| !t.notes.is_empty()).count() == 0 {
+        warnings.push("The file has no notes".into());
+    }
+    ImportPlan {
+        name: name.to_string(),
+        bpm: file.bpm,
+        bars: ((end_step / 16.0).ceil() as u32).max(1),
+        channels,
+        warnings,
+    }
+}
+
+/// Adds the imported notes to the project as a new pattern, placed after everything already on
+/// the playlist. `channel_ids[i]` is the project channel created for `plan.channels[i]`.
+/// Returns the new pattern's index.
+pub fn apply_import(project: &mut Project, plan: &ImportPlan, channel_ids: &[u32]) -> Result<usize, String> {
+    if project.patterns.len() >= MAX_PATTERNS {
+        return Err(format!("The project already has {MAX_PATTERNS} patterns; delete one first"));
+    }
+    if channel_ids.len() != plan.channels.len() {
+        return Err("Every imported instrument needs a channel".into());
+    }
+    let all_ids: Vec<u32> = project.channels.iter().map(|c| c.id).collect();
+    let mut pattern = Pattern::new(plan.name.clone(), 16, &all_ids);
+    for (planned, &id) in plan.channels.iter().zip(channel_ids) {
+        let mut track = match pattern.tracks.iter().position(|t| t.channel_id == id) {
+            Some(i) => pattern.tracks.remove(i),
+            None => ChannelPattern::new(id, 16),
+        };
+        for n in &planned.notes {
+            let note_id = project.alloc_note_id();
+            track.notes.push(PianoNote {
+                id: note_id,
+                pitch: n.pitch,
+                start_step: n.start_step,
+                duration_steps: n.duration_steps,
+                velocity: n.velocity,
+            });
+        }
+        pattern.tracks.push(track);
+    }
+    let bars = (pattern.effective_len_steps() as f64 / 16.0).ceil().max(1.0);
+    let index = project.patterns.len();
+    project.patterns.push(pattern);
+    let start = project.arrangement.iter().map(|c| c.bar + c.length_bars).fold(0.0, f64::max);
+    let clip_id = project.arrangement.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+    project.arrangement.push(ArrangementClip { id: clip_id, track: 0, bar: start, pattern: index, length_bars: bars, muted: false });
+    if let Some(bpm) = plan.bpm {
+        project.bpm = bpm.clamp(40.0, 260.0);
+    }
+    Ok(index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vlq(v: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        push_vlq(&mut out, v);
+        out
+    }
+
+    #[test]
+    fn variable_length_numbers_use_seven_bits_per_byte() {
+        assert_eq!(vlq(0), [0x00]);
+        assert_eq!(vlq(0x7f), [0x7f]);
+        assert_eq!(vlq(0x80), [0x81, 0x00]);
+        assert_eq!(vlq(0x3fff), [0xff, 0x7f]);
+        assert_eq!(vlq(0x4000), [0x81, 0x80, 0x00]);
+        for v in [0u64, 1, 127, 128, 480, 16_383, 16_384, 2_097_151, 0x0fff_ffff] {
+            let bytes = vlq(v);
+            assert_eq!(Reader { data: &bytes, pos: 0 }.vlq().unwrap(), v);
+        }
+    }
+
+    fn song() -> Project {
+        let mut p = Project::starter();
+        p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false }];
+        p.bpm = 128.0;
+        p.name = "Test song".into();
+        p
+    }
+
+    #[test]
+    fn a_song_survives_export_and_parse() {
+        let p = song();
+        let bytes = write_song(&p).unwrap();
+        assert_eq!(&bytes[..4], b"MThd");
+        let file = parse(&bytes).unwrap();
+        assert_eq!(file.ppq, PPQ);
+        assert!((file.bpm.unwrap() - 128.0).abs() < 0.01);
+        assert_eq!(file.tracks[0].name, "Test song");
+        // Every note the schedule plays comes back, in the right place.
+        let schedule = SongSchedule::build(&p);
+        let want: usize = schedule.events.values().map(|e| e.iter().filter(|e| e.on).count()).sum();
+        let got: usize = file.tracks[1..].iter().map(|t| t.notes.len()).sum();
+        assert_eq!(got, want);
+        assert!(file.tracks[1..].iter().all(|t| !t.name.is_empty()));
+        let first_kick = file.tracks.iter().find(|t| t.name.to_lowercase().contains("kick")).expect("a kick track");
+        assert_eq!(first_kick.notes[0].start_tick, 0);
+        assert!(first_kick.notes.iter().all(|n| n.channel == 9), "drums go on MIDI channel 10");
+        assert!(first_kick.notes.iter().all(|n| (1..=127).contains(&n.velocity) && n.length_ticks > 0));
+    }
+
+    #[test]
+    fn an_empty_arrangement_cannot_be_exported() {
+        let mut p = song();
+        p.arrangement.clear();
+        assert!(write_song(&p).unwrap_err().contains("empty"));
+    }
+
+    #[test]
+    fn one_pattern_exports_on_its_own() {
+        let p = song();
+        let file = parse(&write_pattern(&p, 0).unwrap()).unwrap();
+        assert!(file.tracks.len() > 1);
+        let end = file.tracks[1..].iter().flat_map(|t| t.notes.iter()).map(|n| n.start_tick).max().unwrap();
+        assert!(end < PPQ as u64 * 4, "a one-bar pattern stays inside the first bar: {end}");
+        assert!(write_pattern(&p, 99).is_err());
+    }
+
+    /// A tiny hand-made file: tempo 120, one track named "Lead", C4 then E4 with running status
+    /// and a note-on with velocity 0 as the note-off.
+    fn tiny() -> Vec<u8> {
+        let mut track = Vec::new();
+        meta(&mut track, 0, 0x03, b"Lead");
+        meta(&mut track, 0, 0x51, &[0x07, 0xA1, 0x20]); // 500000 us = 120 bpm
+        track.extend([0x00, 0x90, 60, 100]); // C4 on
+        track.extend([0x60, 60, 0]); // running status: C4 on with velocity 0 = off, 96 ticks later
+        track.extend([0x00, 64, 90]); // E4 on (running status)
+        track.extend([0x83, 0x00, 0x80, 64, 0]); // E4 off after 384 ticks
+        meta(&mut track, 0, 0x2F, &[]);
+        let mut file = Vec::new();
+        file.extend(b"MThd");
+        file.extend(6u32.to_be_bytes());
+        file.extend([0, 0, 0, 1, 0x01, 0xE0]); // format 0, 1 track, 480 ppq
+        chunk(&mut file, track);
+        file
+    }
+
+    #[test]
+    fn running_status_and_zero_velocity_note_offs_are_understood() {
+        let file = parse(&tiny()).unwrap();
+        assert_eq!(file.ppq, 480);
+        assert!((file.bpm.unwrap() - 120.0).abs() < 1e-3);
+        let t = &file.tracks[0];
+        assert_eq!(t.name, "Lead");
+        assert_eq!(
+            t.notes,
+            vec![
+                MidiNote { start_tick: 0, length_ticks: 96, pitch: 60, velocity: 100, channel: 0 },
+                MidiNote { start_tick: 96, length_ticks: 384, pitch: 64, velocity: 90, channel: 0 },
+            ]
+        );
+    }
+
+    #[test]
+    fn broken_files_are_refused_with_a_reason() {
+        assert!(parse(b"RIFFxxxx").unwrap_err().contains("not a MIDI file"));
+        assert!(parse(&[]).is_err());
+        let mut smpte = tiny();
+        smpte[12] = 0xE7; // SMPTE division
+        assert!(parse(&smpte).unwrap_err().contains("SMPTE"));
+        let mut cut = tiny();
+        cut.truncate(cut.len() - 6);
+        // A truncated track either parses what it has or reports the cut; it never panics.
+        let _ = parse(&cut);
+    }
+
+    #[test]
+    fn the_plan_maps_a_melody_to_a_synth_and_gm_drums_to_drum_instruments() {
+        let step = 120u64; // ticks per 16th at 480 ppq
+        let drums = (0..4)
+            .flat_map(|beat| {
+                [
+                    MidiNote { start_tick: beat * 4 * step, length_ticks: 60, pitch: 36, velocity: 110, channel: 9 },
+                    MidiNote { start_tick: beat * 4 * step + 2 * step, length_ticks: 60, pitch: 42, velocity: 70, channel: 9 },
+                ]
+            })
+            .chain([MidiNote { start_tick: 0, length_ticks: 60, pitch: 47, velocity: 90, channel: 9 }])
+            .collect();
+        let file = MidiFile {
+            ppq: 480,
+            bpm: Some(100.0),
+            tracks: vec![
+                MidiTrack {
+                    name: "Bass".into(),
+                    notes: vec![MidiNote { start_tick: 0, length_ticks: 480, pitch: 40, velocity: 100, channel: 0 }],
+                },
+                MidiTrack { name: "Drums".into(), notes: drums },
+            ],
+        };
+        let plan = plan_import(&file, "groove");
+        let names: Vec<_> = plan.channels.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Bass", "Kick", "Hi-Hat"]);
+        assert_eq!(plan.channels[0].plugin_id, "org.depeche.sub-synth");
+        assert_eq!(plan.channels[1].notes.len(), 4);
+        assert_eq!(plan.channels[1].notes[1].start_step, 4.0);
+        assert_eq!(plan.bpm, Some(100.0));
+        assert_eq!(plan.bars, 1);
+        assert!(plan.warnings.iter().any(|w| w.contains("1 drum hits")), "{:?}", plan.warnings);
+    }
+
+    #[test]
+    fn applying_a_plan_adds_a_pattern_and_places_it_after_the_song() {
+        let mut p = song();
+        let before_end = p.arrangement.iter().map(|c| c.bar + c.length_bars).fold(0.0, f64::max);
+        let plan = ImportPlan {
+            name: "groove".into(),
+            bpm: Some(90.0),
+            bars: 2,
+            channels: vec![PlannedChannel {
+                name: "Lead".into(),
+                plugin_id: "org.depeche.sub-synth".into(),
+                notes: vec![
+                    PlannedNote { pitch: 60, start_step: 0.0, duration_steps: 2.0, velocity: 0.8 },
+                    PlannedNote { pitch: 64, start_step: 20.0, duration_steps: 4.0, velocity: 0.6 },
+                ],
+            }],
+            warnings: vec![],
+        };
+        let id = p.alloc_channel_id();
+        p.channels.push(Channel {
+            id,
+            name: "Lead".into(),
+            plugin_id: "org.depeche.sub-synth".into(),
+            color: [1, 2, 3],
+            volume: 0.8,
+            pan: 0.0,
+            muted: false,
+            solo: false,
+            param_values: vec![],
+            mixer_track: None,
+            sample_path: None,
+            plugin_path: None,
+        });
+        let idx = apply_import(&mut p, &plan, &[id]).unwrap();
+        assert_eq!(p.patterns[idx].name, "groove");
+        let clip = p.arrangement.last().unwrap();
+        assert_eq!((clip.pattern, clip.bar), (idx, before_end));
+        assert_eq!(clip.length_bars, 2.0, "the note at step 20 pushes the pattern to two bars");
+        assert_eq!(p.bpm, 90.0);
+        assert_eq!(p.patterns[idx].track(id).unwrap().notes.len(), 2);
+        // Every channel has a track in the new pattern, and the schedule plays the imported notes.
+        assert!(p.channels.iter().all(|c| p.patterns[idx].track(c.id).is_some()));
+        let schedule = SongSchedule::build(&p);
+        assert!(schedule.events.get(&id).is_some_and(|e| e.iter().filter(|e| e.on).count() >= 2));
+        // A mismatched channel list is an error, not a panic.
+        assert!(apply_import(&mut p, &plan, &[]).is_err());
+    }
+
+    #[test]
+    fn import_then_export_keeps_the_notes() {
+        // MIDI -> project -> MIDI: the same pitches at the same times.
+        let file = parse(&tiny()).unwrap();
+        let plan = plan_import(&file, "tiny");
+        let mut p = song();
+        p.arrangement.clear();
+        p.patterns.truncate(1);
+        let id = p.alloc_channel_id();
+        p.channels.push(Channel {
+            id,
+            name: "Lead".into(),
+            plugin_id: SYNTH.into(),
+            color: [0, 0, 0],
+            volume: 0.8,
+            pan: 0.0,
+            muted: false,
+            solo: false,
+            param_values: vec![],
+            mixer_track: None,
+            sample_path: None,
+            plugin_path: None,
+        });
+        apply_import(&mut p, &plan, &[id]).unwrap();
+        // Keep only the imported channel audible so the export holds just its notes.
+        for c in &mut p.channels {
+            c.muted = c.id != id;
+        }
+        let back = parse(&write_song(&p).unwrap()).unwrap();
+        let lead = back.tracks.iter().find(|t| t.name == "Lead").expect("lead track");
+        let got: Vec<_> = lead.notes.iter().map(|n| (n.start_tick, n.pitch)).collect();
+        assert_eq!(got, vec![(0, 60), (96, 64)]);
+    }
+}
