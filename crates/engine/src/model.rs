@@ -235,6 +235,9 @@ pub struct ArrangementClip {
     pub length_bars: f64,
     #[serde(default)]
     pub muted: bool,
+    /// How far into the pattern the clip starts, in bars: a sound cropped from the left.
+    #[serde(default)]
+    pub offset_bars: f64,
 }
 
 /// What an automation clip moves. Mixer inserts are 1-based like `Channel::mixer_track`;
@@ -347,7 +350,7 @@ fn default_arrangement() -> Vec<ArrangementClip> {
         bar,
         pattern,
         length_bars: 2.0,
-        muted: false,
+        muted: false, offset_bars: 0.0,
     };
     vec![clip(1, 0, 0.0, 0), clip(2, 0, 2.0, 0), clip(3, 1, 4.0, 1)]
 }
@@ -655,5 +658,92 @@ mod tests {
         assert_eq!(routes[0], Some(1));
         assert_eq!(routes[2], Some(3));
         assert_eq!(loaded.mixer.len(), MIXER_INSERTS);
+    }
+}
+
+impl Project {
+    /// Removes a pattern and the clips that play it. Clips refer to patterns by index, so the
+    /// ones after it are renumbered. `None` if there is no such pattern or it is the only one.
+    pub fn delete_pattern(&mut self, index: usize) -> Option<Pattern> {
+        if self.patterns.len() <= 1 || index >= self.patterns.len() {
+            return None;
+        }
+        let removed = self.patterns.remove(index);
+        self.arrangement.retain(|c| c.pattern != index);
+        for clip in &mut self.arrangement {
+            if clip.pattern > index {
+                clip.pattern -= 1;
+            }
+        }
+        if self.active_pattern > index || self.active_pattern >= self.patterns.len() {
+            self.active_pattern = self.active_pattern.saturating_sub(1);
+        }
+        Some(removed)
+    }
+}
+
+#[cfg(test)]
+mod delete_pattern_tests {
+    use super::*;
+
+    fn project() -> Project {
+        let mut p = Project::starter();
+        p.patterns = ["a", "b", "c"].iter().map(|n| Pattern::new(n.to_string(), 16, &[])).collect();
+        p.arrangement = [0usize, 1, 2, 1]
+            .iter()
+            .enumerate()
+            .map(|(i, &pattern)| ArrangementClip {
+                id: i as u32 + 1,
+                track: 0,
+                bar: i as f64,
+                pattern,
+                length_bars: 1.0,
+                muted: false,
+                offset_bars: 0.0,
+            })
+            .collect();
+        p
+    }
+
+    fn clips(p: &Project) -> Vec<(u32, String)> {
+        p.arrangement.iter().map(|c| (c.id, p.patterns[c.pattern].name.clone())).collect()
+    }
+
+    #[test]
+    fn its_clips_go_and_the_others_keep_their_pattern() {
+        let mut p = project();
+        assert_eq!(p.delete_pattern(1).unwrap().name, "b");
+        assert_eq!(clips(&p), vec![(1, "a".to_string()), (3, "c".to_string())]);
+    }
+
+    #[test]
+    fn deleting_the_first_renumbers_everything() {
+        let mut p = project();
+        p.delete_pattern(0);
+        assert_eq!(clips(&p), vec![(2, "b".to_string()), (3, "c".to_string()), (4, "b".to_string())]);
+    }
+
+    #[test]
+    fn the_active_pattern_stays_the_same_one() {
+        let mut p = project();
+        p.active_pattern = 2;
+        p.delete_pattern(0);
+        assert_eq!(p.patterns[p.active_pattern].name, "c");
+    }
+
+    #[test]
+    fn deleting_the_active_last_pattern_selects_the_one_before() {
+        let mut p = project();
+        p.active_pattern = 2;
+        p.delete_pattern(2);
+        assert_eq!(p.patterns[p.active_pattern].name, "b");
+    }
+
+    #[test]
+    fn the_only_pattern_stays() {
+        let mut p = project();
+        p.patterns.truncate(1);
+        assert!(p.delete_pattern(0).is_none());
+        assert_eq!(p.patterns.len(), 1);
     }
 }

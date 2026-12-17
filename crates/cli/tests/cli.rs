@@ -20,8 +20,8 @@ fn song(dir: &Path) -> PathBuf {
     let mut p = Project::starter();
     p.name = "CLI Test".into();
     p.arrangement = vec![
-        ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 1.0, muted: false },
-        ArrangementClip { id: 2, track: 0, bar: 1.0, pattern: 0, length_bars: 1.0, muted: false },
+        ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 1.0, muted: false, offset_bars: 0.0 },
+        ArrangementClip { id: 2, track: 0, bar: 1.0, pattern: 0, length_bars: 1.0, muted: false, offset_bars: 0.0 },
     ];
     let folder = dir.join("song");
     ghostnote_project::save(&mut p, &folder).unwrap();
@@ -66,7 +66,7 @@ fn a_gnote_file_can_be_read_and_imported_into() {
     let file = t.path().join("Song.gnote");
     let mut p = Project::starter();
     p.name = "One File".into();
-    p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 1.0, muted: false }];
+    p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 1.0, muted: false, offset_bars: 0.0 }];
     drop(ghostnote_project::Document::create(&file, &mut p, "init").unwrap());
     assert!(ok(&bin().arg("info").arg(&file).output().unwrap()).contains("One File"));
 
@@ -199,7 +199,7 @@ fn midi_round_trips_through_export_and_import() {
 fn plugins_lists_what_is_missing_and_exits_non_zero() {
     let t = tempfile::tempdir().unwrap();
     let mut p = Project::starter();
-    p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 1.0, muted: false }];
+    p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 1.0, muted: false, offset_bars: 0.0 }];
     p.mixer[2].effects[1] = Some(engine::EffectSlot {
         plugin_id: "ext.vst3.dexed".into(),
         name: "Dexed".into(),

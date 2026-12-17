@@ -87,6 +87,7 @@ pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
             pattern: c.pattern,
             length_bars: c.length_bars,
             muted: c.muted,
+            offset_bars: c.offset_bars,
         })
         .collect();
     clips.sort_by(|a, b| a.track.cmp(&b.track).then(a.bar.total_cmp(&b.bar)).then(a.id.cmp(&b.id)));
@@ -497,7 +498,7 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
                 bar: c.bar,
                 pattern: c.pattern,
                 length_bars: c.length_bars,
-                muted: c.muted,
+                muted: c.muted, offset_bars: c.offset_bars,
             });
         }
         muted_tracks = file.muted_tracks;

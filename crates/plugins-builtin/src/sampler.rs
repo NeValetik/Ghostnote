@@ -145,6 +145,8 @@ struct Voice {
     active: bool,
     note: u8,
     pos: f64,
+    /// Where a cropped note stops, in source frames.
+    end: f64,
     step: f64,
     velocity: f32,
     env: f32,
@@ -157,6 +159,7 @@ impl Voice {
         active: false,
         note: 0,
         pos: 0.0,
+        end: f64::INFINITY,
         step: 1.0,
         velocity: 0.0,
         env: 0.0,
@@ -172,6 +175,9 @@ pub struct SamplerInstance {
     sample_rate: f32,
     voices: [Voice; MAX_VOICES],
     clock: u64,
+    /// Region (start, length in seconds) for the next note-on.
+    next_start: f64,
+    next_len: Option<f64>,
 }
 
 impl SamplerInstance {
@@ -185,6 +191,8 @@ impl SamplerInstance {
             sample_rate,
             voices: [Voice::IDLE; MAX_VOICES],
             clock: 0,
+            next_start: 0.0,
+            next_len: None,
         }
     }
 
@@ -205,11 +213,16 @@ impl SamplerInstance {
                 (0..MAX_VOICES).min_by_key(|&i| self.voices[i].age).unwrap_or(0)
             });
         self.clock += 1;
-        let instant_attack = self.value(P_ATTACK) <= 0.0;
+        // A crop from the left starts mid-recording, so it always fades in.
+        let start = std::mem::take(&mut self.next_start).max(0.0);
+        let frames_per_sec = self.sample_rate as f64 * step;
+        let end = self.next_len.take().map_or(f64::INFINITY, |len| (start + len) * frames_per_sec);
+        let instant_attack = self.value(P_ATTACK) <= 0.0 && start == 0.0;
         self.voices[slot] = Voice {
             active: true,
             note,
-            pos: 0.0,
+            pos: start * frames_per_sec,
+            end,
             step,
             velocity,
             env: if instant_attack { 1.0 } else { 0.0 },
@@ -240,7 +253,7 @@ impl SamplerInstance {
 
         for v in self.voices.iter_mut().filter(|v| v.active) {
             for (out_l, out_r) in left.iter_mut().zip(right.iter_mut()) {
-                if v.pos >= last {
+                if v.pos >= last || v.pos >= v.end {
                     v.active = false;
                     break;
                 }
@@ -257,7 +270,9 @@ impl SamplerInstance {
                 let frac = (v.pos - i as f64) as f32;
                 let l = src_l[i] + (src_l[i + 1] - src_l[i]) * frac;
                 let r = src_r[i] + (src_r[i + 1] - src_r[i]) * frac;
-                let amp = gain * v.velocity * v.env;
+                // The last 3 ms before a crop fade out, so the cut doesn't click.
+                let fade = ((v.end - v.pos) / (v.step * 0.003 * self.sample_rate as f64)).min(1.0) as f32;
+                let amp = gain * v.velocity * v.env * fade;
                 *out_l += l * amp;
                 *out_r += r * amp;
                 v.pos += v.step;
@@ -267,13 +282,17 @@ impl SamplerInstance {
 }
 
 impl PluginInstance for SamplerInstance {
-    fn resume_note(&mut self, note: u8, velocity: f32, elapsed_secs: f64) -> bool {
+    fn resume_note(&mut self, note: u8, velocity: f32, elapsed_secs: f64, region: Option<(f64, f64)>) -> bool {
+        if let Some((start, len)) = region {
+            self.next_start = start;
+            self.next_len = Some(len);
+        }
         for v in self.voices.iter_mut().filter(|v| v.active) {
             v.releasing = true;
         }
         self.note_on(note, velocity);
         if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.age == self.clock) {
-            v.pos = elapsed_secs.max(0.0) * self.sample_rate as f64 * v.step;
+            v.pos += elapsed_secs.max(0.0) * self.sample_rate as f64 * v.step;
             // Always fade in: the middle of a recording is rarely at a zero crossing.
             v.env = 0.0;
         }
@@ -294,6 +313,17 @@ impl PluginInstance for SamplerInstance {
     }
 
     fn set_param(&mut self, id: u32, value: f32) {
+        match id {
+            dspf_host::PARAM_REGION_START => {
+                self.next_start = value as f64;
+                return;
+            }
+            dspf_host::PARAM_REGION_LEN => {
+                self.next_len = Some(value as f64);
+                return;
+            }
+            _ => {}
+        }
         if let (Some(slot), Some(info)) = (self.values.get_mut(id as usize), self.params.get(id as usize)) {
             *slot = value.clamp(info.min, info.max);
         }
@@ -366,7 +396,7 @@ mod tests {
     #[test]
     fn resumes_from_the_middle() {
         let mut s = SamplerInstance::new(ramp(10_000), 44_100.0);
-        assert!(s.resume_note(60, 1.0, 5_000.0 / 44_100.0));
+        assert!(s.resume_note(60, 1.0, 5_000.0 / 44_100.0, None));
         assert!((s.voices[0].pos - 5_000.0).abs() < 1e-6);
         let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
         s.process(&mut l, &mut r, &[], &host());
@@ -377,10 +407,48 @@ mod tests {
     #[test]
     fn resuming_past_the_end_is_silent() {
         let mut s = SamplerInstance::new(ramp(300), 44_100.0);
-        s.resume_note(60, 1.0, 1.0);
+        s.resume_note(60, 1.0, 1.0, None);
         let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
         s.process(&mut l, &mut r, &[], &host());
         assert!(l.iter().all(|x| *x == 0.0));
+    }
+
+    #[test]
+    fn a_cropped_note_plays_only_its_region() {
+        let mut s = SamplerInstance::new(ramp(40_000), 44_100.0);
+        let secs = |frames: f32| frames / 44_100.0;
+        let events = [
+            DspfEvent::param_change(0, dspf_host::PARAM_REGION_START, secs(10_000.0)),
+            DspfEvent::param_change(0, dspf_host::PARAM_REGION_LEN, secs(2_000.0)),
+            DspfEvent::note_on(0, 60, 1.0),
+        ];
+        let (mut l, mut r) = (vec![0.0; 4096], vec![0.0; 4096]);
+        s.process(&mut l, &mut r, &events, &host());
+        let expected = (10_500.0_f32 * 0.05).sin();
+        assert!((l[500] - expected).abs() < 2e-2, "got {} want {expected}", l[500]);
+        assert!(l[2_100..].iter().all(|x| *x == 0.0), "silent after the crop");
+    }
+
+    #[test]
+    fn a_crop_applies_to_one_note_only() {
+        let mut s = SamplerInstance::new(ramp(40_000), 44_100.0);
+        let (mut l, mut r) = (vec![0.0; 64], vec![0.0; 64]);
+        s.process(&mut l, &mut r, &[
+            DspfEvent::param_change(0, dspf_host::PARAM_REGION_START, 0.2),
+            DspfEvent::param_change(0, dspf_host::PARAM_REGION_LEN, 0.1),
+            DspfEvent::note_on(0, 60, 1.0),
+            DspfEvent::note_on(1, 60, 1.0),
+        ], &host());
+        assert!(s.voices[0].end.is_finite());
+        assert!(s.voices[1].end.is_infinite() && s.voices[1].pos < 100.0);
+    }
+
+    #[test]
+    fn resuming_inside_a_crop_counts_from_the_crop() {
+        let mut s = SamplerInstance::new(ramp(40_000), 44_100.0);
+        s.resume_note(60, 1.0, 1_000.0 / 44_100.0, Some((10_000.0 / 44_100.0, 5_000.0 / 44_100.0)));
+        assert!((s.voices[0].pos - 11_000.0).abs() < 1e-3);
+        assert!((s.voices[0].end - 15_000.0).abs() < 1e-3);
     }
 
     #[test]

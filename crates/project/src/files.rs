@@ -188,6 +188,12 @@ pub struct ClipFile {
     pub length_bars: f64,
     #[serde(default, skip_serializing_if = "is_false")]
     pub muted: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub offset_bars: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -290,5 +296,25 @@ mod tests {
         let json = to_json(&Param { id: 1, value: 0.85 });
         assert!(json.contains("0.85") && !json.contains("0.8500000"), "{json}");
         assert!(json.ends_with("}\n"));
+    }
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use super::ClipFile;
+
+    #[test]
+    fn a_crop_survives_saving() {
+        let json = r#"{"id":1,"track":0,"bar":2.0,"pattern":0,"length_bars":1.5,"offset_bars":0.75}"#;
+        let clip: ClipFile = serde_json::from_str(json).unwrap();
+        assert_eq!(clip.offset_bars, 0.75);
+        assert!(serde_json::to_string(&clip).unwrap().contains(r#""offset_bars":0.75"#));
+    }
+
+    #[test]
+    fn uncropped_clips_are_written_as_before() {
+        let json = r#"{"id":1,"track":0,"bar":2.0,"pattern":0,"length_bars":1.5}"#;
+        let clip: ClipFile = serde_json::from_str(json).unwrap();
+        assert!(!serde_json::to_string(&clip).unwrap().contains("offset_bars"));
     }
 }

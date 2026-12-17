@@ -342,7 +342,7 @@ pub fn write_pattern(project: &Project, pattern: usize) -> Result<Vec<u8>, Strin
     let pat = project.patterns.get(pattern).ok_or("No such pattern")?;
     let bars = (pat.effective_len_steps() as f64 / 16.0).ceil().max(1.0);
     let mut solo = project.clone();
-    solo.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern, length_bars: bars, muted: false }];
+    solo.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern, length_bars: bars, muted: false, offset_bars: 0.0 }];
     solo.muted_tracks.clear();
     solo.automation.clear();
     solo.name = format!("{} - {}", project.name, pat.name);
@@ -496,7 +496,7 @@ pub fn apply_import(project: &mut Project, plan: &ImportPlan, channel_ids: &[u32
     project.patterns.push(pattern);
     let start = project.arrangement.iter().map(|c| c.bar + c.length_bars).fold(0.0, f64::max);
     let clip_id = project.arrangement.iter().map(|c| c.id).max().unwrap_or(0) + 1;
-    project.arrangement.push(ArrangementClip { id: clip_id, track: 0, bar: start, pattern: index, length_bars: bars, muted: false });
+    project.arrangement.push(ArrangementClip { id: clip_id, track: 0, bar: start, pattern: index, length_bars: bars, muted: false, offset_bars: 0.0 });
     if let Some(bpm) = plan.bpm {
         project.bpm = bpm.clamp(40.0, 260.0);
     }
@@ -528,7 +528,7 @@ mod tests {
 
     fn song() -> Project {
         let mut p = Project::starter();
-        p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false }];
+        p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false, offset_bars: 0.0 }];
         p.bpm = 128.0;
         p.name = "Test song".into();
         p

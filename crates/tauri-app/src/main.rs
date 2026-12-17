@@ -741,6 +741,72 @@ fn update_channel_ids(state: &AppState, project: &Project) {
     }
 }
 
+/// Opens one of the About window's links in the default browser. Nothing else can be opened.
+#[tauri::command]
+fn open_link(link: String) -> Result<(), String> {
+    const ALLOWED: [&str; 2] = [
+        "https://timurcravtov.github.io/Ghostnote/",
+        "https://github.com/TimurCravtov/Ghostnote",
+    ];
+    if !ALLOWED.contains(&link.as_str()) {
+        return Err("That link is not one the app opens".into());
+    }
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    cmd.arg(&link).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rename_pattern(state: State<AppState>, index: usize, name: String) -> Result<Project, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("The name can't be empty".into());
+    }
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    let pattern = daw.project.patterns.get_mut(index).ok_or("That pattern no longer exists")?;
+    pattern.name = name.to_string();
+    daw.sync_active_pattern();
+    Ok(daw.project.clone())
+}
+
+#[tauri::command]
+fn delete_pattern(state: State<AppState>, index: usize) -> Result<Project, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    let removed = daw.project.delete_pattern(index).ok_or("A project needs at least one pattern")?;
+
+    // A sound came with a sampler channel of its own. Once nothing plays it, that goes too.
+    let has_content = |t: &engine::ChannelPattern| !t.notes.is_empty() || t.steps.iter().any(|s| s.active);
+    let mut used = removed.tracks.iter().filter(|t| has_content(t));
+    if let (Some(track), None) = (used.next(), used.next()) {
+        let id = track.channel_id;
+        let is_sound = track.steps.iter().all(|s| !s.active)
+            && matches!(track.notes.as_slice(), [n] if n.start_step == 0.0 && n.pitch == 60);
+        let is_sampler = daw.project.channels.iter().any(|c| c.id == id && c.plugin_id == SAMPLER_ID);
+        let still_used = daw.project.patterns.iter().any(|p| p.track(id).is_some_and(|t| has_content(t)));
+        if is_sound && is_sampler && !still_used && daw.project.channels.len() > 1 {
+            daw.release_editor(id);
+            daw.project.channels.retain(|c| c.id != id);
+            for pattern in &mut daw.project.patterns {
+                pattern.tracks.retain(|t| t.channel_id != id);
+            }
+            daw.engine.send(EngineCommand::RemoveChannel(id));
+        }
+    }
+
+    daw.sync_active_pattern();
+    daw.sync_song();
+    update_channel_ids(&state, &daw.project);
+    Ok(daw.project.clone())
+}
+
 #[tauri::command]
 fn get_initial_state(state: State<AppState>) -> Result<InitialStateDto, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
@@ -1233,7 +1299,7 @@ fn drop_sample_to_arrangement(
         bar: bar.max(0.0),
         pattern: pat_idx,
         length_bars: clip_bars,
-        muted: false,
+        muted: false, offset_bars: 0.0,
     });
 
     daw.sync_active_pattern();
@@ -1321,7 +1387,7 @@ fn drop_plugin_to_arrangement(
         bar: bar.max(0.0),
         pattern: pat_idx,
         length_bars: 1.0,
-        muted: false,
+        muted: false, offset_bars: 0.0,
     });
 
     daw.sync_active_pattern();
@@ -2797,6 +2863,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
+            rename_pattern,
+            delete_pattern,
+            open_link,
             document::project_new_dialog,
             document::project_save_as_dialog,
             document::project_import_folder_dialog,

@@ -602,13 +602,14 @@ impl AudioState {
         let secs_per_step = 15.0 / self.bpm as f64;
         for ch in &mut self.channels {
             let Some(list) = self.song.events.get(&ch.channel_id) else { continue };
-            let mut held: [Option<(f64, f32)>; 128] = [None; 128];
+            let mut held: [Option<crate::render::NoteEvent>; 128] = [None; 128];
             for ev in list.iter().take_while(|e| e.step < at || (e.step == at && !e.on)) {
-                held[(ev.note & 127) as usize] = ev.on.then_some((ev.step, ev.velocity));
+                held[(ev.note & 127) as usize] = ev.on.then_some(*ev);
             }
             for (note, started) in held.iter().enumerate() {
-                let Some((step, velocity)) = *started else { continue };
-                if ch.plugin.resume_note(note as u8, velocity, (at - step) * secs_per_step) {
+                let Some(ev) = *started else { continue };
+                let region = ev.region.map(|r| (r.from * secs_per_step, r.len * secs_per_step));
+                if ch.plugin.resume_note(note as u8, ev.velocity, (at - ev.step) * secs_per_step, region) {
                     // The plugin released its old voices itself; this would cut the new one.
                     ch.events.retain(|e| !(e.sample_offset == 0 && matches!(e.kind, DspfEventKind::AllNotesOff)));
                 }
@@ -679,6 +680,7 @@ impl AudioState {
         let first_end = block_end.min(song_len);
         let wrap_frame = (((song_len - block_start) / steps_per_sample) as usize).min(frames - 1);
         let last = frames - 1;
+        let bpm = self.bpm as f64;
 
         let queue = |list: &[crate::render::NoteEvent],
                      cursor: &mut usize,
@@ -693,11 +695,7 @@ impl AudioState {
                     continue;
                 }
                 let offset = (base_frame + ((ev.step - from) / steps_per_sample) as usize).min(last) as u32;
-                out.push(if ev.on {
-                    DspfEvent::note_on(offset, ev.note, ev.velocity)
-                } else {
-                    DspfEvent::note_off(offset, ev.note)
-                });
+                ev.push_to(out, offset, bpm);
             }
         };
 
@@ -1564,7 +1562,7 @@ mod resume_tests {
             let offs = events.iter().filter(|e| matches!(e.kind, DspfEventKind::AllNotesOff)).count();
             self.0.lock().unwrap().all_notes_off += offs;
         }
-        fn resume_note(&mut self, note: u8, _: f32, elapsed_secs: f64) -> bool {
+        fn resume_note(&mut self, note: u8, _: f32, elapsed_secs: f64, _: Option<(f64, f64)>) -> bool {
             self.0.lock().unwrap().resumed.push((note, elapsed_secs));
             true
         }
@@ -1575,7 +1573,7 @@ mod resume_tests {
         let (tx, rx) = RingBuffer::new(64);
         let (garbage, _) = RingBuffer::new(8);
         let log = Arc::new(Mutex::new(Log::default()));
-        let ev = |step, on| NoteEvent { step, on, note: 60, velocity: 0.9 };
+        let ev = |step, on| NoteEvent { step, on, note: 60, velocity: 0.9, region: None };
         let mut song = SongSchedule { length_steps: 128.0, ..Default::default() };
         song.events.insert(1, vec![ev(16.0, true), ev(80.0, false)]);
         let state = AudioState {

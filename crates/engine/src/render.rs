@@ -41,11 +41,51 @@ pub struct RenderedAudio {
 
 #[derive(Debug, Clone, Copy)]
 pub struct NoteEvent {
+    /// For a sound on the playlist: the part of the file this note plays.
+    pub region: Option<Region>,
     /// Song position in steps.
     pub step: f64,
     pub on: bool,
     pub note: u8,
     pub velocity: f32,
+}
+
+/// Part of an audio file, in steps from the start of the file.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Region {
+    pub from: f64,
+    pub len: f64,
+}
+
+impl NoteEvent {
+    /// Queues this event for a plugin. A cropped note-on is preceded by its region.
+    pub(crate) fn push_to(&self, out: &mut Vec<DspfEvent>, offset: u32, bpm: f64) {
+        if !self.on {
+            out.push(DspfEvent::note_off(offset, self.note));
+            return;
+        }
+        if let Some(r) = self.region {
+            let secs_per_step = 15.0 / bpm;
+            out.push(DspfEvent::param_change(offset, dspf_host::PARAM_REGION_START, (r.from * secs_per_step) as f32));
+            out.push(DspfEvent::param_change(offset, dspf_host::PARAM_REGION_LEN, (r.len * secs_per_step) as f32));
+        }
+        out.push(DspfEvent::note_on(offset, self.note, self.velocity));
+    }
+}
+
+/// The track of a pattern that only plays one audio file from its start: a sound on the playlist.
+fn audio_track<'a>(project: &Project, pattern: &'a crate::model::Pattern) -> Option<&'a crate::model::ChannelPattern> {
+    let mut used = pattern.tracks.iter().filter(|t| !t.notes.is_empty() || t.steps.iter().any(|s| s.active));
+    let track = used.next()?;
+    if used.next().is_some() || track.steps.iter().any(|s| s.active) || track.notes.len() != 1 {
+        return None;
+    }
+    let note = &track.notes[0];
+    if note.start_step != 0.0 || note.pitch != 60 {
+        return None;
+    }
+    let channel = project.channels.iter().find(|c| c.id == track.channel_id)?;
+    (channel.plugin_id == "org.depeche.sampler").then_some(track)
 }
 
 /// Every note the arrangement plays, per channel, in time order. Built on the main thread and
@@ -180,6 +220,23 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
         let start = clip.bar.max(0.0) * STEPS_PER_BAR as f64;
         let end = start + clip.length_bars * STEPS_PER_BAR as f64;
 
+        if let Some(track) = audio_track(project, pattern) {
+            let events = out.entry(track.channel_id).or_default();
+            let (note, velocity) = (track.notes[0].pitch, track.notes[0].velocity);
+            let mut base = start - clip.offset_bars.max(0.0) * STEPS_PER_BAR as f64;
+            while base < end {
+                let on = base.max(start);
+                let off = (base + len).min(end);
+                if off - on > 1e-6 {
+                    let region = Some(Region { from: on - base, len: off - on });
+                    events.push(NoteEvent { step: on, on: true, note, velocity, region });
+                    events.push(NoteEvent { step: off, on: false, note, velocity: 0.0, region: None });
+                }
+                base += len;
+            }
+            continue;
+        }
+
         let mut base = start;
         while base < end {
             for track in &pattern.tracks {
@@ -188,8 +245,8 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
                     if on >= end {
                         return;
                     }
-                    events.push(NoteEvent { step: on, on: true, note, velocity });
-                    events.push(NoteEvent { step: off.min(end), on: false, note, velocity: 0.0 });
+                    events.push(NoteEvent { step: on, on: true, note, velocity, region: None });
+                    events.push(NoteEvent { step: off.min(end), on: false, note, velocity: 0.0, region: None });
                 };
 
                 for (idx, cell) in track.steps.iter().enumerate() {
@@ -345,11 +402,7 @@ pub fn render_song_with_fx(
                     let ev = list[*cursor];
                     let offset = ((ev.step - block_start).max(0.0) / steps_per_sample).floor() as usize;
                     let offset = offset.min(frames - 1) as u32;
-                    events.push(if ev.on {
-                        DspfEvent::note_on(offset, ev.note, ev.velocity)
-                    } else {
-                        DspfEvent::note_off(offset, ev.note)
-                    });
+                    ev.push_to(&mut events, offset, bpm);
                     *cursor += 1;
                 }
             }
@@ -605,7 +658,7 @@ mod tests {
             bar: 1.0,
             pattern: 0,
             length_bars: 1.0,
-            muted: false,
+            muted: false, offset_bars: 0.0,
         }];
         assert_eq!(song_length_steps(&project), 32.0);
 
@@ -676,7 +729,7 @@ mod tests {
     fn stems_render_one_track_each_and_line_up() {
         use crate::stems::{conform_length, stem_groups, stem_length_samples, stem_project};
         let mut project = Project::starter();
-        project.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false }];
+        project.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false, offset_bars: 0.0 }];
         project.master_volume = 0.5;
         project.channels[0].mixer_track = Some(1);
         project.channels[1].mixer_track = Some(2);
@@ -725,7 +778,7 @@ mod tests {
     #[test]
     fn export_follows_volume_automation() {
         let mut project = Project::starter();
-        project.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 4.0, muted: false }];
+        project.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 4.0, muted: false, offset_bars: 0.0 }];
         let kick = project.channels[0].id;
         project.channels[0].volume = 1.0;
         project.master_volume = 1.0;
@@ -791,5 +844,60 @@ mod tests {
         assert_eq!(bytes[0], 0xFF);
         assert_eq!(bytes[1] & 0xE0, 0xE0);
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use super::*;
+    use crate::model::{ArrangementClip, PianoNote, Project};
+
+    /// One four-bar sound, placed at bar `bar` with the given crop.
+    fn notes(bar: f64, offset_bars: f64, length_bars: f64) -> Vec<(f64, bool, Option<Region>)> {
+        let mut p = Project::starter();
+        let id = p.channels[0].id;
+        p.channels[0].plugin_id = "org.depeche.sampler".into();
+        let ids: Vec<u32> = p.channels.iter().map(|c| c.id).collect();
+        let mut pat = crate::model::Pattern::new("song".to_string(), 64, &ids);
+        for t in &mut pat.tracks {
+            t.notes.clear();
+            t.steps.iter_mut().for_each(|s| s.active = false);
+        }
+        pat.ensure_track(id).notes.push(PianoNote { id: 1, pitch: 60, start_step: 0.0, duration_steps: 64.0, velocity: 0.9 });
+        p.patterns = vec![pat];
+        p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar, pattern: 0, length_bars, muted: false, offset_bars }];
+        schedule(&p).remove(&id).unwrap().iter().map(|e| (e.step, e.on, e.region)).collect()
+    }
+
+    fn region(from: f64, len: f64) -> Option<Region> {
+        Some(Region { from, len })
+    }
+
+    #[test]
+    fn uncropped() {
+        assert_eq!(notes(0.0, 0.0, 4.0), vec![(0.0, true, region(0.0, 64.0)), (64.0, false, None)]);
+    }
+
+    #[test]
+    fn cropped_from_the_right() {
+        assert_eq!(notes(0.0, 0.0, 1.5), vec![(0.0, true, region(0.0, 24.0)), (24.0, false, None)]);
+    }
+
+    #[test]
+    fn cropped_from_the_left() {
+        assert_eq!(notes(1.0, 1.0, 3.0), vec![(16.0, true, region(16.0, 48.0)), (64.0, false, None)]);
+    }
+
+    #[test]
+    fn cropped_from_both_ends() {
+        assert_eq!(notes(0.5, 0.5, 2.0), vec![(8.0, true, region(8.0, 32.0)), (40.0, false, None)]);
+    }
+
+    #[test]
+    fn stretched_past_the_end_loops_from_the_start() {
+        assert_eq!(
+            notes(0.0, 3.0, 2.0),
+            vec![(0.0, true, region(48.0, 16.0)), (16.0, false, None), (16.0, true, region(0.0, 16.0)), (32.0, false, None)]
+        );
     }
 }

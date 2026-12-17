@@ -50,6 +50,11 @@ pub struct ParamInfo {
 }
 
 /// Unified runtime interface over both built-in Rust plugins and external C-ABI plugins.
+/// Sent to a sampler just before a note-on: play the file from this many seconds in...
+pub const PARAM_REGION_START: u32 = 0xFFFF_0001;
+/// ...and stop it after this many seconds. Both apply to that one note.
+pub const PARAM_REGION_LEN: u32 = 0xFFFF_0002;
+
 pub trait PluginInstance: Send {
     fn reset(&mut self, sample_rate: f32);
     fn params(&self) -> &[ParamInfo];
@@ -65,7 +70,8 @@ pub trait PluginInstance: Send {
     /// Start `note` as if it had already been sounding for `elapsed_secs`, releasing whatever was
     /// playing before. Used when playback starts in the middle of a note. Returns false when the
     /// plugin can't start a note part-way (a synth, say), and then nothing is changed.
-    fn resume_note(&mut self, _note: u8, _velocity: f32, _elapsed_secs: f64) -> bool {
+    /// `region` is the note's (start, length) within its recording in seconds, if it is cropped.
+    fn resume_note(&mut self, _note: u8, _velocity: f32, _elapsed_secs: f64, _region: Option<(f64, f64)>) -> bool {
         false
     }
 }

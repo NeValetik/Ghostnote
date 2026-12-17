@@ -123,7 +123,7 @@ mod tests {
 
     fn song() -> Project {
         let mut p = Project::starter();
-        p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false }];
+        p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false, offset_bars: 0.0 }];
         p
     }
 
