@@ -1293,9 +1293,19 @@ export const DEMO_SONGS = [
 ] as const;
 export type DemoSongId = (typeof DEMO_SONGS)[number]["id"];
 
+/** `?song=rock|midnight` in the page URL lets the website deep-link to a demo song. */
+function songFromUrl(): DemoSongId | undefined {
+  try {
+    const q = new URLSearchParams(window.location.search).get("song");
+    return DEMO_SONGS.find((s) => s.id === q)?.id;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The demo opens on the rock song; VITE_DEMO_SONG=midnight starts on the house track instead. */
 function makeDemoProject(id?: DemoSongId): Project {
-  const which = id ?? (import.meta.env.VITE_DEMO_SONG === "midnight" ? "midnight" : "rock");
+  const which = id ?? songFromUrl() ?? (import.meta.env.VITE_DEMO_SONG === "midnight" ? "midnight" : "rock");
   return which === "rock" ? makeRockMockProject() : makeStarterMockProject();
 }
 
