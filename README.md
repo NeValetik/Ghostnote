@@ -63,7 +63,16 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
 - **Playlist.** Arrange patterns on tracks, loop, slice, mute and seek along a ruler.
 - **Mixer.** Master plus 14 inserts, 8 effect slots per insert with drag-and-drop ordering and
   bypass, live level meters.
-- **Export.** Render to WAV or MP3.
+- **Automation clips.** Right-click any fader, pan or knob (mixer, effects, plugins) and choose
+  **Create automation clip**. Draw points on the playlist; each point can be linear, a step or a
+  smooth curve.
+- **Meters.** A Meters window shows momentary, short-term and integrated loudness (LUFS), peaks, a
+  spectrum and a loudness history on the master bus.
+- **Export.** Render to WAV or MP3, or export **stems**: one WAV per mixer track, all the same
+  length. Export the song or a pattern as a **MIDI** file, and import `.mid` files as new patterns.
+- **MIDI input.** Pick a hardware controller in the status bar and play the selected instrument.
+- **Command line and MCP.** `ghostnote` renders, exports and checks projects without the app, and
+  `ghostnote mcp` lets an AI agent do the same. See [`docs/CLI.md`](docs/CLI.md).
 
 **Sound**
 
@@ -136,12 +145,13 @@ my-song/
   discard changes, commit, browse history, switch or create branches (song versions) and restore an
   earlier version.
 - **Plugins by ID, not by path.** Projects record plugin IDs such as `ext.vst3.Dexed`, never file
-  paths. Downloading plugins on a new machine from a registry is the next stage.
+  paths. Opening a project on a new machine lists the plugins it lacks and downloads the
+  open-source ones with a checked SHA-256 (File → Project plugins…).
 - **Built-in `.gitignore` and `.gitattributes`.** Created with every project and never overwritten.
 
-Implemented today: the folder format, the Git integration and the Git requirement. Still planned:
-plugin resolver and registry, a side-by-side "what changed" view for song variations, and a merge
-driver that understands patterns. The design and rollout stages are in
+Implemented today: the folder format, the Git integration, the Git requirement and the plugin
+resolver. Still planned: a side-by-side "what changed" view for song variations, and a merge driver
+that understands patterns. The design and rollout stages are in
 [`docs/GIT_NATIVE.md`](docs/GIT_NATIVE.md). The [browser demo](https://timurcravtov.github.io/Ghostnote/preview/)
 has no filesystem, so its Source Control window runs on simulated data.
 
@@ -226,6 +236,8 @@ Ghostnote is a Cargo workspace plus a web UI.
 | `crates/dspf-host` | Dynamic library loader and unified plugin registry |
 | `crates/plugins-builtin` | Built-in drums, synths, sampler and effects |
 | `crates/vst-host` | VST2 and VST3 plugin hosting |
+| `crates/project` | Git-native project folders, the plugin registry and downloads, and the system `git` wrapper |
+| `crates/cli` | The `ghostnote` command-line tool and MCP server |
 | `crates/example-plugin` | `FM Bell`, an external DSPF plugin proving dynamic loading end to end |
 | `crates/app` | Early `egui` frontend (the workspace default member, not the main app) |
 
@@ -234,6 +246,7 @@ Useful checks:
 ```bash
 cd ui && npx tsc -b          # type-check the interface
 cargo check -p depeche-tauri # check the Tauri crate and its capabilities
+cargo test -p engine -p ghostnote-project -p ghostnote-cli   # engine, project folders and the CLI
 ```
 
 ### Writing a plugin

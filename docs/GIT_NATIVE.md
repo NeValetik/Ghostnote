@@ -1,8 +1,8 @@
 # Git-native projects
 
-> **Status.** Stages 1 (format) and 3 (Git basics in the UI) are implemented, along with the Git
-> requirement below. Stages 2 (resolver and registry), 4 (variations) and 5 (smart merge) are still
-> design. Details of those will change as they are built.
+> **Status.** Stages 1 (format), 2 (resolver) and 3 (Git basics in the UI) are implemented, along
+> with the Git requirement below. Stages 4 (variations) and 5 (smart merge) are still design.
+> Details of those will change as they are built.
 
 ## Why
 
