@@ -250,7 +250,11 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
     const api = apiRef.current;
     if (!ready || !api || resetToken === firstReset.current) return;
     firstReset.current = resetToken;
-    localStorage.removeItem(LAYOUT_KEY);
+    try {
+      localStorage.removeItem(LAYOUT_KEY);
+    } catch {
+      /* storage unavailable */
+    }
     const v = latest.current.visible;
     buildDefaultLayout(api, { browser: true, mixer: true, device: v.device, git: v.git });
     (["browser", "mixer"] as const).forEach((id) => latest.current.onVisibleChange(id, true));

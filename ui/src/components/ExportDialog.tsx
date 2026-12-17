@@ -65,7 +65,11 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   const [phase, setPhase] = useState<Phase>({ kind: "setup" });
 
   useEffect(() => {
-    localStorage.setItem(STORE_KEY, JSON.stringify(saved));
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(saved));
+    } catch {
+      /* storage unavailable (sandboxed page): settings just are not remembered */
+    }
   }, [saved]);
 
   // Song length, as the engine computes it: the end of the last audible clip.

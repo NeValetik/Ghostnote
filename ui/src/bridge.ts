@@ -1293,7 +1293,8 @@ export const DEMO_SONGS = [
 ] as const;
 export type DemoSongId = (typeof DEMO_SONGS)[number]["id"];
 
-let mockProject = makeStarterMockProject();
+// VITE_DEMO_SONG=rock opens the demo on the rock song instead (used for the shareable page).
+let mockProject = import.meta.env.VITE_DEMO_SONG === "rock" ? makeRockMockProject() : makeStarterMockProject();
 let mockPlaying = false;
 let mockSongMode = false;
 /** Song length in steps: the end of the last audible clip. */
