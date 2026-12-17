@@ -143,7 +143,7 @@ function buildDefaultLayout(api: DockviewApi, visible: Record<OptionalPanelId, b
   const w = api.width;
   const h = api.height;
   if (browser) browser.api.setSize({ width: 232 });
-  rack.api.setSize({ width: Math.round((w - (browser ? 232 : 0)) * 0.39) });
+  rack.api.setSize({ width: Math.round((w - (browser ? 232 : 0)) * 0.5) });
   if (mixer) mixer.api.setSize({ height: Math.round(h * 0.55) });
   rack.api.setActive();
 }
