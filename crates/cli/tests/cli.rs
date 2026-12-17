@@ -1,0 +1,304 @@
+//! Runs the real `ghostnote` binary against a small project folder.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use engine::{ArrangementClip, Project};
+use serde_json::{Value, json};
+
+fn bin() -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_ghostnote"));
+    // A plugins folder that does not exist: only built-in instruments and effects are available.
+    c.env("GHOSTNOTE_PLUGINS", "no-such-plugins-folder");
+    c
+}
+
+/// A saved project with a two-bar song: the starter's drums on the playlist.
+fn song(dir: &Path) -> PathBuf {
+    let mut p = Project::starter();
+    p.name = "CLI Test".into();
+    p.arrangement = vec![
+        ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 1.0, muted: false },
+        ArrangementClip { id: 2, track: 0, bar: 1.0, pattern: 0, length_bars: 1.0, muted: false },
+    ];
+    let folder = dir.join("song");
+    ghostnote_project::save(&mut p, &folder).unwrap();
+    folder
+}
+
+fn ok(out: &Output) -> String {
+    assert!(out.status.success(), "failed: {}\n{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn json_of(out: &Output) -> Value {
+    serde_json::from_str(&ok(out)).expect("valid JSON on stdout")
+}
+
+#[test]
+fn info_describes_the_project_as_text_and_json() {
+    let t = tempfile::tempdir().unwrap();
+    let folder = song(t.path());
+    let text = ok(&bin().arg("info").arg(&folder).output().unwrap());
+    assert!(text.contains("CLI Test") && text.contains("org.depeche.kick"), "{text}");
+    let v = json_of(&bin().args(["--json", "info"]).arg(&folder).output().unwrap());
+    assert_eq!(v["name"], "CLI Test");
+    assert_eq!(v["clips"], 2);
+    assert!(v["bars"].as_f64().unwrap() >= 2.0, "{v}");
+    assert!(v["channels"].as_array().unwrap().len() >= 4);
+}
+
+#[test]
+fn the_manifest_path_and_a_missing_project_are_handled() {
+    let t = tempfile::tempdir().unwrap();
+    let folder = song(t.path());
+    ok(&bin().arg("info").arg(folder.join("ghostnote.toml")).output().unwrap());
+    let out = bin().arg("info").arg(t.path().join("nope")).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no such project"));
+}
+
+#[test]
+fn validate_passes_a_good_project_and_fails_one_with_a_missing_plugin() {
+    let t = tempfile::tempdir().unwrap();
+    let folder = song(t.path());
+    let v = json_of(&bin().args(["--json", "validate"]).arg(&folder).output().unwrap());
+    assert_eq!(v["ok"], true, "{v}");
+
+    // A channel that points at a plugin nobody has.
+    let ch = fs::read_dir(folder.join("channels"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| fs::read_to_string(p).unwrap().contains("org.depeche.kick"))
+        .expect("the starter has a kick channel");
+    let text = fs::read_to_string(&ch).unwrap().replace("org.depeche.kick", "org.example.vanished");
+    fs::write(&ch, text).unwrap();
+    let out = bin().args(["--json", "validate"]).arg(&folder).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["ok"], false);
+    assert!(v["issues"].to_string().contains("org.example.vanished"), "{v}");
+}
+
+#[test]
+fn render_writes_a_wav_with_the_right_length_and_refuses_to_overwrite() {
+    let t = tempfile::tempdir().unwrap();
+    let folder = song(t.path());
+    let wav = t.path().join("out.wav");
+    let v = json_of(&bin().args(["--json", "render"]).arg(&folder).arg("-o").arg(&wav).args(["--sample-rate", "22050", "--bits", "16"]).output().unwrap());
+    assert_eq!(v["sample_rate"], 22050);
+    // Two bars of 4/4 at the starter's tempo, plus a release tail.
+    let secs = v["seconds"].as_f64().unwrap();
+    assert!(secs > 2.0 && secs < 12.0, "{secs}");
+    let bytes = fs::read(&wav).unwrap();
+    assert_eq!(&bytes[..4], b"RIFF");
+    assert_eq!(&bytes[8..12], b"WAVE");
+    assert!(bytes.len() > 44 + 22050, "the file holds audio");
+    assert!(v["loudness"]["peak_dbfs"].as_f64().is_some(), "the drums are audible: {v}");
+
+    let again = bin().arg("render").arg(&folder).arg("-o").arg(&wav).output().unwrap();
+    assert!(!again.status.success());
+    assert!(String::from_utf8_lossy(&again.stderr).contains("already exists"));
+    ok(&bin().arg("render").arg(&folder).arg("-o").arg(&wav).args(["--sample-rate", "22050", "--force"]).output().unwrap());
+}
+
+#[test]
+fn render_rejects_bad_options_and_empty_songs() {
+    let t = tempfile::tempdir().unwrap();
+    let folder = song(t.path());
+    let bad = bin().arg("render").arg(&folder).arg("-o").arg(t.path().join("x.flac")).output().unwrap();
+    assert!(String::from_utf8_lossy(&bad.stderr).contains(".wav or .mp3"));
+    let bad = bin().arg("render").arg(&folder).arg("-o").arg(t.path().join("x.wav")).args(["--bits", "12"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("bit depth"));
+    let bad = bin().arg("render").arg(&folder).arg("-o").arg(t.path().join("x.wav")).args(["--sample-rate", "100"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("sample rate"));
+
+    // No clips on the playlist.
+    let mut p = Project::starter();
+    p.arrangement.clear();
+    ghostnote_project::save(&mut p, &t.path().join("empty")).unwrap();
+    let out = bin().arg("render").arg(t.path().join("empty")).arg("-o").arg(t.path().join("e.wav")).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("arrangement is empty"));
+    assert!(!t.path().join("e.wav").exists());
+}
+
+#[test]
+fn loudness_measures_without_writing_anything() {
+    let t = tempfile::tempdir().unwrap();
+    let folder = song(t.path());
+    let v = json_of(&bin().args(["--json", "loudness"]).arg(&folder).args(["--sample-rate", "22050"]).output().unwrap());
+    let l = &v["loudness"];
+    assert!(l["momentary_max_lufs"].as_f64().unwrap() > -60.0, "{v}");
+    assert!(l["peak_dbfs"].as_f64().unwrap() <= 0.5, "{v}");
+}
+
+#[test]
+fn stems_write_one_wav_per_track_all_the_same_length() {
+    let t = tempfile::tempdir().unwrap();
+    let folder = song(t.path());
+    let out_dir = t.path().join("stems");
+    let v = json_of(&bin().args(["--json", "stems"]).arg(&folder).arg("-o").arg(&out_dir).args(["--sample-rate", "22050", "--bits", "16"]).output().unwrap());
+    let stems = v["stems"].as_array().unwrap();
+    assert!(!stems.is_empty(), "{v}");
+    let lens: Vec<u64> = stems.iter().map(|s| fs::metadata(s["file"].as_str().unwrap()).unwrap().len()).collect();
+    assert!(lens.iter().all(|&l| l == lens[0] && l > 44), "same length and not empty: {lens:?}");
+    // A second run does not clobber them.
+    let again = bin().arg("stems").arg(&folder).arg("-o").arg(&out_dir).args(["--sample-rate", "22050"]).output().unwrap();
+    assert!(!again.status.success() && String::from_utf8_lossy(&again.stderr).contains("already exists"));
+}
+
+#[test]
+fn midi_round_trips_through_export_and_import() {
+    let t = tempfile::tempdir().unwrap();
+    let folder = song(t.path());
+    let mid = t.path().join("song.mid");
+    let v = json_of(&bin().args(["--json", "midi", "export"]).arg(&folder).arg("-o").arg(&mid).output().unwrap());
+    assert!(v["bytes"].as_u64().unwrap() > 20);
+    assert_eq!(&fs::read(&mid).unwrap()[..4], b"MThd");
+
+    // Into a fresh project: a dry run changes nothing, the real import adds a pattern.
+    let mut blank = Project::starter();
+    blank.name = "Target".into();
+    let target = t.path().join("target");
+    ghostnote_project::save(&mut blank, &target).unwrap();
+    let before = fs::read_to_string(target.join("ghostnote.toml")).unwrap();
+    let dry = json_of(&bin().args(["--json", "midi", "import"]).arg(&target).arg(&mid).arg("--dry-run").output().unwrap());
+    assert_eq!(dry["saved"], false);
+    assert_eq!(fs::read_to_string(target.join("ghostnote.toml")).unwrap(), before);
+
+    let real = json_of(&bin().args(["--json", "midi", "import"]).arg(&target).arg(&mid).output().unwrap());
+    assert_eq!(real["saved"], true);
+    let after = json_of(&bin().args(["--json", "info"]).arg(&target).output().unwrap());
+    assert!(after["patterns"].as_array().unwrap().len() > blank.patterns.len(), "{after}");
+    assert!(after["clips"].as_u64().unwrap() >= 1);
+
+    let missing = bin().args(["midi", "export"]).arg(&folder).arg("-o").arg(t.path().join("p.mid")).args(["--pattern", "99"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no pattern 99"));
+}
+
+#[test]
+fn plugins_lists_what_is_missing_and_exits_non_zero() {
+    let t = tempfile::tempdir().unwrap();
+    let mut p = Project::starter();
+    p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 1.0, muted: false }];
+    p.mixer[2].effects[1] = Some(engine::EffectSlot {
+        plugin_id: "ext.vst3.dexed".into(),
+        name: "Dexed".into(),
+        enabled: true,
+        param_values: vec![],
+        plugin_path: None,
+    });
+    let folder = t.path().join("p");
+    ghostnote_project::save(&mut p, &folder).unwrap();
+    let out = bin().args(["--json", "plugins"]).arg(&folder).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "something is missing");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let dexed = v.as_array().unwrap().iter().find(|n| n["id"] == "ext.vst3.dexed").unwrap();
+    assert!(dexed["status"] == "downloadable" || dexed["status"] == "manual", "{dexed}");
+    // A VST effect is reported, not fatal, when rendering.
+    let r = bin().args(["--json", "validate"]).arg(&folder).output().unwrap();
+    assert!(String::from_utf8_lossy(&r.stdout).contains("VST"), "{}", String::from_utf8_lossy(&r.stdout));
+}
+
+/* ---- MCP ---- */
+
+struct Mcp {
+    child: std::process::Child,
+    out: BufReader<std::process::ChildStdout>,
+    next: u64,
+}
+
+impl Mcp {
+    fn start() -> Mcp {
+        let mut child = bin().arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        Mcp { child, out, next: 1 }
+    }
+    fn send(&mut self, v: Value) {
+        let stdin = self.child.stdin.as_mut().unwrap();
+        writeln!(stdin, "{v}").unwrap();
+        stdin.flush().unwrap();
+    }
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next;
+        self.next += 1;
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        let mut line = String::new();
+        self.out.read_line(&mut line).unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["id"], id, "{v}");
+        v
+    }
+    fn tool(&mut self, name: &str, args: Value) -> Value {
+        self.request("tools/call", json!({ "name": name, "arguments": args }))["result"].clone()
+    }
+}
+
+impl Drop for Mcp {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn the_mcp_server_speaks_the_protocol_and_runs_the_tools() {
+    let t = tempfile::tempdir().unwrap();
+    let folder = song(t.path());
+    let mut m = Mcp::start();
+
+    let init = m.request("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }));
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(init["result"]["serverInfo"]["name"], "ghostnote");
+    assert!(init["result"]["capabilities"]["tools"].is_object());
+    // A notification gets no answer; the next request still lines up.
+    m.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+    assert_eq!(m.request("ping", json!({}))["result"], json!({}));
+
+    let list = m.request("tools/list", json!({}));
+    let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    for want in ["ghostnote_info", "ghostnote_validate", "ghostnote_render", "ghostnote_stems", "ghostnote_loudness", "ghostnote_midi_export", "ghostnote_midi_import", "ghostnote_plugins", "ghostnote_install_plugins"] {
+        assert!(names.contains(&want), "{want} missing from {names:?}");
+    }
+    for tool in list["result"]["tools"].as_array().unwrap() {
+        assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+        assert!(tool["description"].as_str().unwrap().len() > 20);
+    }
+
+    let info = m.tool("ghostnote_info", json!({ "project": folder }));
+    assert_eq!(info["isError"], false);
+    assert_eq!(info["structuredContent"]["name"], "CLI Test");
+
+    let wav = t.path().join("mcp.wav");
+    let r = m.tool("ghostnote_render", json!({ "project": folder, "output": wav, "sample_rate": 22050 }));
+    assert_eq!(r["isError"], false, "{r}");
+    assert!(wav.is_file());
+    // Not overwritten without asking.
+    let again = m.tool("ghostnote_render", json!({ "project": folder, "output": wav, "sample_rate": 22050 }));
+    assert_eq!(again["isError"], true);
+    assert!(again["content"][0]["text"].as_str().unwrap().contains("already exists"));
+
+    let bad = m.tool("ghostnote_info", json!({}));
+    assert_eq!(bad["isError"], true);
+    assert!(bad["content"][0]["text"].as_str().unwrap().contains("`project` is required"));
+    assert_eq!(m.tool("ghostnote_nope", json!({ "project": folder }))["isError"], true);
+
+    let unknown = m.request("resources/list", json!({}));
+    assert_eq!(unknown["error"]["code"], -32601);
+}
+
+#[test]
+fn the_mcp_server_survives_garbage_input() {
+    let mut m = Mcp::start();
+    let stdin = m.child.stdin.as_mut().unwrap();
+    writeln!(stdin, "this is not json").unwrap();
+    stdin.flush().unwrap();
+    let mut line = String::new();
+    m.out.read_line(&mut line).unwrap();
+    let v: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(v["error"]["code"], -32700);
+    // Still alive and answering.
+    assert_eq!(m.request("ping", json!({}))["result"], json!({}));
+}
