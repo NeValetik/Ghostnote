@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useOsFileDrop, fileName } from "../osDrop";
 import {
   Play,
   Pause,
@@ -285,6 +286,32 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         }
         onDropPlugin?.(payload.pluginId, payload.name, cell.track, cell.bar);
       }
+    },
+  });
+
+  // Audio files dragged in from the desktop land like an in-app sample: one per track, starting under the pointer.
+  useOsFileDrop({
+    onOver: ({ paths, x, y }) => {
+      const cell = cellAt(x, y);
+      if (!cell) return setDropAt(null);
+      const label = fileName(paths[0]).replace(/\.[^.]+$/, "").replace(/_/g, " ");
+      setDropAt((prev) =>
+        prev?.track === cell.track && prev?.bar === cell.bar && prev?.label === label ? prev : { ...cell, label, widthBars: 1 },
+      );
+    },
+    onLeave: () => setDropAt(null),
+    onDrop: ({ paths, x, y }) => {
+      setDropAt(null);
+      const cell = cellAt(x, y);
+      if (!cell) return;
+      let placed = 0;
+      paths.forEach((path, i) => {
+        const track = cell.track + i;
+        if (track >= TOTAL_TRACKS || clipAt(track, cell.bar)) return;
+        onDropSample?.(path, fileName(path), track, cell.bar);
+        placed++;
+      });
+      if (placed < paths.length) onSetHint("Some files were skipped: that spot is taken or there are no more tracks");
     },
   });
 

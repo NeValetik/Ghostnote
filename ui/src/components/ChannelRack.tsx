@@ -6,6 +6,7 @@ import { Knob, KNOB_NEUTRAL } from "./Knob";
 import { useDropTarget, type DragPayload } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
 import { PluginIcon } from "./PluginIcon";
+import { fileName, useOsFileDrop } from "../osDrop";
 
 interface ChannelRackProps {
   channels: Channel[];
@@ -345,6 +346,24 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
       }
       if (payload.kind === "plugin") onAddChannel(payload.pluginId, payload.name);
       else if (payload.kind === "sample") onAddSampleChannel(payload.path);
+    },
+  });
+  // Audio files dragged in from the desktop: onto a channel replaces its sample, elsewhere in the rack adds samplers.
+  const insideRack = (x: number, y: number) => {
+    const el = document.elementFromPoint(x, y);
+    return !!el && !!el.closest(".channel-rack-window");
+  };
+  useOsFileDrop({
+    onOver: ({ x, y }) => setDropTargetChannelId(insideRack(x, y) ? rowChannelAt(x, y) : null),
+    onLeave: () => setDropTargetChannelId(null),
+    onDrop: ({ paths, x, y }) => {
+      setDropTargetChannelId(null);
+      if (!insideRack(x, y)) return;
+      const targetId = rowChannelAt(x, y);
+      paths.forEach((path, i) => {
+        if (i === 0 && targetId !== null && onReplaceChannelSample) onReplaceChannelSample(targetId, path, fileName(path));
+        else onAddSampleChannel(path);
+      });
     },
   });
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; channelId: number } | null>(null);
