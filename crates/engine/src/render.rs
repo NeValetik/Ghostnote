@@ -673,6 +673,36 @@ mod tests {
     }
 
     #[test]
+    fn stems_render_one_track_each_and_line_up() {
+        use crate::stems::{conform_length, stem_groups, stem_length_samples, stem_project};
+        let mut project = Project::starter();
+        project.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false }];
+        project.master_volume = 0.5;
+        project.channels[0].mixer_track = Some(1);
+        project.channels[1].mixer_track = Some(2);
+        let groups = stem_groups(&project);
+        assert!(groups.len() >= 2, "{groups:?}");
+        let sr = 48_000u32;
+        let want = stem_length_samples(&project, sr);
+        let mut peaks = Vec::new();
+        for g in &groups {
+            let sp = stem_project(&project, g);
+            let mut channels: Vec<RenderChannel> = g
+                .channel_ids
+                .iter()
+                .map(|&id| RenderChannel { channel_id: id, plugin: Box::new(Gate { held: 0 }) })
+                .collect();
+            let mut audio = render_song(&sp, &mut channels, sr as f32, |_| true).expect("render");
+            conform_length(&mut audio, want);
+            assert_eq!((audio.left.len(), audio.right.len()), (want, want), "every stem is the same length");
+            peaks.push(audio.left.iter().fold(0.0f32, |m, s| m.max(s.abs())));
+        }
+        assert!(peaks.iter().all(|&p| p > 0.05), "each stem carries its own sound: {peaks:?}");
+        // The master fader (0.5) is not applied to a stem: the loudest stem is well above half.
+        assert!(peaks.iter().cloned().fold(0.0f32, f32::max) > 0.2);
+    }
+
+    #[test]
     fn muted_or_empty_automation_clips_are_ignored() {
         let target = AutomationTarget::ChannelVolume { channel: 1 };
         let mut muted = auto_clip(1, 0.0, 1.0, target, &[(0.0, 1.0)]);
