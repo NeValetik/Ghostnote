@@ -346,11 +346,11 @@ fn legacy_dsp_json_converts_losslessly_enough_to_play() {
 
 #[test]
 fn automation_clips_survive_a_trip_and_stay_deterministic() {
-    use engine::{AutomationClip, AutomationPoint, AutomationTarget};
+    use engine::{AutomationClip, AutomationPoint, AutomationShape, AutomationTarget};
     let dir = tempfile::tempdir().unwrap();
     let mut p = rich_project();
     let ch = p.channels[0].id;
-    let point = |t, v| AutomationPoint { t, v };
+    let point = |t, v| AutomationPoint { t, v, shape: AutomationShape::Linear };
     p.automation = vec![
         AutomationClip {
             id: 2,
@@ -400,4 +400,55 @@ fn a_project_without_automation_writes_no_automation_key() {
     save(&mut p, dir.path()).unwrap();
     let text = fs::read_to_string(dir.path().join("arrangement.json")).unwrap();
     assert!(!text.contains("automation"), "{text}");
+}
+
+#[test]
+fn curve_shapes_are_saved_only_when_they_are_not_linear() {
+    use engine::{AutomationClip, AutomationPoint, AutomationShape, AutomationTarget};
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = rich_project();
+    let point = |t, v, shape| AutomationPoint { t, v, shape };
+    p.automation = vec![AutomationClip {
+        id: 1,
+        track: 5,
+        bar: 0.0,
+        length_bars: 4.0,
+        target: AutomationTarget::MasterVolume,
+        min: 0.0,
+        max: 1.5,
+        points: vec![
+            point(0.0, 0.0, AutomationShape::Step),
+            point(0.5, 1.0, AutomationShape::Smooth),
+            point(1.0, 0.0, AutomationShape::Linear),
+        ],
+        muted: false,
+    }];
+    save(&mut p, dir.path()).unwrap();
+    let text = fs::read_to_string(dir.path().join("arrangement.json")).unwrap();
+    assert_eq!(text.matches("\"shape\"").count(), 2, "linear is the default and is not written: {text}");
+    assert!(text.contains("\"step\"") && text.contains("\"smooth\""), "{text}");
+
+    let (loaded, report) = load(dir.path()).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let shapes: Vec<_> = loaded.automation[0].points.iter().map(|p| p.shape).collect();
+    assert_eq!(shapes, [AutomationShape::Step, AutomationShape::Smooth, AutomationShape::Linear]);
+}
+
+#[test]
+fn old_automation_files_without_shapes_load_as_linear() {
+    use engine::AutomationShape;
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = rich_project();
+    p.automation = vec![];
+    save(&mut p, dir.path()).unwrap();
+    let path = dir.path().join("arrangement.json");
+    let mut json: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    json["automation"] = serde_json::json!([{
+        "id": 1, "track": 0, "bar": 0.0, "length_bars": 2.0,
+        "target": { "kind": "master_volume" }, "min": 0.0, "max": 1.5,
+        "points": [{ "t": 0.0, "v": 0.2 }, { "t": 1.0, "v": 0.8 }], "muted": false
+    }]);
+    fs::write(&path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+    let (loaded, _) = load(dir.path()).unwrap();
+    assert!(loaded.automation[0].points.iter().all(|p| p.shape == AutomationShape::Linear));
 }

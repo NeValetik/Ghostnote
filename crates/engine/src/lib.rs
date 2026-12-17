@@ -13,6 +13,6 @@ pub use render::{
     render_song_with_fx, write_audio,
 };
 pub use model::{
-    ArrangementClip, AutomationClip, AutomationPoint, AutomationTarget, Channel, ChannelPattern, EffectSlot, MixerInsert, Pattern, PianoNote, Project,
+    ArrangementClip, AutomationClip, AutomationPoint, AutomationShape, AutomationTarget, Channel, ChannelPattern, EffectSlot, MixerInsert, Pattern, PianoNote, Project,
     StepCell, FX_SLOTS, MIXER_INSERTS,
 };

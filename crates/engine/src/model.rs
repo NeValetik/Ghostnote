@@ -268,10 +268,32 @@ impl AutomationTarget {
 pub struct AutomationPoint {
     pub t: f64,
     pub v: f32,
+    /// How the curve travels from this point to the next one.
+    #[serde(default, skip_serializing_if = "AutomationShape::is_linear")]
+    pub shape: AutomationShape,
 }
 
-/// A curve on the playlist that drives one parameter while the song plays. Values are linearly
-/// interpolated between points; after the clip ends the last value is held, until a later clip
+/// The path between two breakpoints.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationShape {
+    /// A straight line.
+    #[default]
+    Linear,
+    /// Hold this point's value until the next point, then jump.
+    Step,
+    /// An ease-in/ease-out curve (smoothstep): flat at both points, steepest in the middle.
+    Smooth,
+}
+
+impl AutomationShape {
+    pub fn is_linear(&self) -> bool {
+        *self == AutomationShape::Linear
+    }
+}
+
+/// A curve on the playlist that drives one parameter while the song plays. Values follow each
+/// point's shape (linear by default) up to the next point; after the clip ends the last value is held, until a later clip
 /// for the same target takes over.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutomationClip {

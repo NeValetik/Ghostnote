@@ -11,7 +11,7 @@ use dspf_api::{DspfEvent, DspfHostInfo};
 use dspf_host::PluginInstance;
 
 use crate::audio::soft_limit;
-use crate::model::{AutomationClip, AutomationTarget, MIXER_INSERTS, Project};
+use crate::model::{AutomationClip, AutomationShape, AutomationTarget, MIXER_INSERTS, Project};
 
 /// Steps (16th notes) per bar on the playlist.
 pub const STEPS_PER_BAR: u32 = 16;
@@ -72,7 +72,7 @@ struct AutoSegment {
     len_steps: f64,
     min: f32,
     max: f32,
-    points: Vec<(f64, f32)>,
+    points: Vec<(f64, f32, AutomationShape)>,
 }
 
 impl AutoLane {
@@ -86,7 +86,7 @@ impl AutoLane {
     }
 }
 
-fn interpolate(points: &[(f64, f32)], t: f64) -> f32 {
+fn interpolate(points: &[(f64, f32, AutomationShape)], t: f64) -> f32 {
     match points {
         [] => 0.0,
         [only] => only.1,
@@ -100,7 +100,15 @@ fn interpolate(points: &[(f64, f32)], t: f64) -> f32 {
             }
             let (a, b) = (points[i - 1], points[i]);
             let span = b.0 - a.0;
-            if span <= 0.0 { b.1 } else { a.1 + (b.1 - a.1) * ((t - a.0) / span) as f32 }
+            if span <= 0.0 {
+                return b.1;
+            }
+            let u = ((t - a.0) / span) as f32;
+            match a.2 {
+                AutomationShape::Linear => a.1 + (b.1 - a.1) * u,
+                AutomationShape::Step => a.1,
+                AutomationShape::Smooth => a.1 + (b.1 - a.1) * (u * u * (3.0 - 2.0 * u)),
+            }
         }
     }
 }
@@ -108,7 +116,8 @@ fn interpolate(points: &[(f64, f32)], t: f64) -> f32 {
 fn build_lanes(clips: &[AutomationClip]) -> Vec<AutoLane> {
     let mut lanes: Vec<AutoLane> = Vec::new();
     for c in clips.iter().filter(|c| !c.muted && c.length_bars > 0.0 && !c.points.is_empty()) {
-        let mut points: Vec<(f64, f32)> = c.points.iter().map(|p| (p.t.clamp(0.0, 1.0), p.v.clamp(0.0, 1.0))).collect();
+        let mut points: Vec<(f64, f32, AutomationShape)> =
+            c.points.iter().map(|p| (p.t.clamp(0.0, 1.0), p.v.clamp(0.0, 1.0), p.shape)).collect();
         points.sort_by(|a, b| a.0.total_cmp(&b.0));
         let seg = AutoSegment {
             start_step: c.bar * STEPS_PER_BAR as f64,
@@ -622,7 +631,7 @@ mod tests {
             target,
             min: 0.0,
             max: 1.0,
-            points: points.iter().map(|&(t, v)| crate::model::AutomationPoint { t, v }).collect(),
+            points: points.iter().map(|&(t, v)| crate::model::AutomationPoint { t, v, shape: AutomationShape::Linear }).collect(),
             muted: false,
         }
     }
@@ -643,6 +652,24 @@ mod tests {
         assert_eq!(at(3.0), Some(1.0));
         assert_eq!(at(4.0), Some(1.0), "the last value is held after the clip ends");
         assert_eq!(at(5.5), Some(0.5), "a later clip takes over");
+    }
+
+    #[test]
+    fn step_and_smooth_segments_shape_the_curve() {
+        let target = AutomationTarget::MasterVolume;
+        let mut clip = auto_clip(1, 0.0, 4.0, target, &[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)]);
+        // First segment holds, second eases.
+        clip.points[0].shape = AutomationShape::Step;
+        clip.points[1].shape = AutomationShape::Smooth;
+        let lanes = build_lanes(&[clip]);
+        let at = |bar: f64| lanes[0].value_at(bar * STEPS_PER_BAR as f64).unwrap();
+        assert_eq!(at(0.0), 0.0);
+        assert_eq!(at(1.9), 0.0, "a step holds its value right up to the next point");
+        assert_eq!(at(2.0), 1.0, "and jumps there");
+        assert!((at(3.0) - 0.5).abs() < 1e-6, "smoothstep is exactly halfway at the midpoint");
+        assert!(at(2.5) > 0.8, "and stays near the start value early on: {}", at(2.5));
+        assert!(at(3.5) < 0.2);
+        assert_eq!(at(4.0), 0.0);
     }
 
     #[test]
