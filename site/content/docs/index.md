@@ -19,7 +19,7 @@ sounds with VST2/VST3 plugins or the open **DSPF** plugin format.
 
 - [Plugin compatibility](/docs/plugins/): hosting VST3 and VST2, and the open-source synths you can
   fetch with one command.
-- [Git-native projects](/docs/git-native/): the design for projects that behave like source code.
+- [Project files](/docs/project-files/): one .gnote file per song, with version history built in.
 - [Plugin format (DSPF)](/docs/dspf/): write your own instrument or effect in Rust, C, C++, Zig or Nim.
 - [Architecture](/docs/architecture/): how the workspace is laid out.
 - [Contributing](/docs/contributing/): setup, checks and conventions.

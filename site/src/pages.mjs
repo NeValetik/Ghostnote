@@ -118,24 +118,22 @@ export function home({ version = VERSION }) {
   </div>
 </section>
 
-<section class="sec wrap" id="git">
+<section class="sec wrap" id="versions">
   <div class="split rev">
     <div class="tree reveal">
-      <div class="code"><div class="code-head"><span>project folder (planned)</span></div><pre><code>my-song/
-├─ ghostnote.toml   # tempo, plugin IDs, versions
-├─ ghostnote.lock   # exact plugin versions + SHA-256
-├─ channels/  patterns/  mixer.json
-├─ arrangement.json
-├─ samples/         # Git LFS ready
-├─ .gitignore       # generated for you
-└─ .ghostnote/      # local cache, never committed</code></pre></div>
+      <div class="code"><div class="code-head"><span>Night Drive.gnote</span></div><pre><code>main
+├─ e5d0e11  faster chorus          just now
+├─ 9b41c07  new bass line          yesterday
+└─ d5d9fa4  first beat             last week
+
+half-time-idea
+└─ 3a7f2b9  what if it was slower  2 days ago</code></pre></div>
     </div>
     <header class="sec-head left reveal">
-      <p class="eyebrow">Planned <span class="pill">in design</span></p>
-      <h2>Projects that behave like source code</h2>
-      <p>Most DAWs save one opaque binary blob. Ghostnote is being designed around a project <em>folder</em>: small, sorted, human-readable files, plugins requested by ID and pinned by hash, and a built-in <code>.gitignore</code>. Branches become song variations.</p>
-      <p class="more"><a href="${href("/docs/git-native/")}">Read the design ${icons.arrow}</a></p>
-      <p class="fineprint">Today a project is a single <code>.dsp</code> file. A VS Code-style Source Control window is in the app, running on simulated data for now.</p>
+      <p class="eyebrow">Version control</p>
+      <h2>Every version of your song, in one file</h2>
+      <p>Save a version with a name, see what it changed, and open it again whenever you like. Branch off to try an idea without touching the song that works. It is built into Ghostnote and kept inside the project's <code>.gnote</code> file: nothing to install, no folder of <code>song-final-v7</code> copies.</p>
+      <p class="more"><a href="${href("/docs/project-files/")}">How it works ${icons.arrow}</a></p>
     </header>
   </div>
 </section>
@@ -150,10 +148,10 @@ export function home({ version = VERSION }) {
     <table class="compare">
       <thead><tr><th>Gap in most DAWs</th><th>What Ghostnote does</th></tr></thead>
       <tbody>
-        <tr><td>Opaque binary projects: no diff, no merge</td><td>Git-native project folders with small, sorted, diffable files</td></tr>
+        <tr><td>No history: going back means a folder of copies</td><td>Version control built in: save, see and open versions of a song</td></tr>
         <tr><td>"Missing plugin" a year later</td><td>Plugins requested by ID and pinned in a lock file with SHA-256 hashes</td></tr>
         <tr><td>Proprietary, hard-to-read formats</td><td>Open, documented files and the open DSPF plugin format</td></tr>
-        <tr><td>"What if the chorus were half-time?" means copying the project</td><td>Versions of a song are Git branches</td></tr>
+        <tr><td>"What if the chorus were half-time?" means copying the project</td><td>Make a branch inside the same project file</td></tr>
         <tr><td>No way for tools or agents to drive the app</td><td>A scriptable engine; an MCP server is planned</td></tr>
         <tr><td>Rendering needs the GUI</td><td>The engine already renders offline, so a command-line render is a natural next step</td></tr>
         <tr><td>Locked to one OS, or paid-only</td><td>Windows, macOS and Linux, free and open source</td></tr>
@@ -224,14 +222,14 @@ export function downloads() {
     </article>`,
     ).join("")}
   </div>
-  <p class="notice" role="note">${icons.info}<span><strong>Installers are not code-signed yet.</strong> Windows SmartScreen and macOS Gatekeeper may warn the first time you launch Ghostnote. On Linux, make an AppImage executable with <code>chmod +x</code> before running it. Ghostnote needs <a href="https://git-scm.com/downloads" rel="noopener">Git</a> 2.23 or newer installed; the app tells you if it is missing.</span></p>
+  <p class="notice" role="note">${icons.info}<span><strong>Installers are not code-signed yet.</strong> Windows SmartScreen and macOS Gatekeeper may warn the first time you launch Ghostnote. On Linux, make an AppImage executable with <code>chmod +x</code> before running it.</span></p>
 </section>
 
 <section class="sec wrap" id="source">
   <header class="sec-head left">
     <p class="eyebrow">Prefer to build it?</p>
     <h2>Build from source</h2>
-    <p>You need <a href="https://rustup.rs" rel="noopener">Rust</a> (stable), <a href="https://nodejs.org" rel="noopener">Node.js</a> 18 or newer and <a href="https://git-scm.com/downloads" rel="noopener">Git</a> 2.23 or newer. On Linux, install the <a href="https://v2.tauri.app/start/prerequisites/" rel="noopener">Tauri system dependencies</a> first.</p>
+    <p>You need <a href="https://rustup.rs" rel="noopener">Rust</a> (stable), <a href="https://nodejs.org" rel="noopener">Node.js</a> 18 or newer and <a href="https://git-scm.com/downloads" rel="noopener">Git</a> to clone the repository. On Linux, install the <a href="https://v2.tauri.app/start/prerequisites/" rel="noopener">Tauri system dependencies</a> first.</p>
   </header>
   <div class="code"><div class="code-head"><span>bash</span><button type="button" class="copy" data-copy aria-label="Copy code">${icons.copy}<span>Copy</span></button></div><pre><code>git clone ${REPO_URL}.git
 cd Ghostnote/ui
@@ -264,18 +262,18 @@ export function about() {
   <div class="prose">
     <h2 id="what">What it is</h2>
     <p>Ghostnote is a free, open-source DAW written in Rust with a React interface in a Tauri shell. It is built around a fast, pattern-first workflow: sketch beats in the step sequencer, write melodies in the piano roll, arrange patterns into a song and mix everything through a 14-insert mixer with an effect chain.</p>
-    <p>It is deliberately <em>not</em> trying to out-feature the big DAWs at multitrack recording, comping or warping. The aim is a workflow that stays out of your way, and projects that behave like source code.</p>
+    <p>It is deliberately <em>not</em> trying to out-feature the big DAWs at multitrack recording, comping or warping. The aim is a workflow that stays out of your way, and projects with real version control.</p>
 
     <h2 id="principles">Principles</h2>
     <ul class="check">
-      <li><strong>Open by default.</strong> Open source, an open plugin format (DSPF) and human-readable project files.</li>
+      <li><strong>Open by default.</strong> Open source, an open plugin format (DSPF) and a documented project file.</li>
       <li><strong>Projects you can trust.</strong> Plugins are requested by ID and pinned by hash, so a song still opens a year later.</li>
       <li><strong>Everywhere.</strong> Windows, macOS and Linux, and a browser demo for the curious.</li>
       <li><strong>Scriptable.</strong> The engine already renders offline; a command-line interface and an MCP server are on the wish list.</li>
     </ul>
 
     <h2 id="status">Status</h2>
-    <p>Ghostnote is at <strong>v${VERSION}, an early preview</strong>. The core workflow works, but expect rough edges and breaking changes to project files and APIs. Projects are saved as Git-friendly folders and the in-app Source Control window runs the real <code>git</code>; the plugin registry, song-variation view and smart merge are still planned. See <a href="${href("/docs/git-native/")}">Git-native projects</a> for what is real and what is planned.</p>
+    <p>Ghostnote is at <strong>v${VERSION}, an early preview</strong>. The core workflow works, but expect rough edges and breaking changes to project files and APIs. A project is a single <code>.gnote</code> file with version control built in: versions, history and branches. Merging branches is not supported yet. See <a href="${href("/docs/project-files/")}">Project files</a> for the details.</p>
 
     <h2 id="built-with">Built with</h2>
     <div class="table-wrap"><table>
@@ -414,7 +412,7 @@ export function terms() {
     <p>This site's text and the project documentation are part of the same repository and carry the same license unless a file says otherwise.</p>
 
     <h2 id="preview">3. Early preview, no warranty</h2>
-    <p>Ghostnote is at <strong>v${VERSION}, an early preview</strong>. Expect bugs and breaking changes, including changes to the project folder format. The software and this website are provided <strong>"as is", without warranty of any kind</strong>, as set out in the license. <strong>Keep backups of your music.</strong> A project folder is just files, and putting it under Git (which Ghostnote helps with) is a good start, but you are responsible for your own copies.</p>
+    <p>Ghostnote is at <strong>v${VERSION}, an early preview</strong>. Expect bugs and breaking changes, including changes to the project file format. The software and this website are provided <strong>"as is", without warranty of any kind</strong>, as set out in the license. <strong>Keep backups of your music.</strong> Version history lives inside the project file, so it is not a backup: if the file is lost, so is its history. You are responsible for your own copies.</p>
 
     <h2 id="liability">4. Limitation of liability</h2>
     <p>To the fullest extent the law allows, the authors and contributors are not liable for any loss or damage arising from the use of, or the inability to use, Ghostnote or this site. That includes lost or corrupted projects, loud or unexpected audio, hardware or hearing damage from playback levels, and problems caused by third-party plugins. Some places do not allow these limits, and then they apply only as far as the law permits.</p>
@@ -425,7 +423,6 @@ export function terms() {
     <h2 id="third-party">6. Third-party software and services</h2>
     <ul>
       <li><strong>Plugins.</strong> VST2, VST3 and other plugins you load, and the open-source plugins that <code>npm run fetch-plugins</code> can download, come from other people and have their own licenses and terms. Ghostnote does not change them.</li>
-      <li><strong>Git.</strong> The desktop app needs Git, which is separate software with its own license. Ghostnote only opens its official download page when you ask.</li>
       <li><strong>GitHub.</strong> This site is hosted on GitHub Pages, and the source code, releases and issues live on GitHub. Your use of GitHub is governed by GitHub's own terms and privacy statement.</li>
       <li><strong>Links.</strong> We are not responsible for the content of sites we link to.</li>
     </ul>
@@ -454,14 +451,13 @@ export function privacy() {
 
     <h2 id="app">1. The desktop app</h2>
     <ul>
-      <li><strong>Everything stays local.</strong> Projects, samples and exports are written to folders you choose. The app contains no telemetry and no crash reporting, and does not check for updates by itself.</li>
-      <li><strong>Git runs on your computer.</strong> Source Control runs the <code>git</code> installed on your machine inside your project folder. History stays in that folder unless <em>you</em> push it somewhere. Commits carry the name and email from your Git configuration; if you publish a repository, that information is public. Ghostnote never asks for or stores your Git credentials.</li>
-      <li><strong>Links open in your browser.</strong> When you press <em>Download Git</em>, Ghostnote opens an official page (git-scm.com, git-lfs.com or this project's GitHub pages) in your default browser. That site then sees your visit under its own policy.</li>
+      <li><strong>Everything stays local.</strong> Projects, samples and exports are written to locations you choose. The app contains no telemetry and no crash reporting, and does not check for updates by itself.</li>
+      <li><strong>Version history is in your project file.</strong> Ghostnote keeps versions and branches inside the <code>.gnote</code> file and does not upload them. Each version records its name, the time and the user name of your account on this computer. <em>If you send someone a <code>.gnote</code> file, they get its history too</em>, including samples used in earlier versions. A copy made with Save version contains only that version and the ones before it.</li>
       <li><strong>Plugins.</strong> Plugins you load are third-party code that runs on your computer and may have their own data practices. Ghostnote does not control them.</li>
     </ul>
 
     <h2 id="storage">2. What is stored in your browser</h2>
-    <p>The desktop app and the live demo remember a few interface settings in your browser's local storage on your own device: your window layout, your chosen audio output device name and your last export settings. They are never sent anywhere and you can delete them at any time by clearing the site data for this page. This website uses no cookies.</p>
+    <p>The desktop app and the live demo remember a few interface settings in your browser's local storage on your own device: your window layout, your chosen audio output device name, your last export settings and the directory you last saved a version to. They are never sent anywhere and you can delete them at any time by clearing the site data for this page. This website uses no cookies.</p>
 
     <h2 id="demo">3. The live demo</h2>
     <p>The <a href="${href("/preview/")}">live demo</a> runs entirely in your browser with simulated project data. Sound is generated locally with the Web Audio API. Nothing you do in it is uploaded.</p>

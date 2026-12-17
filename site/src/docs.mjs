@@ -11,7 +11,7 @@ import { icons } from "./icons.mjs";
 export const DOC_GROUPS = [
   { title: "Get started", slugs: ["", "getting-started"] },
   { title: "Using Ghostnote", slugs: ["features", "shortcuts", "plugins"] },
-  { title: "Projects", slugs: ["git-native"] },
+  { title: "Projects", slugs: ["project-files"] },
   { title: "Extending", slugs: ["cli", "dspf", "architecture"] },
   { title: "Community", slugs: ["contributing"] },
 ];
@@ -22,7 +22,7 @@ export const DOCS = [
   { slug: "features", title: "Features", desc: "Channel rack, piano roll, playlist, mixer, built-in instruments and effects.", file: "README.md", section: "Features" },
   { slug: "shortcuts", title: "Keyboard shortcuts", desc: "Every keyboard shortcut in Ghostnote.", file: "README.md", section: "Keyboard shortcuts" },
   { slug: "plugins", title: "Plugin compatibility", desc: "VST3, VST2 and DSPF plugins as instruments and mixer effects.", file: "README.md", section: "Plugin compatibility" },
-  { slug: "git-native", title: "Git-native projects", desc: "The design for projects that behave like source code.", file: "docs/GIT_NATIVE.md", badge: "In progress" },
+  { slug: "project-files", title: "Project files", desc: "One .gnote file per song, with version history built in.", file: "docs/PROJECT_FORMAT.md" },
   { slug: "cli", title: "Command line & MCP", desc: "Render, export and check projects from a terminal, and run an MCP server for agents.", file: "docs/CLI.md" },
   { slug: "dspf", title: "Plugin format (DSPF)", desc: "The open C-ABI plugin format for instruments and effects.", file: "docs/DSPF_SPEC.md" },
   { slug: "architecture", title: "Architecture", desc: "The Cargo workspace and the web UI, crate by crate.", file: "README.md", section: "Architecture" },
@@ -34,7 +34,7 @@ export const docUrl = (slug) => `/docs/${slug ? slug + "/" : ""}`;
 /** Repo files (relative to the repo root) that are rendered on the site, and README anchors that moved. */
 const FILE_TO_ROUTE = {
   "docs/DSPF_SPEC.md": "/docs/dspf/",
-  "docs/GIT_NATIVE.md": "/docs/git-native/",
+  "docs/PROJECT_FORMAT.md": "/docs/project-files/",
   "docs/CLI.md": "/docs/cli/",
   "CONTRIBUTING.md": "/docs/contributing/",
   "README.md": "/docs/",
@@ -45,8 +45,7 @@ const README_ANCHORS = {
   architecture: "/docs/architecture/",
   features: "/docs/features/",
   "keyboard-shortcuts": "/docs/shortcuts/",
-  "git-native-projects-planned": "/docs/git-native/",
-  "git-native-projects": "/docs/git-native/",
+  "project-files": "/docs/project-files/",
   status: "/docs/",
   license: "/about/#license",
 };

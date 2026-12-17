@@ -99,7 +99,7 @@ ${body}
         <li><a href="${href("/docs/")}">Documentation</a></li>
         <li><a href="${href("/docs/getting-started/")}">Install &amp; run</a></li>
         <li><a href="${href("/docs/dspf/")}">Plugin format</a></li>
-        <li><a href="${href("/docs/git-native/")}">Git-native projects</a></li>
+        <li><a href="${href("/docs/project-files/")}">Project files</a></li>
       </ul>
     </div>
     <div>
