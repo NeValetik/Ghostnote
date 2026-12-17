@@ -328,6 +328,11 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
   // --- Lane (empty space) interactions -------------------------------------
   const onLanePointerDown = (e: React.PointerEvent<HTMLDivElement>, track: number) => {
+    if (e.button === 2) {
+      // Hold the right button and sweep over clips to delete them, as in FL Studio.
+      dragRef.current = { type: "erase" };
+      return;
+    }
     if (e.button !== 0) return;
     const bar = laneBar(e, e.currentTarget);
     if (tool === "draw") {
@@ -345,6 +350,11 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   };
 
   const onLanePointerMove = (e: React.PointerEvent<HTMLDivElement>, track: number) => {
+    if (dragRef.current?.type === "erase") {
+      const raw = (e.clientX - e.currentTarget.getBoundingClientRect().left) / barPx;
+      const hit = clipAt(track, raw);
+      if (hit) removeClip(hit.id);
+    }
     const bar = laneBar(e, e.currentTarget);
     if (!hover || hover.track !== track || hover.bar !== bar) setHover({ track, bar });
     if (e.altKey && dragRef.current?.type !== "paint") return;
@@ -358,7 +368,12 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   // --- Clip interactions ---------------------------------------------------
   const onClipPointerDown = (e: React.PointerEvent<HTMLDivElement>, clip: PlaylistClip) => {
     e.stopPropagation();
-    if (e.button !== 0) return; // right-click is handled by the context menu
+    if (e.button === 2) {
+      removeClip(clip.id);
+      dragRef.current = { type: "erase" };
+      return;
+    }
+    if (e.button !== 0) return;
 
     if (tool === "delete") {
       removeClip(clip.id);
@@ -594,6 +609,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           }}
           onPointerMove={onGridPointerMove}
           onPointerLeave={() => setHover(null)}
+          onContextMenu={(e) => e.preventDefault()}
           style={{ "--bar": `${barPx}px` } as React.CSSProperties}
         >
           <div className="pl-content" style={{ width: HEADER_W + gridW }}>
@@ -676,11 +692,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                             style={{ left: clip.bar * barPx, width: clip.lengthBars * barPx }}
                             onPointerDown={(e) => onClipPointerDown(e, clip)}
                             onPointerEnter={() => onClipPointerEnter(clip)}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              removeClip(clip.id);
-                            }}
-                            title={`${pat?.name ?? "Pattern"} · bar ${fmtBar(clip.bar)} · right-click to delete · Alt+drag to place freely`}
+                            title={`${pat?.name ?? "Pattern"} · bar ${fmtBar(clip.bar)} · right-click (hold and drag) to delete · Alt+drag to place freely`}
                           >
                             <div className="pl-clip-head">{pat?.name ?? "Pattern"}</div>
                             {pat && (
