@@ -10,7 +10,7 @@ use dspf_host::PluginInstance;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::render::SongSchedule;
-use crate::model::{MixerInsert, Pattern, FX_SLOTS, MIXER_INSERTS};
+use crate::model::{AutomationTarget, MixerInsert, Pattern, FX_SLOTS, MIXER_INSERTS};
 
 pub const SCOPE_LEN: usize = 128;
 pub const SPECTRUM_BINS: usize = 64;
@@ -571,6 +571,57 @@ impl AudioState {
         }
     }
 
+    /// Moves every automated parameter to its value at the start of this block. Blocks are a few
+    /// milliseconds long, which is fine for faders, pans and knobs.
+    fn apply_automation(&mut self) {
+        if self.song.lanes.is_empty() {
+            return;
+        }
+        let song = Arc::clone(&self.song);
+        let step = self.playhead_step;
+        for lane in &song.lanes {
+            let Some(v) = lane.value_at(step) else { continue };
+            match lane.target {
+                AutomationTarget::MasterVolume => self.master_volume = v.clamp(0.0, 1.5),
+                AutomationTarget::ChannelVolume { channel } => {
+                    if let Some(ch) = self.channels.iter_mut().find(|c| c.channel_id == channel) {
+                        ch.volume = v.clamp(0.0, 1.5);
+                    }
+                }
+                AutomationTarget::ChannelPan { channel } => {
+                    if let Some(ch) = self.channels.iter_mut().find(|c| c.channel_id == channel) {
+                        ch.pan = v.clamp(-1.0, 1.0);
+                    }
+                }
+                AutomationTarget::ChannelParam { channel, param } => {
+                    if let Some(ch) = self.channels.iter_mut().find(|c| c.channel_id == channel) {
+                        ch.plugin.set_param(param, v);
+                    }
+                }
+                AutomationTarget::InsertVolume { insert } => {
+                    if let Some(ins) = self.inserts.get_mut((insert as usize).wrapping_sub(1)) {
+                        ins.volume = v.clamp(0.0, 1.5);
+                    }
+                }
+                AutomationTarget::InsertPan { insert } => {
+                    if let Some(ins) = self.inserts.get_mut((insert as usize).wrapping_sub(1)) {
+                        ins.pan = v.clamp(-1.0, 1.0);
+                    }
+                }
+                AutomationTarget::FxParam { bus, slot, param } => {
+                    let fx = if bus == 0 {
+                        self.master_fx.get_mut(slot as usize)
+                    } else {
+                        self.insert_fx.get_mut(bus as usize - 1).and_then(|b| b.get_mut(slot as usize))
+                    };
+                    if let Some(Some(fx)) = fx {
+                        fx.plugin.set_param(param, v);
+                    }
+                }
+            }
+        }
+    }
+
     /// Queues this block's notes from the arrangement, looping at the end of the song.
     fn schedule_song(&mut self, frames: usize, steps_per_sample: f64) {
         let song_len = self.song.length_steps;
@@ -658,6 +709,7 @@ impl AudioState {
         let steps_per_sample = (self.bpm as f64 / 60.0) * 4.0 / self.sample_rate as f64;
 
         if self.is_playing && self.song_mode {
+            self.apply_automation();
             self.schedule_song(frames, steps_per_sample);
         } else if self.is_playing {
             let block_start = self.playhead_step;

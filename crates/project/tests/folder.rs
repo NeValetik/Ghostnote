@@ -343,3 +343,61 @@ fn legacy_dsp_json_converts_losslessly_enough_to_play() {
     assert_eq!(back.channels.len(), from_dsp.channels.len());
     assert_eq!(back.arrangement.len(), from_dsp.arrangement.len());
 }
+
+#[test]
+fn automation_clips_survive_a_trip_and_stay_deterministic() {
+    use engine::{AutomationClip, AutomationPoint, AutomationTarget};
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = rich_project();
+    let ch = p.channels[0].id;
+    let point = |t, v| AutomationPoint { t, v };
+    p.automation = vec![
+        AutomationClip {
+            id: 2,
+            track: 6,
+            bar: 8.0,
+            length_bars: 2.0,
+            target: AutomationTarget::ChannelParam { channel: ch, param: 1 },
+            min: 120.0,
+            max: 12000.0,
+            // Deliberately out of order: saving sorts them.
+            points: vec![point(1.0, 0.9), point(0.0, 0.1)],
+            muted: false,
+        },
+        AutomationClip {
+            id: 1,
+            track: 5,
+            bar: 0.0,
+            length_bars: 4.0,
+            target: AutomationTarget::ChannelVolume { channel: ch },
+            min: 0.0,
+            max: 1.5,
+            points: vec![point(0.0, 0.0), point(1.0, 1.0)],
+            muted: true,
+        },
+    ];
+    save(&mut p, dir.path()).unwrap();
+
+    let text = fs::read_to_string(dir.path().join("arrangement.json")).unwrap();
+    let (loaded, report) = load(dir.path()).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert_eq!(loaded.automation.len(), 2);
+    assert_eq!(loaded.automation[0].id, 1, "sorted by track");
+    assert!(loaded.automation[0].muted);
+    assert_eq!(loaded.automation[1].target, AutomationTarget::ChannelParam { channel: ch, param: 1 });
+    assert_eq!(loaded.automation[1].points[0].t, 0.0, "points come back in order");
+
+    // Saving again changes nothing.
+    let again = save(&mut loaded.clone(), dir.path()).unwrap();
+    assert!(again.written.is_empty(), "{again:?}");
+}
+
+#[test]
+fn a_project_without_automation_writes_no_automation_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = rich_project();
+    p.automation.clear();
+    save(&mut p, dir.path()).unwrap();
+    let text = fs::read_to_string(dir.path().join("arrangement.json")).unwrap();
+    assert!(!text.contains("automation"), "{text}");
+}

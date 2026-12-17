@@ -11,7 +11,7 @@ use dspf_api::{DspfEvent, DspfHostInfo};
 use dspf_host::PluginInstance;
 
 use crate::audio::soft_limit;
-use crate::model::{MIXER_INSERTS, Project};
+use crate::model::{AutomationClip, AutomationTarget, MIXER_INSERTS, Project};
 
 /// Steps (16th notes) per bar on the playlist.
 pub const STEPS_PER_BAR: u32 = 16;
@@ -28,6 +28,8 @@ pub struct RenderChannel {
 
 /// One active effect instance for offline rendering on a mixer insert or Master bus.
 pub struct RenderFxSlot {
+    /// The slot it came from (0-based), so automation can find it even when empty slots are skipped.
+    pub slot: usize,
     pub plugin: Box<dyn PluginInstance>,
 }
 
@@ -53,6 +55,77 @@ pub struct SongSchedule {
     pub events: HashMap<u32, Vec<NoteEvent>>,
     /// End of the last audible clip, in steps.
     pub length_steps: f64,
+    /// Automation curves, one lane per target.
+    pub lanes: Vec<AutoLane>,
+}
+
+/// All automation clips that drive one target, in song order.
+#[derive(Debug, Clone)]
+pub struct AutoLane {
+    pub target: AutomationTarget,
+    segments: Vec<AutoSegment>,
+}
+
+#[derive(Debug, Clone)]
+struct AutoSegment {
+    start_step: f64,
+    len_steps: f64,
+    min: f32,
+    max: f32,
+    points: Vec<(f64, f32)>,
+}
+
+impl AutoLane {
+    /// The target's value at a song position, or `None` before the first clip (the fader's own
+    /// value stays in charge there).
+    pub fn value_at(&self, step: f64) -> Option<f32> {
+        let seg = self.segments.iter().rev().find(|s| s.start_step <= step)?;
+        let t = if seg.len_steps > 0.0 { ((step - seg.start_step) / seg.len_steps).clamp(0.0, 1.0) } else { 1.0 };
+        let v = interpolate(&seg.points, t);
+        Some(seg.min + (seg.max - seg.min) * v)
+    }
+}
+
+fn interpolate(points: &[(f64, f32)], t: f64) -> f32 {
+    match points {
+        [] => 0.0,
+        [only] => only.1,
+        _ => {
+            if t <= points[0].0 {
+                return points[0].1;
+            }
+            let i = points.partition_point(|p| p.0 <= t);
+            if i >= points.len() {
+                return points[points.len() - 1].1;
+            }
+            let (a, b) = (points[i - 1], points[i]);
+            let span = b.0 - a.0;
+            if span <= 0.0 { b.1 } else { a.1 + (b.1 - a.1) * ((t - a.0) / span) as f32 }
+        }
+    }
+}
+
+fn build_lanes(clips: &[AutomationClip]) -> Vec<AutoLane> {
+    let mut lanes: Vec<AutoLane> = Vec::new();
+    for c in clips.iter().filter(|c| !c.muted && c.length_bars > 0.0 && !c.points.is_empty()) {
+        let mut points: Vec<(f64, f32)> = c.points.iter().map(|p| (p.t.clamp(0.0, 1.0), p.v.clamp(0.0, 1.0))).collect();
+        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let seg = AutoSegment {
+            start_step: c.bar * STEPS_PER_BAR as f64,
+            len_steps: c.length_bars * STEPS_PER_BAR as f64,
+            min: c.min,
+            max: c.max,
+            points,
+        };
+        match lanes.iter_mut().find(|l| l.target == c.target) {
+            Some(lane) => lane.segments.push(seg),
+            None => lanes.push(AutoLane { target: c.target, segments: vec![seg] }),
+        }
+    }
+    for lane in &mut lanes {
+        lane.segments.sort_by(|a, b| a.start_step.total_cmp(&b.start_step));
+    }
+    lanes
 }
 
 impl SongSchedule {
@@ -60,6 +133,7 @@ impl SongSchedule {
         Self {
             events: schedule(project),
             length_steps: song_length_steps(project),
+            lanes: build_lanes(&project.automation),
         }
     }
 
@@ -190,6 +264,12 @@ pub fn render_song_with_fx(
         is_playing: true,
     };
 
+    // Faders and pans as automation moves them while rendering.
+    let mut chan_mix: HashMap<u32, (f32, f32)> = project.channels.iter().map(|c| (c.id, (c.volume, c.pan))).collect();
+    let mut insert_mix: Vec<(f32, f32)> = project.mixer.iter().map(|m| (m.volume, m.pan)).collect();
+    let mut master_volume = project.master_volume;
+    let lanes = song.lanes;
+
     let mut left = Vec::with_capacity(max_samples);
     let mut right = Vec::with_capacity(max_samples);
     let (mut ch_l, mut ch_r) = (vec![0.0f32; BLOCK], vec![0.0f32; BLOCK]);
@@ -205,6 +285,44 @@ pub fn render_song_with_fx(
         let frames = BLOCK.min(max_samples - pos);
         let block_start = pos as f64 * steps_per_sample;
         let block_end = (pos + frames) as f64 * steps_per_sample;
+
+        for lane in &lanes {
+            let Some(v) = lane.value_at(block_start) else { continue };
+            match lane.target {
+                AutomationTarget::MasterVolume => master_volume = v.clamp(0.0, 1.5),
+                AutomationTarget::ChannelVolume { channel } => {
+                    if let Some(m) = chan_mix.get_mut(&channel) {
+                        m.0 = v.clamp(0.0, 1.5);
+                    }
+                }
+                AutomationTarget::ChannelPan { channel } => {
+                    if let Some(m) = chan_mix.get_mut(&channel) {
+                        m.1 = v.clamp(-1.0, 1.0);
+                    }
+                }
+                AutomationTarget::ChannelParam { channel, param } => {
+                    if let Some(c) = channels.iter_mut().find(|c| c.channel_id == channel) {
+                        c.plugin.set_param(param, v);
+                    }
+                }
+                AutomationTarget::InsertVolume { insert } => {
+                    if let Some(m) = insert_mix.get_mut((insert as usize).wrapping_sub(1)) {
+                        m.0 = v.clamp(0.0, 1.5);
+                    }
+                }
+                AutomationTarget::InsertPan { insert } => {
+                    if let Some(m) = insert_mix.get_mut((insert as usize).wrapping_sub(1)) {
+                        m.1 = v.clamp(-1.0, 1.0);
+                    }
+                }
+                AutomationTarget::FxParam { bus, slot, param } => {
+                    let chain = if bus == 0 { Some(&mut *master_fx) } else { insert_fx.get_mut(bus as usize - 1).map(|b| &mut **b) };
+                    if let Some(fx) = chain.and_then(|c| c.iter_mut().find(|f| f.slot == slot as usize)) {
+                        fx.plugin.set_param(param, v);
+                    }
+                }
+            }
+        }
 
         mix_l[..frames].fill(0.0);
         mix_r[..frames].fill(0.0);
@@ -242,8 +360,9 @@ pub fn render_song_with_fx(
             if !audible {
                 continue;
             }
-            let pan_l = ((1.0 - set.pan) * 0.5).sqrt() * set.volume;
-            let pan_r = ((1.0 + set.pan) * 0.5).sqrt() * set.volume;
+            let (volume, pan) = chan_mix.get(&ch.channel_id).copied().unwrap_or((set.volume, set.pan));
+            let pan_l = ((1.0 - pan) * 0.5).sqrt() * volume;
+            let pan_r = ((1.0 + pan) * 0.5).sqrt() * volume;
             let (out_l, out_r) = match set.mixer_track.map(|t| t as usize - 1) {
                 Some(b) if b < MIXER_INSERTS => {
                     if !bus_used[b] {
@@ -280,8 +399,9 @@ pub fn render_song_with_fx(
                     fx.plugin.process(&mut bus_l[b][..frames], &mut bus_r[b][..frames], &[], &host);
                 }
             }
-            let gain_l = ((1.0 - ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
-            let gain_r = ((1.0 + ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
+            let (ins_volume, ins_pan) = insert_mix.get(b).copied().unwrap_or((ins.volume, ins.pan));
+            let gain_l = ((1.0 - ins_pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins_volume;
+            let gain_r = ((1.0 + ins_pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins_volume;
             for i in 0..frames {
                 mix_l[i] += bus_l[b][i] * gain_l;
                 mix_r[i] += bus_r[b][i] * gain_r;
@@ -293,8 +413,8 @@ pub fn render_song_with_fx(
         }
 
         for i in 0..frames {
-            let l = soft_limit(mix_l[i] * project.master_volume);
-            let r = soft_limit(mix_r[i] * project.master_volume);
+            let l = soft_limit(mix_l[i] * master_volume);
+            let r = soft_limit(mix_r[i] * master_volume);
             if l.abs() > SILENCE || r.abs() > SILENCE {
                 last_loud = pos + i;
             }
@@ -491,6 +611,81 @@ mod tests {
         assert!(audio.left[bar + 100..bar + 200].iter().any(|s| *s != 0.0));
         // Nothing past the song except the fade-out tail.
         assert!(audio.left.len() <= 2 * bar + (sr * 0.06) as usize);
+    }
+
+    fn auto_clip(id: u32, bar: f64, len: f64, target: AutomationTarget, points: &[(f64, f32)]) -> AutomationClip {
+        AutomationClip {
+            id,
+            track: 5,
+            bar,
+            length_bars: len,
+            target,
+            min: 0.0,
+            max: 1.0,
+            points: points.iter().map(|&(t, v)| crate::model::AutomationPoint { t, v }).collect(),
+            muted: false,
+        }
+    }
+
+    #[test]
+    fn a_lane_interpolates_holds_and_waits_for_its_first_clip() {
+        let target = AutomationTarget::MasterVolume;
+        // Bar 1..3 ramps 0 -> 1; a second clip from bar 5 jumps to a flat 0.5.
+        let lanes = build_lanes(&[
+            auto_clip(2, 5.0, 1.0, target, &[(0.0, 0.5)]),
+            auto_clip(1, 1.0, 2.0, target, &[(1.0, 1.0), (0.0, 0.0)]),
+        ]);
+        assert_eq!(lanes.len(), 1, "same target, one lane");
+        let at = |bar: f64| lanes[0].value_at(bar * STEPS_PER_BAR as f64);
+        assert_eq!(at(0.5), None, "before the first clip the fader keeps its own value");
+        assert_eq!(at(1.0), Some(0.0));
+        assert!((at(2.0).unwrap() - 0.5).abs() < 1e-6, "halfway up the ramp");
+        assert_eq!(at(3.0), Some(1.0));
+        assert_eq!(at(4.0), Some(1.0), "the last value is held after the clip ends");
+        assert_eq!(at(5.5), Some(0.5), "a later clip takes over");
+    }
+
+    #[test]
+    fn muted_or_empty_automation_clips_are_ignored() {
+        let target = AutomationTarget::ChannelVolume { channel: 1 };
+        let mut muted = auto_clip(1, 0.0, 1.0, target, &[(0.0, 1.0)]);
+        muted.muted = true;
+        let empty = auto_clip(2, 0.0, 1.0, target, &[]);
+        assert!(build_lanes(&[muted, empty]).is_empty());
+    }
+
+    #[test]
+    fn range_maps_normalised_points_to_the_parameter() {
+        let mut clip = auto_clip(1, 0.0, 1.0, AutomationTarget::ChannelPan { channel: 1 }, &[(0.0, 0.0), (1.0, 1.0)]);
+        clip.min = -1.0;
+        clip.max = 1.0;
+        let lanes = build_lanes(&[clip]);
+        assert_eq!(lanes[0].value_at(0.0), Some(-1.0));
+        assert!((lanes[0].value_at(8.0).unwrap()).abs() < 1e-6);
+        assert_eq!(lanes[0].value_at(16.0), Some(1.0));
+    }
+
+    #[test]
+    fn export_follows_volume_automation() {
+        let mut project = Project::starter();
+        project.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 4.0, muted: false }];
+        let kick = project.channels[0].id;
+        project.channels[0].volume = 1.0;
+        project.master_volume = 1.0;
+        // Master fades from silence to full over the four bars.
+        project.automation = vec![auto_clip(1, 0.0, 4.0, AutomationTarget::MasterVolume, &[(0.0, 0.0), (1.0, 1.0)])];
+        project.automation[0].max = 1.0;
+
+        let sr = 48_000.0;
+        let mut channels = vec![RenderChannel { channel_id: kick, plugin: Box::new(Gate { held: 0 }) }];
+        let audio = render_song(&project, &mut channels, sr, |_| true).expect("render");
+
+        let bar = (60.0 / project.bpm * 4.0 * sr) as usize;
+        let peak = |from: usize, to: usize| audio.left[from..to].iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        let early = peak(0, bar / 2);
+        let late = peak(3 * bar, 4 * bar);
+        assert!(late > early * 3.0, "early {early}, late {late}");
+        assert!(late > 0.1);
     }
 
     #[test]

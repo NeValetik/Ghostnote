@@ -11,7 +11,7 @@ use dspf_host::{ParamInfo, PluginInstance, PluginRegistry};
 use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance};
 use vst_host::{EditorHandle, EditorWindow, VstFile, VstFormat, VstInfo};
 use engine::{
-    ArrangementClip, AudioChannelInit, AudioEngine, AudioTelemetry, Channel, EffectSlot,
+    ArrangementClip, AudioChannelInit, AutomationClip, AudioEngine, AudioTelemetry, Channel, EffectSlot,
     EngineCommand, ExportFormat, FX_SLOTS, MIXER_INSERTS, MixerInsert, Pattern, PianoNote,
     PluginGarbage, Project, RenderChannel, RenderFxSlot, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
 };
@@ -1807,6 +1807,15 @@ fn set_arrangement(
     Ok(())
 }
 
+/// Stores the automation curves and rebuilds song-mode playback from them.
+#[tauri::command]
+fn set_automation(state: State<AppState>, automation: Vec<AutomationClip>) -> Result<(), String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    daw.project.automation = automation;
+    daw.sync_song();
+    Ok(())
+}
+
 /// Song mode plays the arrangement; pattern mode loops the current pattern.
 #[tauri::command]
 fn set_song_mode(state: State<AppState>, song: bool) -> Result<(), String> {
@@ -1899,7 +1908,7 @@ fn export_song(
             if let Some(fx) = fx_opt {
                 if fx.enabled {
                     match daw.render_fx_instance(b + 1, slot, fx, sample_rate) {
-                        Ok(plugin) => chain.push(RenderFxSlot { plugin }),
+                        Ok(plugin) => chain.push(RenderFxSlot { slot, plugin }),
                         Err(err) => log::warn!("Export: skipping FX {}: {err}", fx.name),
                     }
                 }
@@ -1912,7 +1921,7 @@ fn export_song(
         if let Some(fx) = fx_opt {
             if fx.enabled {
                 match daw.render_fx_instance(0, slot, fx, sample_rate) {
-                    Ok(plugin) => master_fx.push(RenderFxSlot { plugin }),
+                    Ok(plugin) => master_fx.push(RenderFxSlot { slot, plugin }),
                     Err(err) => log::warn!("Export: skipping Master FX {}: {err}", fx.name),
                 }
             }
@@ -2623,6 +2632,7 @@ fn main() {
             list_audio_outputs,
             set_audio_output,
             set_arrangement,
+            set_automation,
             set_song_mode,
             set_position,
             export_song,

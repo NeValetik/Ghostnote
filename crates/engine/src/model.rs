@@ -237,6 +237,57 @@ pub struct ArrangementClip {
     pub muted: bool,
 }
 
+/// What an automation clip moves. Mixer inserts are 1-based like `Channel::mixer_track`;
+/// `bus` 0 is Master, `1..=MIXER_INSERTS` are inserts (like `EngineCommand::SetFxSlot`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AutomationTarget {
+    MasterVolume,
+    ChannelVolume { channel: u32 },
+    ChannelPan { channel: u32 },
+    ChannelParam { channel: u32, param: u32 },
+    InsertVolume { insert: u32 },
+    InsertPan { insert: u32 },
+    FxParam { bus: u32, slot: u32, param: u32 },
+}
+
+impl AutomationTarget {
+    /// The value range of targets whose range is fixed. Plugin parameters bring their own.
+    pub fn fixed_range(&self) -> Option<(f32, f32)> {
+        match self {
+            Self::MasterVolume | Self::ChannelVolume { .. } | Self::InsertVolume { .. } => Some((0.0, 1.5)),
+            Self::ChannelPan { .. } | Self::InsertPan { .. } => Some((-1.0, 1.0)),
+            Self::ChannelParam { .. } | Self::FxParam { .. } => None,
+        }
+    }
+}
+
+/// A breakpoint: `t` is the position along the clip (0..=1), `v` the value in the clip's
+/// `min..=max` range, normalised to 0..=1.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AutomationPoint {
+    pub t: f64,
+    pub v: f32,
+}
+
+/// A curve on the playlist that drives one parameter while the song plays. Values are linearly
+/// interpolated between points; after the clip ends the last value is held, until a later clip
+/// for the same target takes over.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutomationClip {
+    pub id: u32,
+    /// Playlist track (0-based), for layout only.
+    pub track: u32,
+    pub bar: f64,
+    pub length_bars: f64,
+    pub target: AutomationTarget,
+    pub min: f32,
+    pub max: f32,
+    pub points: Vec<AutomationPoint>,
+    #[serde(default)]
+    pub muted: bool,
+}
+
 /// Root project document (`.dsp` JSON file).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
@@ -262,6 +313,9 @@ pub struct Project {
     /// Muted playlist tracks (0-based).
     #[serde(default)]
     pub muted_tracks: Vec<u32>,
+    /// Automation curves on the playlist.
+    #[serde(default)]
+    pub automation: Vec<AutomationClip>,
 }
 
 fn default_arrangement() -> Vec<ArrangementClip> {
@@ -478,6 +532,7 @@ impl Project {
             master_effects: vec![None; FX_SLOTS],
             arrangement: default_arrangement(),
             muted_tracks: Vec::new(),
+            automation: Vec::new(),
         };
         project.normalize();
         project

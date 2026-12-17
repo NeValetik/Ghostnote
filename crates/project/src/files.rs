@@ -169,6 +169,9 @@ pub struct ArrangementFile {
     pub clips: Vec<ClipFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub muted_tracks: Vec<u32>,
+    /// Automation curves, sorted by track, then start, then id. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<engine::AutomationClip>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
