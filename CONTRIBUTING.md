@@ -70,6 +70,33 @@ If you touched the interface, please attach a screenshot or short recording to t
 - **Design**: the interface uses neutral greys (R = G = B). The violet accent is for live state such
   as playback, not for decoration.
 
+## Releasing (maintainers)
+
+Releases go through a pull request, then a tag, then a GitHub release. The version lives in five
+files (`Cargo.toml`, `Cargo.lock`, `ui/package.json`, `ui/package-lock.json` and
+`crates/tauri-app/tauri.conf.json`), and `scripts/bump-version.mjs` keeps them in sync.
+
+1. **Open the release PR.** In the Actions tab run **Release PR**, pick `patch`, `minor` or `major`
+   (or type an exact version such as `0.2.0-rc.1`). It bumps the version everywhere and opens
+   `chore(release): vX.Y.Z` with draft release notes generated from the merged pull requests.
+2. **Merge it.** Review the notes in the PR description, then merge. **Tag release** tags the merge
+   commit `vX.Y.Z` and starts the build.
+3. **Wait for the build.** **Release** builds installers on Windows, macOS (Apple Silicon and Intel)
+   and Linux, attaches them to a draft release and publishes it once every build has succeeded.
+   A version with a suffix (`-rc.1`) is published as a pre-release.
+
+Pushing a tag by hand also works (`git tag v0.2.0 && git push origin v0.2.0`), as long as the
+version files already say `0.2.0`: the workflow refuses a tag that does not match them. To rebuild
+an existing tag, run **Release** from the Actions tab and give the tag.
+
+One-time repository setup: *Settings, Actions, General, Workflow permissions, Allow GitHub Actions
+to create and approve pull requests*. Pull requests opened by a workflow do not start other
+workflows, so run the checks yourself before merging. The installers are not code-signed yet, so
+Windows SmartScreen and macOS Gatekeeper warn on first launch.
+
+To bump the version locally without the workflow: `node scripts/bump-version.mjs patch`
+(`--current` prints the version, `--check` verifies that all files agree).
+
 ## Licensing
 
 Ghostnote is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). Unless you say
