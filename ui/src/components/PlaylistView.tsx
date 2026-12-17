@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useOsFileDrop, fileName } from "../osDrop";
+import { AutomationClipBox, AutomationEditor, AutomationPicker } from "./AutomationLayer";
+import { newAutomationClip, targetLabel } from "../automation";
 import {
   Play,
   Pause,
@@ -13,8 +15,9 @@ import {
   ZoomOut,
   Maximize2,
   Minimize2,
+  Activity,
 } from "lucide-react";
-import { patternLoopSteps, type ArrangementClip, type Project, type Telemetry } from "../types";
+import { patternLoopSteps, type ArrangementClip, type AutomationClip, type AutomationTarget, type PluginDescriptor, type Project, type Telemetry } from "../types";
 import { PatternShadow } from "./PatternShadow";
 import { beginDrag, useDropTarget } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
@@ -45,6 +48,10 @@ interface PlaylistViewProps {
   onDropSample?: (path: string, name: string, track: number, bar: number) => void;
   /** Built-in sound/plugin dropped from Browser Packs onto a track & bar. */
   onDropPlugin?: (pluginId: string, name: string, track: number, bar: number) => void;
+  /** Automation curves on the playlist, and the plugin list for labelling their targets. */
+  automation?: AutomationClip[];
+  plugins?: PluginDescriptor[];
+  onAutomationChange?: (clips: AutomationClip[]) => void;
 }
 
 const toUi = (c: ArrangementClip): PlaylistClip => ({
@@ -129,6 +136,9 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   onSeek,
   onDropSample,
   onDropPlugin,
+  automation = [],
+  plugins = [],
+  onAutomationChange,
 }) => {
   const [clips, setClips] = useState<PlaylistClip[]>(() => project.arrangement.map(toUi));
   const [mutedTracks, setMutedTracks] = useState<Set<number>>(() => new Set(project.muted_tracks));
@@ -288,6 +298,37 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       }
     },
   });
+
+  // Automation clips: pick a target, then move, resize and edit the curve.
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const autoBtnRef = useRef<HTMLButtonElement>(null);
+  const [editingAuto, setEditingAuto] = useState<number | null>(null);
+  const autoLabel = (c: AutomationClip) => targetLabel(c.target, project, plugins);
+  const changeAuto = (next: AutomationClip) => onAutomationChange?.(automation.map((c) => (c.id === next.id ? next : c)));
+  const removeAuto = (id: number) => {
+    onAutomationChange?.(automation.filter((c) => c.id !== id));
+    setEditingAuto((cur) => (cur === id ? null : cur));
+  };
+  const isFree = (track: number, bar: number, len: number) =>
+    !clipsRef.current.some((c) => c.track === track && c.bar < bar + len && bar < c.bar + c.lengthBars) &&
+    !automation.some((c) => c.track === track && c.bar < bar + len && bar < c.bar + c.length_bars);
+  const createAuto = (target: AutomationTarget) => {
+    setPickerOpen(false);
+    const here = Math.max(0, Math.min(TOTAL_BARS - 4, Math.floor(telemetryRef.current.playhead_step / 16)));
+    const starts = [here, ...Array.from({ length: TOTAL_BARS / 4 }, (_, i) => i * 4)];
+    for (const bar of starts) {
+      for (let track = 0; track < TOTAL_TRACKS; track++) {
+        if (!isFree(track, bar, 4)) continue;
+        const clip = newAutomationClip(project, plugins, target, track, bar);
+        onAutomationChange?.([...automation, clip]);
+        setEditingAuto(clip.id);
+        onSetHint(`Automating ${targetLabel(target, project, plugins)}: edit the curve below`);
+        return;
+      }
+    }
+    onSetHint("No free space for an automation clip: make room on the playlist first");
+  };
+  const editingClip = automation.find((c) => c.id === editingAuto) ?? null;
 
   // Audio files dragged in from the desktop land like an in-app sample: one per track, starting under the pointer.
   useOsFileDrop({
@@ -590,6 +631,27 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           <button className="icon-btn sm" onClick={() => zoom(1.25)} title="Zoom in (Ctrl+wheel)">
             <ZoomIn size={13} />
           </button>
+
+          {onAutomationChange && (
+            <>
+              <span className="tb-sep" />
+              <div className="auto-picker-wrap">
+                <button
+                  ref={autoBtnRef}
+                  className={`icon-btn sm ${pickerOpen ? "active" : ""}`}
+                  onClick={() => setPickerOpen((v) => !v)}
+                  title="Add an automation clip: move a volume, pan or knob over time"
+                  aria-haspopup="menu"
+                  aria-expanded={pickerOpen}
+                >
+                  <Activity size={13} />
+                </button>
+                {pickerOpen && (
+                  <AutomationPicker anchor={autoBtnRef.current} project={project} plugins={plugins} onPick={createAuto} onClose={() => setPickerOpen(false)} />
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         {onToggleExpand && (
@@ -741,6 +803,21 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                           </div>
                         );
                       })}
+                      {automation
+                        .filter((c) => c.track === trIdx)
+                        .map((c) => (
+                          <AutomationClipBox
+                            key={`a${c.id}`}
+                            clip={c}
+                            label={autoLabel(c)}
+                            barPx={barPx}
+                            totalBars={TOTAL_BARS}
+                            selected={editingAuto === c.id}
+                            onSelect={() => setEditingAuto(c.id)}
+                            onChange={changeAuto}
+                            onRemove={() => removeAuto(c.id)}
+                          />
+                        ))}
                     </div>
                   </div>
                 );
@@ -753,6 +830,17 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           </div>
         </div>
       </div>
+
+      {editingClip && (
+        <AutomationEditor
+          clip={editingClip}
+          label={autoLabel(editingClip)}
+          project={project}
+          plugins={plugins}
+          onChange={changeAuto}
+          onClose={() => setEditingAuto(null)}
+        />
+      )}
     </section>
   );
 };

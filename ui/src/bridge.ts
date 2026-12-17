@@ -3,8 +3,10 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { DEPECHE_EQ_ID, MIXER_INSERTS, SAMPLER_ID, patternLoopSteps } from "./types";
 
 const MOCK_DEVICE = "Browser Preview (WebAudio)";
+import { automatedValue } from "./automation";
 import type {
   ArrangementClip,
+  AutomationClip,
   AudioOutputs,
   BrowserNode,
   ExportOptions,
@@ -833,6 +835,7 @@ function makeStarterMockProject(): Project {
     mixer: [],
     arrangement: demo.arrangement,
     muted_tracks: [],
+    automation: [],
     channels: [
       {
         id: 1,
@@ -1349,6 +1352,7 @@ function makeRockMockProject(): Project {
     mixer: [],
     arrangement: song.arrangement,
     muted_tracks: [],
+    automation: [],
     channels: [
       drum(1, "Kick", "org.depeche.kick", [198, 93, 71], 0.95, 0, [[0, 52], [1, 150], [2, 300], [3, 35]]),
       drum(2, "Snare", "org.depeche.snare", [204, 152, 68], 0.9, 0, [[0, 200], [1, 85], [2, 190], [3, 40]]),
@@ -1520,11 +1524,13 @@ export const dawBridge = {
           for (const { pat, local } of plays) {
             for (const ch of mockProject.channels) {
               if (ch.muted || (anySolo && !ch.solo)) continue;
+              const chVolume =
+                (mockSongMode ? automatedValue(mockProject.automation, { kind: "channel_volume", channel: ch.id }, mockPlayhead / 16) : null) ?? ch.volume;
               const tr = pat.tracks.find((t) => t.channel_id === ch.id);
               if (!tr) continue;
               const cell = tr.steps[local];
               if (cell?.active) {
-                auditionSynthPreview(ch.name, cell.note, { gain: ch.volume * cell.velocity });
+                auditionSynthPreview(ch.name, cell.note, { gain: chVolume * cell.velocity });
               }
               // Piano-roll notes that start inside this step (sub-step starts are delayed).
               for (const n of tr.notes) {
@@ -1532,7 +1538,7 @@ export const dawBridge = {
                 if (off < 0 || off >= 1) continue;
                 const play = () =>
                   auditionSynthPreview(ch.name, n.pitch, {
-                    gain: ch.volume * n.velocity,
+                    gain: chVolume * n.velocity,
                     length: n.duration_steps * stepSec,
                   });
                 if (off === 0) play();
@@ -1589,6 +1595,12 @@ export const dawBridge = {
     if (isTauri) return invoke<void>("set_arrangement", { arrangement, mutedTracks });
     mockProject.arrangement = arrangement;
     mockProject.muted_tracks = mutedTracks;
+  },
+
+  /** Stores the automation curves; in song mode the engine applies them. */
+  async setAutomation(automation: AutomationClip[]) {
+    if (isTauri) return invoke<void>("set_automation", { automation });
+    mockProject.automation = automation;
   },
 
   async setSongMode(song: boolean) {

@@ -101,6 +101,8 @@ export interface Project {
   arrangement: ArrangementClip[];
   /** Muted playlist tracks (0-based). */
   muted_tracks: number[];
+  /** Automation curves on the playlist. */
+  automation?: AutomationClip[];
 }
 
 /** A pattern on the playlist. `bar` and `length_bars` are fractional when placed freely. */
@@ -110,6 +112,34 @@ export interface ArrangementClip {
   bar: number;
   pattern: number;
   length_bars: number;
+  muted: boolean;
+}
+
+/** What an automation clip moves. Inserts are 1-based; `bus` 0 is Master. Mirrors the engine's enum. */
+export type AutomationTarget =
+  | { kind: "master_volume" }
+  | { kind: "channel_volume"; channel: number }
+  | { kind: "channel_pan"; channel: number }
+  | { kind: "channel_param"; channel: number; param: number }
+  | { kind: "insert_volume"; insert: number }
+  | { kind: "insert_pan"; insert: number }
+  | { kind: "fx_param"; bus: number; slot: number; param: number };
+
+/** `t` is the position along the clip (0..1), `v` the value (0..1) inside the clip's min..max. */
+export interface AutomationPoint {
+  t: number;
+  v: number;
+}
+
+export interface AutomationClip {
+  id: number;
+  track: number;
+  bar: number;
+  length_bars: number;
+  target: AutomationTarget;
+  min: number;
+  max: number;
+  points: AutomationPoint[];
   muted: boolean;
 }
 

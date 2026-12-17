@@ -17,6 +17,7 @@ import { GitBranch } from "lucide-react";
 import { DEPECHE_EQ_ID } from "./types";
 import type {
   ArrangementClip,
+  AutomationClip,
   Channel,
   ExportFormat,
   BrowserNode,
@@ -787,6 +788,11 @@ export const App: React.FC = () => {
     void dawBridge.setArrangement(arrangement, mutedTracks).catch((err) => setHintText(String(err)));
   };
 
+  const handleAutomationChange = (automation: AutomationClip[]) => {
+    setProject((p) => (p ? { ...p, automation } : p));
+    void dawBridge.setAutomation(automation).catch((err) => setHintText(String(err)));
+  };
+
   /** Ruler click: play the song from there (switching to song mode). */
   const handleSeek = (step: number) => {
     if (!songMode) handleSetSongMode(true);
@@ -940,6 +946,9 @@ export const App: React.FC = () => {
           onSeek={handleSeek}
           onDropSample={handleDropSampleOnArrangement}
           onDropPlugin={handleDropPluginOnArrangement}
+          automation={project.automation}
+          plugins={plugins}
+          onAutomationChange={handleAutomationChange}
         />
       ) : (
         <PianoRoll

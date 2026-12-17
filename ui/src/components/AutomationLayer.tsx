@@ -1,0 +1,266 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Activity, ChevronRight, X } from "lucide-react";
+import type { AutomationClip, AutomationPoint, PluginDescriptor, Project } from "../types";
+import { evalPoints, listTargets, targetLabel, targetRange, type TargetGroup } from "../automation";
+
+const MIN_BARS = 1;
+
+/** A tiny line preview of the curve inside its clip. */
+const CurvePreview: React.FC<{ points: AutomationPoint[] }> = ({ points }) => {
+  const sorted = [...points].sort((a, b) => a.t - b.t);
+  const path = [{ t: 0, v: evalPoints(points, 0) }, ...sorted, { t: 1, v: evalPoints(points, 1) }]
+    .map((p, i) => `${i ? "L" : "M"}${(p.t * 100).toFixed(2)} ${((1 - p.v) * 100).toFixed(2)}`)
+    .join(" ");
+  return (
+    <svg className="auto-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <path d={path} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+};
+
+interface ClipProps {
+  clip: AutomationClip;
+  label: string;
+  barPx: number;
+  totalBars: number;
+  selected: boolean;
+  onSelect: () => void;
+  onChange: (clip: AutomationClip) => void;
+  onRemove: () => void;
+}
+
+/** One automation clip on a playlist lane: drag to move (also between tracks), drag the right edge to resize. */
+export const AutomationClipBox: React.FC<ClipProps> = ({ clip, label, barPx, totalBars, selected, onSelect, onChange, onRemove }) => {
+  const begin = (e: React.PointerEvent, mode: "move" | "resize") => {
+    e.stopPropagation();
+    if (e.button === 2) {
+      onRemove();
+      return;
+    }
+    if (e.button !== 0) return;
+    e.preventDefault();
+    onSelect();
+    const startX = e.clientX;
+    const origin = { bar: clip.bar, len: clip.length_bars, track: clip.track };
+    const move = (ev: PointerEvent) => {
+      const dBar = Math.round((ev.clientX - startX) / barPx);
+      if (mode === "resize") {
+        const len = Math.max(MIN_BARS, Math.min(totalBars - origin.bar, origin.len + dBar));
+        if (len !== clip.length_bars) onChange({ ...clip, length_bars: len });
+        return;
+      }
+      const lane = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("[data-track]") as HTMLElement | null;
+      const track = lane ? Number(lane.dataset.track) : origin.track;
+      const bar = Math.max(0, Math.min(totalBars - origin.len, origin.bar + dBar));
+      if (bar !== clip.bar || track !== clip.track) onChange({ ...clip, bar, track });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  return (
+    <div
+      className={`pl-clip auto-clip ${clip.muted ? "clip-muted" : ""} ${selected ? "clip-selected" : ""}`}
+      style={{ left: clip.bar * barPx, width: clip.length_bars * barPx }}
+      onPointerDown={(e) => begin(e, "move")}
+      title={`${label}: drag to move, drag the right edge to resize, right-click to delete, click to edit the curve`}
+    >
+      <CurvePreview points={clip.points} />
+      <div className="pl-clip-head">{label}</div>
+      <span className="pl-clip-resize" onPointerDown={(e) => begin(e, "resize")} />
+    </div>
+  );
+};
+
+interface EditorProps {
+  clip: AutomationClip;
+  label: string;
+  project: Project;
+  plugins: PluginDescriptor[];
+  onChange: (clip: AutomationClip) => void;
+  onClose: () => void;
+}
+
+const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
+
+/** The curve editor: click to add a point, drag to move it, double-click or right-click a point to remove it. */
+export const AutomationEditor: React.FC<EditorProps> = ({ clip, label, onChange, onClose }) => {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [active, setActive] = useState<number | null>(null);
+  const [hover, setHover] = useState<{ t: number; v: number } | null>(null);
+  const clipRef = useRef(clip);
+  clipRef.current = clip;
+
+  const toPoint = (e: { clientX: number; clientY: number }) => {
+    const r = svgRef.current!.getBoundingClientRect();
+    return {
+      t: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
+      v: Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height)),
+    };
+  };
+
+  const setPoints = (points: AutomationPoint[]) => onChange({ ...clipRef.current, points });
+
+  const startDrag = (index: number) => {
+    setActive(index);
+    const move = (ev: PointerEvent) => {
+      const p = toPoint(ev);
+      const pts = clipRef.current.points.map((q, i) => (i === index ? p : q));
+      setPoints(pts);
+    };
+    const up = () => {
+      setActive(null);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  const onBackgroundDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    const p = toPoint(e);
+    const pts = [...clipRef.current.points, p];
+    clipRef.current = { ...clipRef.current, points: pts };
+    setPoints(pts);
+    startDrag(pts.length - 1);
+  };
+
+  const removePoint = (index: number) => {
+    if (clip.points.length <= 1) return;
+    setPoints(clip.points.filter((_, i) => i !== index));
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const sorted = clip.points.map((p, i) => ({ ...p, i })).sort((a, b) => a.t - b.t);
+  const line = [{ t: 0, v: evalPoints(clip.points, 0) }, ...sorted, { t: 1, v: evalPoints(clip.points, 1) }]
+    .map((p, n) => `${n ? "L" : "M"}${p.t * 1000} ${(1 - p.v) * 100}`)
+    .join(" ");
+  const toValue = (v: number) => clip.min + (clip.max - clip.min) * v;
+
+  return (
+    <div className="auto-editor">
+      <div className="auto-editor-head">
+        <Activity size={13} />
+        <strong>{label}</strong>
+        <span className="auto-editor-range">
+          {fmt(clip.min)} to {fmt(clip.max)}
+        </span>
+        <span className="auto-editor-hint">
+          {hover ? `${fmt(toValue(hover.v))} at ${(hover.t * clip.length_bars + clip.bar + 1).toFixed(2)}` : "Click to add a point · drag to move · double-click a point to remove"}
+        </span>
+        <label className="auto-editor-mute">
+          <input type="checkbox" checked={clip.muted} onChange={(e) => onChange({ ...clip, muted: e.target.checked })} />
+          Mute
+        </label>
+        <button className="icon-btn sm" onClick={onClose} title="Close (Esc)" aria-label="Close the curve editor">
+          <X size={13} />
+        </button>
+      </div>
+      <div className="auto-editor-body">
+        <svg
+          ref={svgRef}
+          className="auto-editor-svg"
+          viewBox="0 0 1000 100"
+          preserveAspectRatio="none"
+          onPointerDown={onBackgroundDown}
+          onPointerMove={(e) => setHover(toPoint(e))}
+          onPointerLeave={() => setHover(null)}
+        >
+          {Array.from({ length: Math.max(1, Math.round(clip.length_bars)) + 1 }, (_, b) => (
+            <line key={b} className="auto-grid" x1={(b / Math.max(1, clip.length_bars)) * 1000} x2={(b / Math.max(1, clip.length_bars)) * 1000} y1="0" y2="100" vectorEffect="non-scaling-stroke" />
+          ))}
+          <line className="auto-grid mid" x1="0" x2="1000" y1="50" y2="50" vectorEffect="non-scaling-stroke" />
+          <path className="auto-fill" d={`${line} L1000 100 L0 100 Z`} />
+          <path className="auto-line" d={line} vectorEffect="non-scaling-stroke" />
+        </svg>
+        {/* Handles are HTML so they stay round however the curve area is stretched. */}
+        {clip.points.map((p, i) => (
+          <span
+            key={i}
+            className={`auto-point ${active === i ? "active" : ""}`}
+            style={{ left: `${p.t * 100}%`, top: `${(1 - p.v) * 100}%` }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (e.button === 2) return removePoint(i);
+              if (e.button === 0) startDrag(i);
+            }}
+            onDoubleClick={() => removePoint(i)}
+            onContextMenu={(e) => e.preventDefault()}
+          />
+        ))}
+      </div>
+    </div>
+  );
+};
+
+interface PickerProps {
+  /** The button the list hangs from. */
+  anchor: HTMLElement | null;
+  project: Project;
+  plugins: PluginDescriptor[];
+  onPick: (target: TargetGroup["items"][number]["target"]) => void;
+  onClose: () => void;
+}
+
+/** Choose what a new automation clip controls: master, a channel (volume, pan, plugin knobs) or a mixer insert. */
+export const AutomationPicker: React.FC<PickerProps> = ({ anchor, project, plugins, onPick, onClose }) => {
+  const groups = listTargets(project, plugins);
+  const [open, setOpen] = useState<string | null>(groups[1]?.title ?? groups[0].title);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const away = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (ref.current && !ref.current.contains(t) && !anchor?.contains(t)) onClose();
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [onClose, anchor]);
+
+  const rect = anchor?.getBoundingClientRect();
+  const style: React.CSSProperties = rect
+    ? { top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) }
+    : { top: 80, right: 20 };
+
+  return createPortal(
+    <div className="auto-picker" ref={ref} role="menu" style={style}>
+      <div className="auto-picker-head">Automate…</div>
+      <div className="auto-picker-list">
+        {groups.map((g) => (
+          <div key={g.title} className="auto-picker-group">
+            <button className={`auto-picker-title ${open === g.title ? "open" : ""}`} onClick={() => setOpen(open === g.title ? null : g.title)}>
+              <ChevronRight size={12} />
+              {g.title}
+            </button>
+            {open === g.title &&
+              g.items.map((it) => (
+                <button key={it.label} className="auto-picker-item" role="menuitem" onClick={() => onPick(it.target)}>
+                  {it.label}
+                </button>
+              ))}
+          </div>
+        ))}
+      </div>
+    </div>,
+    document.body,
+  );
+};
+
+export { targetLabel, targetRange };
