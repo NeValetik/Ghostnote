@@ -1,22 +1,18 @@
-//! Git-native project folders for Ghostnote.
+//! Ghostnote projects on disk.
 //!
-//! * [`folder`] saves and loads a [`engine::Project`] as a folder of small, deterministic files
-//!   (see `docs/GIT_NATIVE.md` for the layout).
-//! * [`git`] wraps the system `git` for status, checkpoints, history, branches and restoring.
-//! * [`ignore`] writes the `.gitignore` and `.gitattributes` every project gets.
+//! * [`document`] is the project format: one `.gnote` file holding the song, its samples and its
+//!   version history (see `docs/PROJECT_FORMAT.md`).
+//! * [`folder`] serializes a [`engine::Project`] as a set of small, deterministic files. It is what a
+//!   `.gnote` file stores, and it also reads the folder projects older versions of Ghostnote made.
 
 pub mod document;
 pub mod error;
 pub mod files;
 pub mod folder;
-pub mod git;
-pub mod ignore;
 pub mod install;
-pub mod launcher;
 pub mod registry;
 pub mod resolve;
 
 pub use document::Document;
 pub use error::{ProjectError, Result};
 pub use folder::{LoadReport, SaveReport, is_project_dir, load, save};
-pub use launcher::{LAUNCHER_EXT, ensure_launcher, is_launcher, project_dir_for};

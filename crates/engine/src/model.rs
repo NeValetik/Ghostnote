@@ -310,7 +310,7 @@ pub struct AutomationClip {
     pub muted: bool,
 }
 
-/// Root project document (`.dsp` JSON file).
+/// Root project document. Saved as a `.gnote` file by `ghostnote-project`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
     pub name: String,

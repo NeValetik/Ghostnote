@@ -357,18 +357,6 @@ fn a_channel_missing_from_the_manifest_list_is_still_loaded() {
 }
 
 #[test]
-fn legacy_dsp_json_converts_losslessly_enough_to_play() {
-    // A .dsp file is the same Project; opening one and saving it as a folder is the migration path.
-    let json = Project::starter().to_json().unwrap();
-    let mut from_dsp = Project::from_json(&json).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    save(&mut from_dsp, dir.path()).unwrap();
-    let (back, _) = load(dir.path()).unwrap();
-    assert_eq!(back.channels.len(), from_dsp.channels.len());
-    assert_eq!(back.arrangement.len(), from_dsp.arrangement.len());
-}
-
-#[test]
 fn automation_clips_survive_a_trip_and_stay_deterministic() {
     use engine::{AutomationClip, AutomationPoint, AutomationShape, AutomationTarget};
     let dir = tempfile::tempdir().unwrap();
@@ -592,23 +580,4 @@ mod resolve {
         let n = needs.iter().find(|n| n.id == "ext.vst3.dexed").unwrap();
         assert!(n.note.as_deref().unwrap().contains("1.0.2") && n.note.as_deref().unwrap().contains("1.1.1"), "{n:?}");
     }
-}
-
-#[test]
-fn saving_leaves_a_gnote_file_to_double_click() {
-    let t = tempfile::tempdir().unwrap();
-    let dir = t.path().join("Night Drive");
-    let mut p = rich_project();
-    let first = save(&mut p, &dir).unwrap();
-    assert!(first.written.contains(&"Night Drive.gnote".to_string()), "{first:?}");
-    let launcher = dir.join("Night Drive.gnote");
-    assert!(launcher.is_file());
-    // Opening the launcher finds and loads the project next to it.
-    let found = ghostnote_project::project_dir_for(&launcher).unwrap();
-    let (loaded, _) = load(&found).unwrap();
-    assert_eq!(loaded.channels.len(), p.channels.len());
-    // Saving again neither rewrites it nor adds a second one.
-    let again = save(&mut p, &dir).unwrap();
-    assert!(again.written.is_empty(), "{again:?}");
-    assert_eq!(names(&dir, ".").iter().filter(|n| n.ends_with(".gnote")).count(), 1);
 }

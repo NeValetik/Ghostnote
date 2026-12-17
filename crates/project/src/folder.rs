@@ -13,7 +13,6 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{ProjectError, Result, io_at};
 use crate::files::*;
-use crate::ignore;
 use crate::registry;
 
 /// What a save did.
@@ -44,7 +43,7 @@ pub fn is_project_dir(dir: &Path) -> bool {
 /// Writes `project` into `dir`, creating it if needed.
 ///
 /// Only files whose content changed are touched, and files for channels and patterns that no longer
-/// exist are removed, so Git sees exactly what changed. Samples outside the folder are copied into
+/// exist are removed, so version control sees exactly what changed. Samples outside the folder are copied into
 /// `samples/`, and `project`'s sample paths are updated to point at the copies.
 pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
     let mut report = SaveReport::default();
@@ -163,19 +162,13 @@ pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
         }
     }
 
-    for name in ignore::ensure_defaults(dir)? {
-        report.written.push(name.to_string());
-    }
-    if let Some(name) = crate::launcher::ensure_launcher(dir)? {
-        report.written.push(name);
-    }
     report.written.sort();
     report.removed.sort();
     Ok(report)
 }
 
 const MANIFEST_HEADER: &str = "# Ghostnote project. Written by Ghostnote; safe to edit by hand.\n\n";
-const LOCK_HEADER: &str = "# Plugins this project was made with. Written by Ghostnote; commit this file.\n\n";
+const LOCK_HEADER: &str = "# Plugins this project was made with. Written by Ghostnote.\n\n";
 
 fn toml_text<T: serde::Serialize>(value: &T, header: &str) -> Result<String> {
     let body = toml::to_string(value).map_err(|e| ProjectError::Invalid(format!("cannot write TOML: {e}")))?;
