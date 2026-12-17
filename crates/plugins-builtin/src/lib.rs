@@ -5,6 +5,7 @@ pub mod effects;
 pub mod equalizer;
 pub mod sampler;
 pub mod sub_synth;
+pub mod wave_synth;
 
 pub use drums::{ClapSynth, HiHatSynth, KickSynth, SnareSynth};
 pub use effects::{
@@ -13,6 +14,7 @@ pub use effects::{
 pub use equalizer::{DEPECHE_EQ_ID, DepecheEqualizer};
 pub use sampler::{SAMPLER_ID, SampleData, SamplerInstance, decode_file, sampler_params};
 pub use sub_synth::SubSynth;
+pub use wave_synth::{SAW, SINE, SQUARE, TRIANGLE, WaveSynth};
 
 use dspf_host::PluginRegistry;
 
@@ -23,6 +25,10 @@ pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register_builtin::<HiHatSynth>();
     registry.register_builtin::<ClapSynth>();
     registry.register_builtin::<SubSynth>();
+    registry.register_builtin::<WaveSynth<SINE>>();
+    registry.register_builtin::<WaveSynth<TRIANGLE>>();
+    registry.register_builtin::<WaveSynth<SQUARE>>();
+    registry.register_builtin::<WaveSynth<SAW>>();
 
     // Mixing & mastering effects
     registry.register_builtin::<DepecheEqualizer>();
