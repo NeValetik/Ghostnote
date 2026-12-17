@@ -4602,3 +4602,353 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
   background: var(--accent);
   color: #111;
 }
+
+/* --------------------------------------------------------------------------
+   GIT: required dialog, project-folder onboarding, errors, restore
+   -------------------------------------------------------------------------- */
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.gitreq-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+/* A desktop-style alert: title strip, icon + message, buttons bottom-right. No motion, small radii. */
+.gitreq {
+  width: 470px;
+  max-width: calc(100vw - 32px);
+  overflow: hidden;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  background: var(--bg-1);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+  cursor: default;
+  user-select: none;
+}
+
+.gitreq-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-0);
+  color: var(--text-sub);
+  font-size: 11.5px;
+}
+
+.gitreq-titlebar-mark {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.gitreq-main {
+  display: flex;
+  gap: 14px;
+  padding: 18px 18px 14px;
+}
+
+.gitreq-ico {
+  flex: none;
+  color: #e0b04a;
+}
+
+.gitreq-content {
+  min-width: 0;
+  flex: 1;
+}
+
+.gitreq-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-hi);
+}
+
+.gitreq-text {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gitreq-error {
+  margin-top: 8px;
+  color: var(--rec);
+  font-size: 11.5px;
+}
+
+.gitreq-or {
+  margin: 14px 0 5px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.gitreq-cmds {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--bg-0);
+}
+
+.gitreq-cmds li {
+  display: grid;
+  grid-template-columns: 70px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px 3px 8px;
+}
+
+.gitreq-cmds li + li {
+  border-top: 1px solid var(--line);
+}
+
+.gitreq-cmd-label {
+  color: var(--text-sub);
+  font-size: 11px;
+}
+
+.gitreq-cmds code {
+  overflow: hidden;
+  color: var(--text-hi);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  user-select: text;
+  white-space: nowrap;
+}
+
+.gitreq-copy {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-sub);
+  cursor: default;
+}
+
+.gitreq-copy:hover {
+  background: var(--bg-3);
+  color: var(--text-hi);
+}
+
+.gitreq-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-0);
+}
+
+.gitreq-hint {
+  flex: 1;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.gitreq-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 84px;
+  height: 24px;
+  padding: 0 12px;
+  justify-content: center;
+  border: 1px solid #484848;
+  border-radius: 4px;
+  background: var(--bg-3);
+  color: var(--text-hi);
+  font-size: 12px;
+  cursor: default;
+}
+
+.gitreq-btn:hover:not(:disabled) {
+  background: var(--bg-4);
+}
+
+.gitreq-btn:active:not(:disabled) {
+  background: var(--bg-2);
+}
+
+.gitreq-btn:disabled {
+  opacity: 0.6;
+}
+
+.gitreq-btn.default {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #181818;
+}
+
+.gitreq-btn.default:hover:not(:disabled) {
+  background: var(--accent-hi);
+}
+
+.gitreq-btn:focus-visible {
+  outline: 1px solid var(--accent-hi);
+  outline-offset: 2px;
+}
+
+.sc-onboard {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 14px 12px;
+  color: var(--text-sub);
+}
+
+.sc-onboard p {
+  margin: 0 0 4px;
+  line-height: 1.5;
+}
+
+.sc-onboard .sc-commit-btn,
+.sc-open-btn {
+  width: 100%;
+  justify-content: center;
+  height: 26px;
+  border-radius: 4px;
+}
+
+.sc-open-btn {
+  border: 1px solid #484848;
+  background: var(--bg-3);
+  color: var(--text-hi);
+  font-size: 12px;
+  cursor: default;
+}
+
+.sc-open-btn:hover {
+  background: var(--bg-4);
+}
+
+.sc-path {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  word-break: break-all;
+}
+
+.sc-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-hi);
+}
+
+.sc-link:hover {
+  text-decoration: underline;
+}
+
+.sc-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 8px 6px;
+  padding: 6px 8px;
+  border: 1px solid rgba(201, 122, 116, 0.4);
+  border-radius: 6px;
+  background: rgba(201, 122, 116, 0.1);
+  color: #e3a39e;
+  font-size: 11px;
+  line-height: 1.4;
+  user-select: text;
+}
+
+.sc-error span {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.sc-error button {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+
+.sc-row-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.sc-commit-row:hover .sc-row-actions,
+.sc-row-actions:focus-within {
+  display: inline-flex;
+}
+
+.sc-row-actions button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-sub);
+}
+
+.sc-row-actions button:hover {
+  background: var(--bg-3);
+  color: var(--text-hi);
+}
+
+.sc-row-actions .sc-confirm {
+  padding: 0 8px;
+  background: var(--accent-tint);
+  color: var(--accent-hi);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.sc-status.s-R {
+  color: #73c991;
+}
+
+.sc-status.s-C {
+  color: #e5736b;
+}
+
+.sc-note[title] {
+  overflow: hidden;
+  font-family: var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

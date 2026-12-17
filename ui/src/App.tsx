@@ -10,7 +10,9 @@ import { RightBrowser } from "./components/RightBrowser";
 import { TopMenuBar } from "./components/TopMenuBar";
 import { DockWorkspace } from "./components/DockWorkspace";
 import { SourceControlView } from "./components/SourceControlView";
-import { useGit } from "./git/gitStore";
+import { GitRequiredDialog } from "./components/GitRequiredDialog";
+import { gitApi, type OpenedProject } from "./git/gitApi";
+import { gitActions, useGit } from "./git/gitStore";
 import { GitBranch } from "lucide-react";
 import { DEPECHE_EQ_ID } from "./types";
 import type {
@@ -197,6 +199,12 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Ctrl+S saves from anywhere, even inside a text field.
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyS") {
+        e.preventDefault();
+        void saveToFolderRef.current();
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
 
@@ -338,6 +346,64 @@ export const App: React.FC = () => {
     editorExpanded,
     exportFormat,
   ]);
+
+  /* ---- project folders and Git (desktop app) ---- */
+
+  const applyOpened = (opened: OpenedProject, verb: string) => {
+    setProject(opened.project);
+    setSelectedChannelId(opened.project.channels[0]?.id ?? 1);
+    gitActions.adopt(opened);
+    const warn = opened.warnings[0];
+    setHintText(warn ? `${verb}: ${warn}` : `${verb} ${opened.dir}`);
+  };
+  const reportError = (e: unknown) => setHintText(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+
+  const handleNewProjectFolder = () =>
+    void gitApi.newProjectFolder().then((o) => o && applyOpened(o, "Created"), reportError);
+  const handleOpenProjectFolder = () =>
+    void gitApi.openProjectFolder().then((o) => o && applyOpened(o, "Opened"), reportError);
+  const handleSaveAsProjectFolder = () =>
+    void gitApi.saveAsProjectFolder().then((o) => o && applyOpened(o, "Saved to"), reportError);
+  const handleSaveToFolder = async () => {
+    if (!isTauri) {
+      setHintText("Saving project folders needs the desktop app");
+      return;
+    }
+    try {
+      const dir = await gitApi.save();
+      if (dir === null) handleSaveAsProjectFolder();
+      else {
+        setHintText(`Saved to ${dir}`);
+        void gitActions.refresh(false);
+      }
+    } catch (e) {
+      reportError(e);
+    }
+  };
+  const saveToFolderRef = useRef(handleSaveToFolder);
+  saveToFolderRef.current = handleSaveToFolder;
+
+  // Git is required: look for it at start-up, and again whenever the window regains focus
+  // (the likely moment someone has just installed it).
+  useEffect(() => {
+    if (!isTauri) return;
+    void gitActions.checkInstalled();
+    const onFocus = () => void gitActions.checkInstalled();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
+  // After Source Control rewrote files (discard, switch branch, restore), pick up the project from disk.
+  useEffect(() => {
+    gitActions.setReloadHandler((proj) => {
+      setProject(proj);
+      setSelectedChannelId((id) => (proj.channels.some((c) => c.id === id) ? id : (proj.channels[0]?.id ?? 1)));
+      setHintText("Project reloaded from its folder");
+    });
+    return () => gitActions.setReloadHandler(null);
+  }, []);
+
+  const gitMissing = isTauri && git.check !== null && (!git.check.installed || !git.check.meets_minimum);
 
   if (!project) {
     return (
@@ -939,12 +1005,13 @@ export const App: React.FC = () => {
     editor: editorElement,
     mixer: mixerElement,
     device: deviceElement,
-    git: <SourceControlView />,
+    git: <SourceControlView onOpenFolder={handleOpenProjectFolder} onSaveAsFolder={handleSaveAsProjectFolder} />,
   };
 
   return (
     <PaneFocusContext.Provider value={paneFocus}>
     <div className="daw-root">
+      {gitMissing && git.check && <GitRequiredDialog check={git.check} onRecheck={async () => void (await gitActions.checkInstalled())} />}
       <TopMenuBar
         project={project}
         plugins={addablePlugins}
@@ -986,6 +1053,10 @@ export const App: React.FC = () => {
           })
         }
         onSaveProject={() => void dawBridge.saveProjectDialog()}
+        onNewProjectFolder={isTauri ? handleNewProjectFolder : undefined}
+        onOpenProjectFolder={isTauri ? handleOpenProjectFolder : undefined}
+        onSaveToFolder={isTauri ? () => void handleSaveToFolder() : undefined}
+        onSaveAsProjectFolder={isTauri ? handleSaveAsProjectFolder : undefined}
         onRescanPlugins={handleRescanPlugins}
         onSetView={(next) => {
           setView(next);
@@ -1106,8 +1177,12 @@ export const App: React.FC = () => {
           >
             <GitBranch size={12} />
             <span>
-              {git.branch}
-              {git.files.length > 0 ? ` · ${git.files.length}` : ""}
+              {git.mode === "real" && !git.projectDir
+                ? "Not in a folder"
+                : git.mode === "real" && !git.isRepo
+                  ? "No Git"
+                  : git.branch}
+              {git.isRepo && git.files.length > 0 ? ` · ${git.files.length}` : ""}
             </span>
           </button>
           <span className="status-hint" key={statusHint}>
