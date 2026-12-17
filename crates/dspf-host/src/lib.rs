@@ -62,6 +62,12 @@ pub trait PluginInstance: Send {
         events: &[DspfEvent],
         host: &DspfHostInfo,
     );
+    /// Start `note` as if it had already been sounding for `elapsed_secs`, releasing whatever was
+    /// playing before. Used when playback starts in the middle of a note. Returns false when the
+    /// plugin can't start a note part-way (a synth, say), and then nothing is changed.
+    fn resume_note(&mut self, _note: u8, _velocity: f32, _elapsed_secs: f64) -> bool {
+        false
+    }
 }
 
 struct BuiltinInstance<P: DspfPlugin> {

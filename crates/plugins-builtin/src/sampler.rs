@@ -20,8 +20,8 @@ use symphonia::core::probe::Hint;
 /// Plugin id stored on sampler channels.
 pub const SAMPLER_ID: &str = "org.depeche.sampler";
 
-/// Longest sample the sampler will load, to keep memory bounded.
-const MAX_SECONDS: f32 = 60.0;
+/// Longest file the sampler will load, to keep memory bounded. Whole songs go on the playlist.
+const MAX_SECONDS: f32 = 600.0;
 const MAX_VOICES: usize = 16;
 
 const P_GAIN: u32 = 0;
@@ -267,6 +267,19 @@ impl SamplerInstance {
 }
 
 impl PluginInstance for SamplerInstance {
+    fn resume_note(&mut self, note: u8, velocity: f32, elapsed_secs: f64) -> bool {
+        for v in self.voices.iter_mut().filter(|v| v.active) {
+            v.releasing = true;
+        }
+        self.note_on(note, velocity);
+        if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.age == self.clock) {
+            v.pos = elapsed_secs.max(0.0) * self.sample_rate as f64 * v.step;
+            // Always fade in: the middle of a recording is rarely at a zero crossing.
+            v.env = 0.0;
+        }
+        true
+    }
+
     fn reset(&mut self, sample_rate: f32) {
         self.sample_rate = sample_rate;
         self.voices = [Voice::IDLE; MAX_VOICES];
@@ -348,6 +361,26 @@ mod tests {
         assert!(l[10].abs() > 0.0, "voice should sound");
         assert_eq!(l[400], 0.0, "voice should stop after the sample ends");
         assert!(s.voices.iter().all(|v| !v.active));
+    }
+
+    #[test]
+    fn resumes_from_the_middle() {
+        let mut s = SamplerInstance::new(ramp(10_000), 44_100.0);
+        assert!(s.resume_note(60, 1.0, 5_000.0 / 44_100.0));
+        assert!((s.voices[0].pos - 5_000.0).abs() < 1e-6);
+        let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
+        s.process(&mut l, &mut r, &[], &host());
+        let expected = (5_300.0_f32 * 0.05).sin();
+        assert!((l[300] - expected).abs() < 1e-3, "got {} want {expected}", l[300]);
+    }
+
+    #[test]
+    fn resuming_past_the_end_is_silent() {
+        let mut s = SamplerInstance::new(ramp(300), 44_100.0);
+        s.resume_note(60, 1.0, 1.0);
+        let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
+        s.process(&mut l, &mut r, &[], &host());
+        assert!(l.iter().all(|x| *x == 0.0));
     }
 
     #[test]

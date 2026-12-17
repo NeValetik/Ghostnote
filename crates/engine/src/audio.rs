@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use dspf_api::{DspfEvent, DspfHostInfo};
+use dspf_api::{DspfEvent, DspfEventKind, DspfHostInfo};
 use dspf_host::PluginInstance;
 use rtrb::{Consumer, Producer, RingBuffer};
 
@@ -293,6 +293,8 @@ struct AudioState {
     pattern: Pattern,
     song_mode: bool,
     song: Arc<SongSchedule>,
+    /// Playback is about to (re)start at the playhead: pick up notes that began before it.
+    resume_notes: bool,
     channels: Vec<AudioChannel>,
     commands: Consumer<EngineCommand>,
     garbage: Producer<Box<dyn PluginInstance>>,
@@ -370,9 +372,13 @@ impl AudioState {
                         .playhead_step_bits
                         .store((self.playhead_step as f32).to_bits(), Ordering::Relaxed);
                     self.release_all();
+                    self.resume_notes = true;
                     reseek = true;
                 }
                 EngineCommand::SetPlaying(playing) => {
+                    if playing && !self.is_playing {
+                        self.resume_notes = true;
+                    }
                     if !playing && self.is_playing {
                         for ch in &mut self.channels {
                             ch.pending_preview.push(DspfEvent::all_notes_off(0));
@@ -589,6 +595,27 @@ impl AudioState {
         }
     }
 
+    /// Starts the notes that are already under way at the playhead, such as an audio clip the
+    /// user clicked into the middle of. Their note-ons are behind the song cursor.
+    fn resume_held_notes(&mut self) {
+        let at = self.playhead_step;
+        let secs_per_step = 15.0 / self.bpm as f64;
+        for ch in &mut self.channels {
+            let Some(list) = self.song.events.get(&ch.channel_id) else { continue };
+            let mut held: [Option<(f64, f32)>; 128] = [None; 128];
+            for ev in list.iter().take_while(|e| e.step < at || (e.step == at && !e.on)) {
+                held[(ev.note & 127) as usize] = ev.on.then_some((ev.step, ev.velocity));
+            }
+            for (note, started) in held.iter().enumerate() {
+                let Some((step, velocity)) = *started else { continue };
+                if ch.plugin.resume_note(note as u8, velocity, (at - step) * secs_per_step) {
+                    // The plugin released its old voices itself; this would cut the new one.
+                    ch.events.retain(|e| !(e.sample_offset == 0 && matches!(e.kind, DspfEventKind::AllNotesOff)));
+                }
+            }
+        }
+    }
+
     /// Moves every automated parameter to its value at the start of this block. Blocks are a few
     /// milliseconds long, which is fine for faders, pans and knobs.
     fn apply_automation(&mut self) {
@@ -727,6 +754,9 @@ impl AudioState {
         let steps_per_sample = (self.bpm as f64 / 60.0) * 4.0 / self.sample_rate as f64;
 
         if self.is_playing && self.song_mode {
+            if std::mem::take(&mut self.resume_notes) {
+                self.resume_held_notes();
+            }
             self.apply_automation();
             self.schedule_song(frames, steps_per_sample);
         } else if self.is_playing {
@@ -1217,6 +1247,7 @@ impl AudioEngine {
             pattern: initial_pattern,
             song_mode: false,
             song: Arc::new(SongSchedule::default()),
+            resume_notes: false,
             channels: Vec::new(),
             commands: consumer,
             garbage: garbage_tx,
@@ -1502,6 +1533,154 @@ fn write_interleaved_f32(out: &mut [f32], channels: usize, left: &[f32], right: 
             for c in 2..channels {
                 out[base + c] = 0.0;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+    use crate::render::NoteEvent;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Log {
+        resumed: Vec<(u8, f64)>,
+        all_notes_off: usize,
+    }
+
+    struct Probe(Arc<Mutex<Log>>);
+
+    impl PluginInstance for Probe {
+        fn reset(&mut self, _: f32) {}
+        fn params(&self) -> &[dspf_host::ParamInfo] {
+            &[]
+        }
+        fn get_param(&self, _: u32) -> f32 {
+            0.0
+        }
+        fn set_param(&mut self, _: u32, _: f32) {}
+        fn process(&mut self, _: &mut [f32], _: &mut [f32], events: &[DspfEvent], _: &DspfHostInfo) {
+            let offs = events.iter().filter(|e| matches!(e.kind, DspfEventKind::AllNotesOff)).count();
+            self.0.lock().unwrap().all_notes_off += offs;
+        }
+        fn resume_note(&mut self, note: u8, _: f32, elapsed_secs: f64) -> bool {
+            self.0.lock().unwrap().resumed.push((note, elapsed_secs));
+            true
+        }
+    }
+
+    /// An engine with no device and one clip: a note from step 16 to step 80, at 120 BPM.
+    fn engine() -> (AudioState, Producer<EngineCommand>, Arc<Mutex<Log>>) {
+        let (tx, rx) = RingBuffer::new(64);
+        let (garbage, _) = RingBuffer::new(8);
+        let log = Arc::new(Mutex::new(Log::default()));
+        let ev = |step, on| NoteEvent { step, on, note: 60, velocity: 0.9 };
+        let mut song = SongSchedule { length_steps: 128.0, ..Default::default() };
+        song.events.insert(1, vec![ev(16.0, true), ev(80.0, false)]);
+        let state = AudioState {
+            sample_rate: 48_000.0,
+            bpm: 120.0,
+            swing: 0.0,
+            master_volume: 1.0,
+            metronome_enabled: false,
+            metronome: MetronomeClick::new(),
+            is_playing: false,
+            playhead_step: 0.0,
+            pattern: Pattern::new("test".to_string(), 16, &[1]),
+            song_mode: true,
+            song: Arc::new(song),
+            resume_notes: false,
+            channels: vec![AudioChannel {
+                channel_id: 1,
+                plugin: Box::new(Probe(Arc::clone(&log))),
+                volume: 1.0,
+                pan: 0.0,
+                muted: false,
+                solo: false,
+                mixer_track: None,
+                events: Vec::new(),
+                pending_preview: Vec::new(),
+                song_cursor: 0,
+            }],
+            commands: rx,
+            garbage,
+            telemetry: Arc::new(AudioTelemetry::new(48_000)),
+            ch_left: vec![0.0; 2048],
+            ch_right: vec![0.0; 2048],
+            mix_left: vec![0.0; 2048],
+            mix_right: vec![0.0; 2048],
+            inserts: std::array::from_fn(|_| MixerInsert::default()),
+            bus_left: vec![vec![0.0; 2048]; MIXER_INSERTS],
+            bus_right: vec![vec![0.0; 2048]; MIXER_INSERTS],
+            insert_fx: (0..MIXER_INSERTS).map(|_| (0..FX_SLOTS).map(|_| None).collect()).collect(),
+            master_fx: (0..FX_SLOTS).map(|_| None).collect(),
+            fft_ring: [0.0; FFT_SIZE],
+            fft_pos: 0,
+            fft_hop: 0,
+            fft_re: [0.0; FFT_SIZE],
+            fft_im: [0.0; FFT_SIZE],
+            fft_smooth: [0.0; SPECTRUM_BINS],
+            loudness: LoudnessMeter::new(48_000.0),
+        };
+        (state, tx, log)
+    }
+
+    fn run(st: &mut AudioState, tx: &mut Producer<EngineCommand>, cmds: Vec<EngineCommand>) {
+        for c in cmds {
+            assert!(tx.push(c).is_ok());
+        }
+        for ch in &mut st.channels {
+            ch.events.clear();
+        }
+        st.render_block(256);
+    }
+
+    #[test]
+    fn clicking_into_a_clip_then_playing_starts_it_part_way() {
+        let (mut st, mut tx, log) = engine();
+        run(&mut st, &mut tx, vec![EngineCommand::SetPosition(48.0)]);
+        assert!(log.lock().unwrap().resumed.is_empty(), "nothing sounds while stopped");
+        run(&mut st, &mut tx, vec![EngineCommand::SetPlaying(true)]);
+        assert_eq!(log.lock().unwrap().resumed, vec![(60, 4.0)]);
+    }
+
+    #[test]
+    fn seeking_while_playing_resumes_and_is_not_cut_off() {
+        let (mut st, mut tx, log) = engine();
+        run(&mut st, &mut tx, vec![EngineCommand::SetPlaying(true)]);
+        run(&mut st, &mut tx, vec![EngineCommand::SetPosition(40.0)]);
+        let log = log.lock().unwrap();
+        assert_eq!(log.resumed, vec![(60, 3.0)]);
+        assert_eq!(log.all_notes_off, 0);
+    }
+
+    #[test]
+    fn pause_and_play_again_carries_on() {
+        let (mut st, mut tx, log) = engine();
+        run(&mut st, &mut tx, vec![EngineCommand::SetPosition(48.0), EngineCommand::SetPlaying(true)]);
+        run(&mut st, &mut tx, vec![EngineCommand::SetPlaying(false)]);
+        run(&mut st, &mut tx, vec![EngineCommand::SetPlaying(true)]);
+        let log = log.lock().unwrap();
+        assert_eq!(log.resumed.len(), 2);
+        assert!(log.resumed[1].1 > 4.0);
+    }
+
+    #[test]
+    fn resumes_once_not_on_every_block() {
+        let (mut st, mut tx, log) = engine();
+        run(&mut st, &mut tx, vec![EngineCommand::SetPosition(48.0), EngineCommand::SetPlaying(true)]);
+        run(&mut st, &mut tx, vec![]);
+        run(&mut st, &mut tx, vec![]);
+        assert_eq!(log.lock().unwrap().resumed.len(), 1);
+    }
+
+    #[test]
+    fn nothing_to_resume_before_or_after_the_note() {
+        for step in [4.0, 16.0, 80.0, 100.0] {
+            let (mut st, mut tx, log) = engine();
+            run(&mut st, &mut tx, vec![EngineCommand::SetPosition(step), EngineCommand::SetPlaying(true)]);
+            assert!(log.lock().unwrap().resumed.is_empty(), "resumed at step {step}");
         }
     }
 }
