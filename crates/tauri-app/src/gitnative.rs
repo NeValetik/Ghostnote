@@ -374,3 +374,95 @@ pub fn git_create_branch(state: State<AppState>, name: String) -> Result<GitActi
 pub fn git_restore_version(state: State<AppState>, hash: String) -> Result<GitActionResult, String> {
     with_repo(&state, true, |r| r.restore_version(&hash).map_err(err))
 }
+
+/* ================================================================== plugins named in the project */
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use ghostnote_project::{install as gp_install, registry as gp_registry, resolve as gp_resolve};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Only one install runs at a time, so two clicks cannot unpack into the same folder.
+static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+/// True when this machine can already load the plugin: it is built in, a DSPF plugin, or a scanned VST.
+fn plugin_available(daw: &DawState, id: &str) -> bool {
+    daw.registry.list().iter().any(|p| p.metadata.id == id) || daw.vst_files.iter().any(|f| super::vst_id(f) == id)
+}
+
+/// The plugins the open project asks for that this machine lacks, and how to get each.
+/// Plugins that are already installed are included with `status: installed`.
+#[tauri::command]
+pub fn project_plugin_needs(state: State<AppState>) -> Result<Vec<gp_resolve::PluginNeed>, String> {
+    let daw = state.daw.lock().map_err(err)?;
+    let Some(dir) = daw.project_dir.clone() else { return Ok(Vec::new()) };
+    gp_resolve::plan(&dir, &|id| plugin_available(&daw, id), &gp_registry::current_platform()).map_err(err)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PluginProgressDto {
+    id: String,
+    downloaded: u64,
+    total: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PluginInstallResultDto {
+    id: String,
+    name: String,
+    ok: bool,
+    path: Option<String>,
+    error: Option<String>,
+}
+
+/// Downloads the given plugins (checked against their pinned SHA-256) into the plugins folder.
+/// Progress arrives as `plugin-install-progress` events. The interface then calls
+/// `rescan_plugins` and `project_resync_plugins`, which must run on the main thread.
+#[tauri::command]
+pub async fn project_install_plugins(app: AppHandle, ids: Vec<String>) -> Result<Vec<PluginInstallResultDto>, String> {
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err("Plugins are already being downloaded.".into());
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || install_plugins_blocking(&app, &ids)).await;
+    INSTALLING.store(false, Ordering::SeqCst);
+    result.map_err(err)?
+}
+
+fn install_plugins_blocking(app: &AppHandle, ids: &[String]) -> Result<Vec<PluginInstallResultDto>, String> {
+    let (dir, plugins_dir) = {
+        let state = app.state::<AppState>();
+        let daw = state.daw.lock().map_err(err)?;
+        (daw.project_dir.clone().ok_or("This project is not saved in a folder yet.")?, daw.plugins_dir.clone())
+    };
+    let platform = gp_registry::current_platform();
+    let mut results = Vec::new();
+    for id in ids {
+        let outcome = match gp_resolve::download_for(&dir, id, &platform) {
+            Ok(Some(d)) => {
+                let name = d.name.clone();
+                let events = app.clone();
+                let emit_id = id.clone();
+                let r = gp_install::install(&d, &plugins_dir, move |p| {
+                    let _ = events.emit("plugin-install-progress", PluginProgressDto { id: emit_id.clone(), downloaded: p.downloaded, total: p.total });
+                });
+                (name, r.map_err(err))
+            }
+            Ok(None) => (id.clone(), Err("Ghostnote cannot download this plugin; install it yourself.".to_string())),
+            Err(e) => (id.clone(), Err(err(e))),
+        };
+        results.push(match outcome {
+            (name, Ok(path)) => PluginInstallResultDto { id: id.clone(), name, ok: true, path: Some(path.to_string_lossy().into_owned()), error: None },
+            (name, Err(e)) => PluginInstallResultDto { id: id.clone(), name, ok: false, path: None, error: Some(e) },
+        });
+    }
+    Ok(results)
+}
+
+/// After new plugins were installed and scanned: hands every channel to the audio engine again, so
+/// channels that were silent for want of a plugin start playing.
+#[tauri::command]
+pub fn project_resync_plugins(state: State<AppState>) -> Result<(), String> {
+    let mut daw = state.daw.lock().map_err(err)?;
+    daw.sync_all_channels_to_engine();
+    Ok(())
+}
