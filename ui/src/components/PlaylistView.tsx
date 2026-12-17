@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useOsFileDrop, fileName } from "../osDrop";
 import { AutomationClipBox, AutomationEditor, AutomationPicker } from "./AutomationLayer";
-import { targetLabel } from "../automation";
+import { targetLabel, targetParts } from "../automation";
 import {
   Play,
   Pause,
@@ -314,6 +314,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const setEditingAuto = (update: number | null | ((cur: number | null) => number | null)) =>
     onEditAutomation?.(typeof update === "function" ? update(editingAuto) : update);
   const autoLabel = (c: AutomationClip) => targetLabel(c.target, project, plugins);
+  const autoParts = (c: AutomationClip) => targetParts(c.target, project, plugins);
   const changeAuto = (next: AutomationClip) => onAutomationChange?.(automation.map((c) => (c.id === next.id ? next : c)));
   const removeAuto = (id: number) => {
     onAutomationChange?.(automation.filter((c) => c.id !== id));
@@ -805,6 +806,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                             key={`a${c.id}`}
                             clip={c}
                             label={autoLabel(c)}
+                            parts={autoParts(c)}
                             barPx={barPx}
                             totalBars={TOTAL_BARS}
                             selected={editingAuto === c.id}
@@ -830,6 +832,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         <AutomationEditor
           clip={editingClip}
           label={autoLabel(editingClip)}
+          parts={autoParts(editingClip)}
           project={project}
           plugins={plugins}
           onChange={changeAuto}

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dawBridge, isTauri } from "./bridge";
 import { AutomationMenuProvider } from "./automationMenu";
-import { placeAutomationClip, targetLabel } from "./automation";
+import { placeAutomationClip, targetLabel, targetParts } from "./automation";
 import { ChannelRack } from "./components/ChannelRack";
 import { DeviceRack } from "./components/DeviceRack";
 import { MixerView } from "./components/MixerView";
@@ -1053,7 +1053,7 @@ export const App: React.FC = () => {
     <PaneFocusContext.Provider value={paneFocus}>
     <AutomationMenuProvider
       clips={project.automation ?? []}
-      label={(t) => targetLabel(t, project, plugins)}
+      parts={(t) => targetParts(t, project, plugins)}
       onCreate={handleCreateAutomation}
       onEdit={handleEditAutomation}
     >

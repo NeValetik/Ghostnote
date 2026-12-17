@@ -35,26 +35,55 @@ export function targetRange(target: AutomationTarget, project: Project, plugins:
   }
 }
 
-export function targetLabel(target: AutomationTarget, project: Project, plugins: PluginDescriptor[]): string {
+export interface TargetParts {
+  /** What kind of thing it is: "Instrument", "Mixer 2", "Master", "Effect". */
+  scope: string;
+  /** Which one: the instrument, mixer track or effect by name. */
+  owner: string;
+  /** What changes: "Volume", "Pan", a plugin parameter. */
+  param: string;
+}
+
+/** The name a mixer track shows: the instrument feeding it, or "Insert N" when nothing does. */
+export function insertName(project: Project, track: number): string {
+  const fed = project.channels.filter((c) => c.mixer_track === track);
+  if (fed.length === 0) return `Insert ${track}`;
+  return fed.length === 1 ? fed[0].name : `${fed[0].name} +${fed.length - 1}`;
+}
+
+/** Spelled out, so a clip says what it controls without opening anything. */
+export function targetParts(target: AutomationTarget, project: Project, plugins: PluginDescriptor[]): TargetParts {
+  const channel = (id: number) => channelOf(project, id)?.name ?? "Instrument";
   switch (target.kind) {
     case "master_volume":
-      return "Master · Volume";
+      return { scope: "Master", owner: "Master output", param: "Volume" };
     case "channel_volume":
-      return `${channelOf(project, target.channel)?.name ?? "Channel"} · Volume`;
+      return { scope: "Instrument", owner: channel(target.channel), param: "Volume" };
     case "channel_pan":
-      return `${channelOf(project, target.channel)?.name ?? "Channel"} · Pan`;
+      return { scope: "Instrument", owner: channel(target.channel), param: "Pan" };
     case "channel_param":
-      return `${channelOf(project, target.channel)?.name ?? "Channel"} · ${paramOf(project, plugins, target.channel, target.param)?.name ?? "Parameter"}`;
+      return {
+        scope: "Instrument",
+        owner: channel(target.channel),
+        param: paramOf(project, plugins, target.channel, target.param)?.name ?? "Parameter",
+      };
     case "insert_volume":
-      return `Insert ${target.insert} · Volume`;
+      return { scope: `Mixer ${target.insert}`, owner: insertName(project, target.insert), param: "Volume" };
     case "insert_pan":
-      return `Insert ${target.insert} · Pan`;
+      return { scope: `Mixer ${target.insert}`, owner: insertName(project, target.insert), param: "Pan" };
     case "fx_param": {
       const slot = target.bus === 0 ? project.master_effects?.[target.slot] : project.mixer[target.bus - 1]?.effects?.[target.slot];
       const info = plugins.find((p) => p.id === slot?.plugin_id)?.params.find((p) => p.id === target.param);
-      return `${target.bus === 0 ? "Master" : `Insert ${target.bus}`} · ${slot?.name ?? "Effect"} · ${info?.name ?? "Parameter"}`;
+      const where = target.bus === 0 ? "Master" : `Mixer ${target.bus} (${insertName(project, target.bus)})`;
+      return { scope: "Effect", owner: `${slot?.name ?? "Effect"} on ${where}`, param: info?.name ?? "Parameter" };
     }
   }
+}
+
+/** One line: "Instrument: Kick › Volume". */
+export function targetLabel(target: AutomationTarget, project: Project, plugins: PluginDescriptor[]): string {
+  const t = targetParts(target, project, plugins);
+  return t.scope === "Master" ? `Master › ${t.param}` : `${t.scope}: ${t.owner} › ${t.param}`;
 }
 
 /** Where the control sits right now, so a new clip starts flat at the current value. */
@@ -90,7 +119,7 @@ export interface TargetGroup {
 
 /** Everything that can be automated, grouped for the picker. */
 export function listTargets(project: Project, plugins: PluginDescriptor[]): TargetGroup[] {
-  const groups: TargetGroup[] = [{ title: "Master", items: [{ label: "Volume", target: { kind: "master_volume" } }] }];
+  const groups: TargetGroup[] = [{ title: "Master output", items: [{ label: "Volume", target: { kind: "master_volume" } }] }];
   for (const ch of project.channels) {
     const items: TargetGroup["items"] = [
       { label: "Volume", target: { kind: "channel_volume", channel: ch.id } },
@@ -99,7 +128,7 @@ export function listTargets(project: Project, plugins: PluginDescriptor[]): Targ
     for (const p of plugins.find((pl) => pl.id === ch.plugin_id)?.params ?? []) {
       items.push({ label: p.name, target: { kind: "channel_param", channel: ch.id, param: p.id } });
     }
-    groups.push({ title: ch.name, items });
+    groups.push({ title: `Instrument · ${ch.name}`, items });
   }
   project.mixer.slice(0, MIXER_INSERTS).forEach((ins, i) => {
     const items: TargetGroup["items"] = [
@@ -112,7 +141,7 @@ export function listTargets(project: Project, plugins: PluginDescriptor[]): Targ
         items.push({ label: `${fx.name} · ${p.name}`, target: { kind: "fx_param", bus: i + 1, slot, param: p.id } });
       }
     });
-    groups.push({ title: `Insert ${i + 1}`, items });
+    groups.push({ title: `Mixer ${i + 1} · ${insertName(project, i + 1)}`, items });
   });
   return groups;
 }

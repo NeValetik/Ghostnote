@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Activity, ChevronRight, X } from "lucide-react";
 import type { AutomationClip, AutomationPoint, PluginDescriptor, Project } from "../types";
-import { evalPoints, listTargets, targetLabel, targetRange, type TargetGroup } from "../automation";
+import { evalPoints, listTargets, targetLabel, targetRange, type TargetGroup, type TargetParts } from "../automation";
 
 const MIN_BARS = 1;
 
@@ -22,6 +22,7 @@ const CurvePreview: React.FC<{ points: AutomationPoint[] }> = ({ points }) => {
 interface ClipProps {
   clip: AutomationClip;
   label: string;
+  parts: TargetParts;
   barPx: number;
   totalBars: number;
   selected: boolean;
@@ -31,7 +32,7 @@ interface ClipProps {
 }
 
 /** One automation clip on a playlist lane: drag to move (also between tracks), drag the right edge to resize. */
-export const AutomationClipBox: React.FC<ClipProps> = ({ clip, label, barPx, totalBars, selected, onSelect, onChange, onRemove }) => {
+export const AutomationClipBox: React.FC<ClipProps> = ({ clip, label, parts, barPx, totalBars, selected, onSelect, onChange, onRemove }) => {
   const begin = (e: React.PointerEvent, mode: "move" | "resize") => {
     e.stopPropagation();
     if (e.button === 2) {
@@ -71,7 +72,12 @@ export const AutomationClipBox: React.FC<ClipProps> = ({ clip, label, barPx, tot
       title={`${label}: drag to move, drag the right edge to resize, right-click to delete, click to edit the curve`}
     >
       <CurvePreview points={clip.points} />
-      <div className="pl-clip-head">{label}</div>
+      <div className="auto-clip-text">
+        <span className="auto-clip-param">{parts.param}</span>
+        <span className="auto-clip-owner">
+          {parts.scope === "Master" ? parts.owner : `${parts.scope} · ${parts.owner}`}
+        </span>
+      </div>
       <span className="pl-clip-resize" onPointerDown={(e) => begin(e, "resize")} />
     </div>
   );
@@ -80,6 +86,7 @@ export const AutomationClipBox: React.FC<ClipProps> = ({ clip, label, barPx, tot
 interface EditorProps {
   clip: AutomationClip;
   label: string;
+  parts: TargetParts;
   project: Project;
   plugins: PluginDescriptor[];
   onChange: (clip: AutomationClip) => void;
@@ -89,7 +96,7 @@ interface EditorProps {
 const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
 
 /** The curve editor: click to add a point, drag to move it, double-click or right-click a point to remove it. */
-export const AutomationEditor: React.FC<EditorProps> = ({ clip, label, onChange, onClose }) => {
+export const AutomationEditor: React.FC<EditorProps> = ({ clip, parts, onChange, onClose }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const [active, setActive] = useState<number | null>(null);
   const [hover, setHover] = useState<{ t: number; v: number } | null>(null);
@@ -154,7 +161,10 @@ export const AutomationEditor: React.FC<EditorProps> = ({ clip, label, onChange,
     <div className="auto-editor">
       <div className="auto-editor-head">
         <Activity size={13} />
-        <strong>{label}</strong>
+        {parts.scope !== "Master" && <span className="auto-scope">{parts.scope}</span>}
+        <span className="auto-owner">{parts.owner}</span>
+        <span className="auto-sep">›</span>
+        <strong>{parts.param}</strong>
         <span className="auto-editor-range">
           {fmt(clip.min)} to {fmt(clip.max)}
         </span>

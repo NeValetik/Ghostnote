@@ -8,7 +8,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { createPortal } from "react-dom";
 import { Activity, Pencil } from "lucide-react";
 import type { AutomationClip, AutomationTarget } from "./types";
-import { sameTarget } from "./automation";
+import { sameTarget, type TargetParts } from "./automation";
 
 interface MenuApi {
   open: (e: React.MouseEvent, target: AutomationTarget) => void;
@@ -20,13 +20,13 @@ export const useAutomationMenu = () => useContext(Ctx);
 
 interface ProviderProps {
   clips: AutomationClip[];
-  label: (target: AutomationTarget) => string;
+  parts: (target: AutomationTarget) => TargetParts;
   onCreate: (target: AutomationTarget) => void;
   onEdit: (clipId: number) => void;
   children: React.ReactNode;
 }
 
-export const AutomationMenuProvider: React.FC<ProviderProps> = ({ clips, label, onCreate, onEdit, children }) => {
+export const AutomationMenuProvider: React.FC<ProviderProps> = ({ clips, parts, onCreate, onEdit, children }) => {
   const [menu, setMenu] = useState<{ x: number; y: number; target: AutomationTarget } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -79,7 +79,12 @@ export const AutomationMenuProvider: React.FC<ProviderProps> = ({ clips, label, 
             }}
             onContextMenu={(e) => e.preventDefault()}
           >
-            <div className="auto-context-title">{label(menu.target)}</div>
+            <div className="auto-context-title">
+              <span className="auto-context-scope">{parts(menu.target).scope}</span>
+              <span className="auto-context-name">
+                {parts(menu.target).owner} › {parts(menu.target).param}
+              </span>
+            </div>
             <button
               role="menuitem"
               
