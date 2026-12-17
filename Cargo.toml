@@ -36,6 +36,7 @@ toml = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
 sha2 = "0.10"
 tempfile = "3"
+rusqlite = { version = "0.32", features = ["bundled"] }
 ureq = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "flac", "mp3", "ogg", "vorbis", "aiff"] }
