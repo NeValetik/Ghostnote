@@ -184,6 +184,7 @@
 
     const classify = (name) => {
       const n = name.toLowerCase();
+      if (n.startsWith("linuxdeploy")) return null; // Tauri build tools, not installers
       if (/\.(msi)$/.test(n)) return ["windows", "Windows installer (.msi)", 2];
       if (/(setup)?\.exe$/.test(n)) return ["windows", "Windows installer (.exe)", 1];
       if (/\.dmg$/.test(n)) return ["mac", /aarch64|arm64/.test(n) ? "Apple Silicon (.dmg)" : /x64|x86_64|intel/.test(n) ? "Intel (.dmg)" : "Disk image (.dmg)", /aarch64|arm64/.test(n) ? 1 : 2];
