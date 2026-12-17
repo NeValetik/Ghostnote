@@ -10,6 +10,7 @@ members = [
     "crates/tauri-app",
     "crates/vst-host",
     "crates/project",
+    "crates/cli",
 ]
 default-members = ["crates/app"]
 
@@ -32,6 +33,7 @@ env_logger = "0.11"
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png"] }
 toml = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
 sha2 = "0.10"
 tempfile = "3"
 ureq = "2"
@@ -44,3 +46,4 @@ plugins-builtin = { path = "crates/plugins-builtin" }
 engine = { path = "crates/engine" }
 vst-host = { path = "crates/vst-host" }
 ghostnote-project = { path = "crates/project" }
+ghostnote-cli = { path = "crates/cli" }

@@ -1,0 +1,27 @@
+[package]
+name = "ghostnote-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The ghostnote command-line tool and its MCP server: render, export, inspect and check Ghostnote projects without opening the app"
+
+[lib]
+name = "ghostnote_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ghostnote"
+path = "src/main.rs"
+
+[dependencies]
+engine.workspace = true
+plugins-builtin.workspace = true
+dspf-host.workspace = true
+vst-host.workspace = true
+ghostnote-project.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
