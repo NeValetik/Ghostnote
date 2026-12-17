@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import type { ExportFormat, PluginDescriptor, Project, Telemetry, WorkspaceView } from "../types";
+import { DEMO_SONGS, type DemoSongId } from "../bridge";
 import { Knob } from "./Knob";
 import { WindowControls } from "./WindowControls";
 
@@ -73,6 +74,8 @@ interface TopMenuBarProps {
   onAddChannel: (pluginId: string) => void;
   onNewProject: () => void;
   onLoadStarter: () => void;
+  /** Browser demo only: load one of the bundled demo songs. */
+  onLoadDemo?: (id: DemoSongId) => void;
   onOpenProject: () => void;
   onSaveProject: () => void;
   /** Opens the export dialog with this format chosen. */
@@ -121,6 +124,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onAddChannel,
   onNewProject,
   onLoadStarter,
+  onLoadDemo,
   onOpenProject,
   onSaveProject,
   onExport,
@@ -267,6 +271,18 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           <>
             <button onClick={run(onNewProject)}>New project</button>
             <button onClick={run(onLoadStarter)}>Load starter beat</button>
+            {onLoadDemo && (
+              <>
+                <div className="menu-sep" />
+                <div className="menu-label">Demo songs</div>
+                {DEMO_SONGS.map((song) => (
+                  <button key={song.id} onClick={run(() => onLoadDemo(song.id))}>
+                    <span>{song.title}</span>
+                    <span className="menu-meta">{song.meta}</span>
+                  </button>
+                ))}
+              </>
+            )}
             <div className="menu-sep" />
             <button onClick={run(onOpenProject)}>
               <span>Open…</span>

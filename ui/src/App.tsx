@@ -967,6 +967,16 @@ export const App: React.FC = () => {
         onAddChannel={handleAddChannel}
         onNewProject={() => void dawBridge.newProject().then(setProject)}
         onLoadStarter={() => void dawBridge.loadStarterProject().then(setProject)}
+        onLoadDemo={
+          isTauri
+            ? undefined
+            : (id) =>
+                void dawBridge.loadDemoSong(id).then((proj) => {
+                  setProject(proj);
+                  setSelectedChannelId(proj.channels[0]?.id ?? 1);
+                  setHintText(`Loaded demo: ${proj.name}`);
+                })
+        }
         onOpenProject={() =>
           void dawBridge.openProjectDialog().then((proj) => {
             if (proj) {

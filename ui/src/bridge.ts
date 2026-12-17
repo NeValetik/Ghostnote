@@ -218,6 +218,21 @@ interface VoiceOpts {
   length?: number;
 }
 
+let guitarClip: Float32Array<ArrayBuffer> | null = null;
+/** Soft-clipping transfer curve shared by every guitar voice. */
+function guitarCurve(): Float32Array<ArrayBuffer> {
+  if (!guitarClip) {
+    const n = 1024;
+    const c = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = (i / (n - 1)) * 2 - 1;
+      c[i] = Math.tanh(3.2 * x) / Math.tanh(3.2);
+    }
+    guitarClip = c;
+  }
+  return guitarClip;
+}
+
 const voiceBuses = new WeakMap<BaseAudioContext, AudioNode>();
 /** One soft limiter per context so dense patterns don't clip. */
 function voiceBus(ctx: BaseAudioContext): AudioNode {
@@ -265,6 +280,39 @@ function playSynthVoice(ctx: BaseAudioContext, kindOrName: string, midi: number,
     osc.start(now);
     osc.stop(now + 0.3);
     return 0.3;
+  }
+
+  if (lower.includes("crash")) {
+    const dur = 1.2;
+    const noise = noiseBurst(ctx, dur, 0.38);
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = Math.min(5200, ctx.sampleRate * 0.45);
+    const g = ctx.createGain();
+    g.gain.value = 0.34;
+    noise.connect(hp).connect(g).connect(out);
+    noise.start(now);
+    return dur;
+  }
+
+  if (lower.includes("tom")) {
+    const f = 440 * Math.pow(2, (midi - 69) / 12);
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(f * 1.9, now);
+    osc.frequency.exponentialRampToValueAtTime(f, now + 0.09);
+    g.gain.setValueAtTime(0.7, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.36);
+    const click = noiseBurst(ctx, 0.02, 0.3);
+    const cg = ctx.createGain();
+    cg.gain.value = 0.18;
+    click.connect(cg).connect(out);
+    click.start(now);
+    return 0.36;
   }
 
   if (lower.includes("rim") || lower.includes("perc")) {
@@ -321,6 +369,49 @@ function playSynthVoice(ctx: BaseAudioContext, kindOrName: string, midi: number,
   const filter = ctx.createBiquadFilter();
   filter.type = "lowpass";
   const g = ctx.createGain();
+
+  if (lower.includes("guitar") && !lower.includes("bass")) {
+    // Distorted electric guitar: detuned saws -> tone filter -> tanh clipper -> cabinet roll-off.
+    const isLead = lower.includes("lead");
+    const muted = hold < 0.2; // short notes are palm-muted
+    filter.frequency.value = muted ? 1000 : isLead ? 4200 : 3200;
+    filter.Q.value = 0.7;
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = guitarCurve();
+    shaper.oversample = "2x";
+    const drive = ctx.createGain();
+    drive.gain.value = isLead ? 3.2 : 4.5;
+    const cab = ctx.createBiquadFilter();
+    cab.type = "lowpass";
+    cab.frequency.value = 4800;
+    const end = now + hold;
+    const level = isLead ? 0.11 : 0.085;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(level, now + 0.004);
+    g.gain.setValueAtTime(level * (muted ? 0.8 : 1), Math.max(now + 0.006, end - 0.01));
+    g.gain.exponentialRampToValueAtTime(0.0001, end + (muted ? 0.03 : 0.12));
+    for (const det of [-7, 7]) {
+      const osc = ctx.createOscillator();
+      osc.type = "sawtooth";
+      osc.frequency.value = freq;
+      osc.detune.value = det;
+      if (isLead && hold > 0.3) {
+        // slow vibrato on held lead notes
+        const lfo = ctx.createOscillator();
+        const depth = ctx.createGain();
+        lfo.frequency.value = 5.5;
+        depth.gain.value = 14;
+        lfo.connect(depth).connect(osc.detune);
+        lfo.start(now + 0.12);
+        lfo.stop(end + 0.2);
+      }
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(end + 0.2);
+    }
+    filter.connect(drive).connect(shaper).connect(cab).connect(g).connect(out);
+    return hold + 0.15;
+  }
 
   if (lower.includes("pad")) {
     // Slow, detuned saws for chords.
@@ -961,6 +1052,246 @@ function buildDemoSong(): { patterns: Pattern[]; arrangement: ArrangementClip[];
   ];
   return { patterns, arrangement, nextNoteId: nid };
 }
+
+
+// ---------------------------------------------------------------------------
+// Demo song 2: "Haunted Highway", E-minor/G-major rock at 140 BPM.
+// Two rhythm guitars (double-tracked), bass, lead guitar and a full kit with crash and toms.
+// ---------------------------------------------------------------------------
+function buildRockSong(): { patterns: Pattern[]; arrangement: ArrangementClip[]; nextNoteId: number } {
+  let nid = 1;
+  type NoteSpec = [pitch: number, start: number, dur: number, vel: number];
+  const notes = (specs: NoteSpec[]) =>
+    specs.map(([pitch, start_step, duration_steps, velocity]) => ({
+      id: nid++,
+      pitch,
+      start_step,
+      duration_steps,
+      velocity,
+    }));
+  const track = (channel_id: number, steps: ReturnType<typeof makeSteps>, n: NoteSpec[] = []) => ({
+    channel_id,
+    steps,
+    notes: notes(n),
+  });
+  const none = (len = 16) => makeSteps([], undefined, len);
+  const steps32 = (idx: number[], vel?: Record<number, number>) => makeSteps(idx, vel, 32);
+  const evens = (from: number, to: number) => {
+    const out: number[] = [];
+    for (let i = from; i <= to; i += 2) out.push(i);
+    return out;
+  };
+  const accents = (idx: number[], strong: number, soft: number) =>
+    Object.fromEntries(idx.map((i) => [i, i % 4 === 0 ? strong : soft]));
+
+  // Power chords (root, fifth, octave) and bass roots.
+  const Em = [52, 59, 64];
+  const C = [48, 55, 60];
+  const G = [55, 62, 67];
+  const D = [50, 57, 62];
+  const root = { Em: 40, C: 36, G: 43, D: 38 };
+
+  // Palm-muted syncopated chug (one bar) and open strum (one bar) for a chord.
+  const chugSteps = [0, 2, 3, 6, 8, 10, 11, 14];
+  const chug = (chord: number[], off: number): NoteSpec[] =>
+    chugSteps.flatMap((st) =>
+      chord.map((p) => [p, off + st, 0.6, st % 8 === 0 ? 0.95 : st % 8 === 3 ? 0.6 : 0.74] as NoteSpec)
+    );
+  const strumHits: [number, number, number][] = [
+    [0, 3.5, 0.92], [4, 1.5, 0.7], [6, 1.5, 0.7], [8, 3.5, 0.92], [12, 1.5, 0.7], [14, 1.7, 0.76],
+  ];
+  const strum = (chord: number[], off: number): NoteSpec[] =>
+    strumHits.flatMap(([st, dur, vel]) => chord.map((p) => [p, off + st, dur, vel] as NoteSpec));
+  const bassLine = (r: number, off: number): NoteSpec[] => [
+    ...evens(0, 14).map((st) => [r, off + st, 1.4, st % 8 === 0 ? 0.96 : 0.82] as NoteSpec),
+    [r + 12, off + 11, 0.5, 0.58],
+  ];
+
+  const chugA = [...chug(Em, 0), ...chug(C, 16)];
+  const strumA = [...strum(Em, 0), ...strum(C, 16)];
+  const strumB = [...strum(G, 0), ...strum(D, 16)];
+  const bassA = [...bassLine(root.Em, 0), ...bassLine(root.C, 16)];
+  const bassB = [...bassLine(root.G, 0), ...bassLine(root.D, 16)];
+
+  const hook1: NoteSpec[] = [
+    [74, 0, 2, 0.85], [71, 2, 1.5, 0.75], [74, 4, 2, 0.85], [79, 8, 4, 0.92],
+    [78, 16, 2, 0.85], [74, 18, 1.5, 0.75], [78, 20, 2, 0.85], [81, 24, 6, 0.92],
+  ];
+  const hook2: NoteSpec[] = [
+    [76, 0, 2, 0.85], [71, 2, 1.5, 0.75], [76, 4, 2, 0.85], [79, 8, 2, 0.9], [76, 10, 2, 0.8],
+    [72, 16, 2, 0.85], [76, 18, 1.5, 0.75], [79, 20, 2, 0.85], [76, 24, 6, 0.92],
+  ];
+  const solo1: NoteSpec[] = [
+    [76, 0, 1, 0.8], [79, 1, 1, 0.8], [81, 2, 2, 0.9], [79, 4, 1, 0.8], [76, 5, 1, 0.8], [74, 6, 2, 0.85], [76, 8, 5, 0.95],
+    [72, 16, 1, 0.8], [76, 17, 1, 0.8], [79, 18, 2, 0.9], [76, 20, 1, 0.8], [72, 21, 1, 0.8], [71, 22, 2, 0.85], [72, 24, 6, 0.95],
+  ];
+  const solo2: NoteSpec[] = [
+    [83, 0, 2, 0.9], [81, 2, 1, 0.8], [79, 3, 1, 0.8], [76, 4, 2, 0.85], [79, 6, 2, 0.85], [81, 8, 6, 0.95],
+    [79, 16, 2, 0.9], [76, 18, 1, 0.8], [74, 19, 1, 0.8], [72, 20, 2, 0.85], [76, 22, 2, 0.85], [79, 24, 7, 0.95],
+  ];
+  const fillToms: NoteSpec[] = [
+    [50, 26, 1, 0.85], [50, 27, 1, 0.8], [47, 28, 1, 0.9], [47, 29, 1, 0.85], [43, 30, 1, 0.95], [43, 31, 1, 0.95],
+  ];
+
+  // Drum kit: 1 kick, 2 snare, 3 hi-hat, 4 crash, 5 toms. Two-bar patterns.
+  const hats = evens(0, 30);
+  const drumsVerse = () => [
+    track(1, steps32([0, 8, 10, 16, 24, 26])),
+    track(2, steps32([4, 12, 20, 28], { 4: 0.9, 12: 0.9, 20: 0.9, 28: 0.95 })),
+    track(3, steps32(hats, accents(hats, 0.85, 0.55))),
+  ];
+  const drumsChorus = () => [
+    track(1, steps32([0, 2, 8, 10, 16, 18, 24, 26])),
+    track(2, steps32([4, 12, 20, 28], { 4: 1, 12: 1, 20: 1, 28: 1 })),
+    track(3, steps32(hats, accents(hats, 0.95, 0.7))),
+    track(4, steps32([0, 16], { 0: 0.9, 16: 0.6 })),
+  ];
+  const drumsFill = () => [
+    track(1, steps32([0, 8, 10, 16, 30])),
+    track(2, steps32([4, 12, 20, 22, 24, 25], { 4: 0.9, 12: 0.9, 20: 0.85, 22: 0.9, 24: 0.95, 25: 1 })),
+    track(3, steps32(evens(0, 14), accents(evens(0, 14), 0.85, 0.55))),
+    track(5, none(32), fillToms),
+  ];
+  const drumsHalf = () => [
+    track(1, steps32([0, 16])),
+    track(2, steps32([8, 24], { 8: 0.9, 24: 0.9 })),
+    track(3, steps32([0, 4, 8, 12, 16, 20, 24, 28], { 0: 0.7, 4: 0.5, 8: 0.7, 12: 0.5, 16: 0.7, 20: 0.5, 24: 0.7, 28: 0.5 })),
+  ];
+
+  // Pattern 1: one bar of everything, for instant pattern-mode playback.
+  const bar1 = (specs: NoteSpec[]) => specs.filter(([, start]) => start < 16);
+  const mainLoop: Pattern = {
+    name: "Main Loop",
+    num_steps: 16,
+    tracks: [
+      track(1, makeSteps([0, 8, 10])),
+      track(2, makeSteps([4, 12], { 4: 0.95, 12: 0.95 })),
+      track(3, makeSteps(evens(0, 14), accents(evens(0, 14), 0.9, 0.6))),
+      track(4, makeSteps([0], { 0: 0.8 })),
+      track(6, none(), bar1(chug(Em, 0))),
+      track(7, none(), bar1(chug(Em, 0))),
+      track(8, none(), bar1(bassLine(root.Em, 0))),
+      track(9, none(), bar1(hook2)),
+    ],
+  };
+
+  const patterns: Pattern[] = [
+    mainLoop,
+    { name: "Drums Verse", num_steps: 32, tracks: drumsVerse() },
+    { name: "Drums Chorus", num_steps: 32, tracks: drumsChorus() },
+    { name: "Drums Fill", num_steps: 32, tracks: drumsFill() },
+    { name: "Drums Half", num_steps: 32, tracks: drumsHalf() },
+    { name: "Chug Em-C", num_steps: 32, tracks: [track(6, none(32), chugA), track(7, none(32), chugA)] },
+    { name: "Strum Em-C", num_steps: 32, tracks: [track(6, none(32), strumA), track(7, none(32), strumA)] },
+    { name: "Strum G-D", num_steps: 32, tracks: [track(6, none(32), strumB), track(7, none(32), strumB)] },
+    { name: "Bass Em-C", num_steps: 32, tracks: [track(8, none(32), bassA)] },
+    { name: "Bass G-D", num_steps: 32, tracks: [track(8, none(32), bassB)] },
+    { name: "Hook G-D", num_steps: 32, tracks: [track(9, none(32), hook1)] },
+    { name: "Hook Em-C", num_steps: 32, tracks: [track(9, none(32), hook2)] },
+    { name: "Solo 1", num_steps: 32, tracks: [track(9, none(32), solo1)] },
+    { name: "Solo 2", num_steps: 32, tracks: [track(9, none(32), solo2)] },
+  ];
+  const [, DV, DC, DF, DH, CH, SA, SB, BA, BB, H1, H2, S1, S2] = patterns.map((_, i) => i);
+
+  // Arrangement, 44 bars. Tracks: 0 drums, 1 bass, 2 rhythm guitars, 3 lead.
+  let cid = 1;
+  const clip = (t: number, bar: number, pattern: number, len: number): ArrangementClip => ({
+    id: cid++,
+    track: t,
+    bar,
+    pattern,
+    length_bars: len,
+    muted: false,
+  });
+  const chorus = (at: number, lead: boolean): ArrangementClip[] => [
+    clip(1, at, BB, 2), clip(1, at + 2, BA, 2), clip(1, at + 4, BB, 2), clip(1, at + 6, BA, 2),
+    clip(2, at, SB, 2), clip(2, at + 2, SA, 2), clip(2, at + 4, SB, 2), clip(2, at + 6, SA, 2),
+    ...(lead
+      ? [clip(3, at, H1, 2), clip(3, at + 2, H2, 2), clip(3, at + 4, H1, 2), clip(3, at + 6, H2, 2)]
+      : [clip(3, at + 4, H1, 2), clip(3, at + 6, H2, 2)]),
+  ];
+  const arrangement: ArrangementClip[] = [
+    // Intro: lone riff, drums in at bar 3
+    clip(2, 0, CH, 4),
+    clip(0, 2, DH, 2),
+    // Verse 1
+    clip(0, 4, DV, 6), clip(0, 10, DF, 2), clip(1, 4, BA, 8), clip(2, 4, CH, 8),
+    // Chorus 1 (lead joins for the second half)
+    clip(0, 12, DC, 8), ...chorus(12, false),
+    // Verse 2
+    clip(0, 20, DV, 6), clip(0, 26, DF, 2), clip(1, 20, BA, 8), clip(2, 20, CH, 8),
+    // Solo
+    clip(0, 28, DC, 8), clip(1, 28, BA, 8), clip(2, 28, SA, 8),
+    clip(3, 28, S1, 2), clip(3, 30, S2, 2), clip(3, 32, S1, 2), clip(3, 34, S2, 2),
+    // Final chorus and a closing fill
+    clip(0, 36, DC, 6), clip(0, 42, DF, 2), ...chorus(36, true),
+  ];
+  return { patterns, arrangement, nextNoteId: nid };
+}
+
+function makeRockMockProject(): Project {
+  const song = buildRockSong();
+  const sub = (
+    id: number,
+    name: string,
+    color: [number, number, number],
+    volume: number,
+    pan: number,
+    params: [number, number][]
+  ) => ({
+    id,
+    name,
+    plugin_id: "org.depeche.sub-synth",
+    color,
+    volume,
+    pan,
+    muted: false,
+    solo: false,
+    mixer_track: null,
+    param_values: params,
+  });
+  const drum = (
+    id: number,
+    name: string,
+    plugin_id: string,
+    color: [number, number, number],
+    volume: number,
+    pan: number,
+    params: [number, number][]
+  ) => ({ id, name, plugin_id, color, volume, pan, muted: false, solo: false, mixer_track: null, param_values: params });
+  return normalizeMockProject({
+    name: "Haunted Highway",
+    bpm: 140,
+    swing: 0,
+    master_volume: 0.85,
+    metronome: false,
+    active_pattern: 0,
+    next_channel_id: 10,
+    next_note_id: song.nextNoteId,
+    mixer: [],
+    arrangement: song.arrangement,
+    muted_tracks: [],
+    channels: [
+      drum(1, "Kick", "org.depeche.kick", [198, 93, 71], 0.95, 0, [[0, 52], [1, 150], [2, 300], [3, 35]]),
+      drum(2, "Snare", "org.depeche.snare", [204, 152, 68], 0.9, 0, [[0, 200], [1, 85], [2, 190], [3, 40]]),
+      drum(3, "Hi-Hat", "org.depeche.hihat", [122, 162, 142], 0.6, -0.2, [[0, 60], [1, 60], [2, 40]]),
+      drum(4, "Crash", "org.depeche.hihat", [180, 170, 120], 0.55, 0.3, [[0, 450], [1, 80], [2, 70]]),
+      drum(5, "Toms", "org.depeche.kick", [176, 126, 110], 0.8, 0.1, [[0, 90], [1, 200], [2, 380], [3, 10]]),
+      sub(6, "Rhythm Gtr L", [188, 96, 96], 0.7, -0.55, [[0, 0], [1, 3800], [2, 20], [3, 12], [4, 2], [5, 250], [6, 80], [7, 120]]),
+      sub(7, "Rhythm Gtr R", [188, 120, 96], 0.7, 0.55, [[0, 0], [1, 3800], [2, 20], [3, 12], [4, 2], [5, 250], [6, 80], [7, 120]]),
+      sub(8, "Bass Guitar", [98, 144, 186], 0.85, 0, [[0, 0], [1, 900], [2, 18], [3, 4], [4, 3], [5, 200], [6, 70], [7, 80]]),
+      sub(9, "Lead Guitar", [145, 168, 92], 0.6, 0.15, [[0, 1], [1, 4800], [2, 25], [3, 8], [4, 6], [5, 300], [6, 85], [7, 180]]),
+    ],
+    patterns: song.patterns,
+  });
+}
+
+/** Songs the browser demo can switch between (File > Demo songs). */
+export const DEMO_SONGS = [
+  { id: "midnight", title: "Midnight Ghost", meta: "melodic house · 124 BPM" },
+  { id: "rock", title: "Haunted Highway", meta: "rock · 140 BPM" },
+] as const;
+export type DemoSongId = (typeof DEMO_SONGS)[number]["id"];
 
 let mockProject = makeStarterMockProject();
 let mockPlaying = false;
@@ -1670,6 +2001,15 @@ export const dawBridge = {
     mockProject = makeStarterMockProject();
     mockProject.name = "New Project";
     mockProject.patterns.forEach((p) => p.tracks.forEach((t) => { t.steps.forEach((s) => (s.active = false)); t.notes = []; }));
+    return structuredClone(mockProject);
+  },
+
+  /** Browser demo only: swap in one of the bundled songs. */
+  async loadDemoSong(id: DemoSongId): Promise<Project> {
+    mockProject = id === "rock" ? makeRockMockProject() : makeStarterMockProject();
+    mockPlaying = false;
+    mockPlayhead = 0;
+    mockLastStep = -1;
     return structuredClone(mockProject);
   },
 
