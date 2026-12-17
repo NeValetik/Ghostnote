@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{ProjectError, Result, io_at};
 use crate::files::*;
 use crate::ignore;
+use crate::registry;
 
 /// What a save did.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -279,8 +280,12 @@ fn plugin_requirements(
     (out, external)
 }
 
-/// Keeps resolved entries that are still in use, and adds a `manual` entry for any new third-party plugin.
+/// Keeps resolved entries that are still in use. A new third-party plugin gets a `registry` entry
+/// when the bundled registry knows it (the registry pins the download and its hash), and a
+/// `manual` entry otherwise.
 fn build_lockfile(dir: &Path, used: &BTreeSet<String>) -> Lockfile {
+    let known = registry::bundled();
+    let platform = registry::current_platform();
     let previous = read_lockfile(dir).unwrap_or_default();
     let mut by_id: BTreeMap<String, LockedPlugin> = previous
         .plugins
@@ -289,15 +294,38 @@ fn build_lockfile(dir: &Path, used: &BTreeSet<String>) -> Lockfile {
         .map(|p| (p.id.clone(), p))
         .collect();
     for id in used {
-        by_id.entry(id.clone()).or_insert_with(|| LockedPlugin {
-            id: id.clone(),
-            name: None,
-            version: None,
-            source: "manual".into(),
-            url: None,
-            sha256: None,
-            platforms: Vec::new(),
-        });
+        let platforms = registry::platforms_of(&known, id);
+        let build = registry::find(&known, id, &platform).or_else(|| known.iter().find(|p| &p.id() == id));
+        let fresh = || match build {
+            Some(b) => LockedPlugin {
+                id: id.clone(),
+                name: Some(b.name.clone()),
+                version: Some(b.version.clone()),
+                source: "registry".into(),
+                url: None,
+                sha256: None,
+                platforms: platforms.clone(),
+                extract: None,
+            },
+            None => LockedPlugin {
+                id: id.clone(),
+                name: None,
+                version: None,
+                source: "manual".into(),
+                url: None,
+                sha256: None,
+                platforms: Vec::new(),
+                extract: None,
+            },
+        };
+        match by_id.get_mut(id) {
+            // The automatic "manual" entry becomes a registry one once the registry learns the plugin.
+            Some(entry) if entry.source == "manual" && entry.url.is_none() && build.is_some() => *entry = fresh(),
+            Some(_) => {}
+            None => {
+                by_id.insert(id.clone(), fresh());
+            }
+        }
     }
     Lockfile { plugins: by_id.into_values().collect() }
 }

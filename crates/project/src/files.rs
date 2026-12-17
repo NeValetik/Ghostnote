@@ -85,6 +85,10 @@ pub struct LockedPlugin {
     pub sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<String>,
+    /// For `source = "url"`: the plugin's path inside the downloaded archive (a file or a
+    /// `.vst3` folder). Without it the download is taken to be the plugin file itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extract: Option<String>,
 }
 
 /* ---------------------------------------------------------------- channels */

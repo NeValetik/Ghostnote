@@ -195,9 +195,33 @@ fn third_party_plugins_are_recorded_in_manifest_and_lock() {
     let manifest = fs::read_to_string(dir.path().join(MANIFEST)).unwrap();
     assert!(manifest.contains("[plugins.\"ext.vst3.dexed\"]") && manifest.contains("kind = \"vst3\""), "{manifest}");
     let lock = fs::read_to_string(dir.path().join("ghostnote.lock")).unwrap();
-    assert!(lock.contains("[[plugin]]") && lock.contains("id = \"ext.vst3.dexed\"") && lock.contains("source = \"manual\""), "{lock}");
+    assert!(lock.contains("[[plugin]]") && lock.contains("id = \"ext.vst3.dexed\"") && lock.contains("source = \"registry\""), "{lock}");
+    assert!(lock.contains("version = \"1.1.1\"") && lock.contains("win32-x64"), "{lock}");
     // Built-in plugins need no lock entry.
     assert!(!lock.contains("org.depeche"), "{lock}");
+}
+
+#[test]
+fn a_plugin_the_registry_does_not_know_is_marked_manual() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = rich_project();
+    p.mixer[2].effects[1].as_mut().unwrap().plugin_id = "ext.vst3.some-paid-synth".into();
+    save(&mut p, dir.path()).unwrap();
+    let lock = fs::read_to_string(dir.path().join("ghostnote.lock")).unwrap();
+    assert!(lock.contains("some-paid-synth") && lock.contains("source = \"manual\""), "{lock}");
+    assert!(!lock.contains("registry"), "{lock}");
+}
+
+#[test]
+fn an_old_manual_entry_is_upgraded_when_the_registry_knows_the_plugin() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = rich_project();
+    save(&mut p, dir.path()).unwrap();
+    let lock_path = dir.path().join("ghostnote.lock");
+    fs::write(&lock_path, "[[plugin]]\nid = \"ext.vst3.dexed\"\nsource = \"manual\"\n").unwrap();
+    save(&mut p, dir.path()).unwrap();
+    let lock = fs::read_to_string(&lock_path).unwrap();
+    assert!(lock.contains("source = \"registry\"") && !lock.contains("manual"), "{lock}");
 }
 
 #[test]
