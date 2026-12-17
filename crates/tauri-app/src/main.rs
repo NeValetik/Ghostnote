@@ -94,6 +94,10 @@ pub struct TelemetryDto {
     pub insert_peaks: Vec<f32>,
     /// Log-spaced 20 Hz..20 kHz FFT spectrum magnitudes (`0..=1`, -72..0 dB).
     pub spectrum: Vec<f32>,
+    /// Master loudness in LUFS (momentary, short-term, integrated); -120 when silent.
+    pub lufs_momentary: f32,
+    pub lufs_short_term: f32,
+    pub lufs_integrated: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -753,6 +757,7 @@ fn snapshot_telemetry(
     telemetry.read_scope(&mut scope_arr);
     let mut spectrum_arr = [0.0_f32; SPECTRUM_BINS];
     telemetry.read_spectrum(&mut spectrum_arr);
+    let (lufs_momentary, lufs_short_term, lufs_integrated) = telemetry.loudness();
 
     let ch_peaks = if let Ok(ids) = channel_ids.lock() {
         ids.iter()
@@ -774,7 +779,16 @@ fn snapshot_telemetry(
         channel_peaks: ch_peaks,
         insert_peaks: (1..=MIXER_INSERTS).map(|t| telemetry.insert_peak(t)).collect(),
         spectrum: spectrum_arr.to_vec(),
+        lufs_momentary,
+        lufs_short_term,
+        lufs_integrated,
     }
+}
+
+/// Starts the integrated loudness measurement over.
+#[tauri::command]
+fn reset_loudness(state: State<AppState>) {
+    state.telemetry.reset_loudness();
 }
 
 #[tauri::command]
@@ -2600,6 +2614,7 @@ fn main() {
             gitnative::git_restore_version,
             get_telemetry,
             set_spectrum_bus,
+            reset_loudness,
             set_playing,
             stop_playback,
             set_bpm,

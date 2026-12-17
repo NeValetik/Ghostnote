@@ -9,6 +9,7 @@ use dspf_api::{DspfEvent, DspfHostInfo};
 use dspf_host::PluginInstance;
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::loudness::{LUFS_FLOOR, LoudnessMeter};
 use crate::render::SongSchedule;
 use crate::model::{AutomationTarget, MixerInsert, Pattern, FX_SLOTS, MIXER_INSERTS};
 
@@ -36,6 +37,9 @@ pub struct AudioTelemetry {
     spectrum_bins: [AtomicU32; SPECTRUM_BINS],
     /// Bus tapped by the spectrum analyzer (`0` = Master, `1..=16` = Insert).
     spectrum_bus: AtomicU32,
+    /// Master loudness in LUFS: momentary (400 ms), short-term (3 s) and integrated.
+    loudness_bits: [AtomicU32; 3],
+    loudness_reset: AtomicBool,
 }
 
 impl AudioTelemetry {
@@ -54,7 +58,20 @@ impl AudioTelemetry {
             insert_peaks: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             spectrum_bins: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             spectrum_bus: AtomicU32::new(0),
+            loudness_bits: std::array::from_fn(|_| AtomicU32::new(LUFS_FLOOR.to_bits())),
+            loudness_reset: AtomicBool::new(false),
         }
+    }
+
+    /// Master loudness: `(momentary, short_term, integrated)` in LUFS, [`LUFS_FLOOR`] when silent.
+    pub fn loudness(&self) -> (f32, f32, f32) {
+        let get = |i: usize| f32::from_bits(self.loudness_bits[i].load(Ordering::Relaxed));
+        (get(0), get(1), get(2))
+    }
+
+    /// Starts the integrated measurement over (picked up by the audio thread).
+    pub fn reset_loudness(&self) {
+        self.loudness_reset.store(true, Ordering::Relaxed);
     }
 
     pub fn playhead_step(&self) -> f32 {
@@ -295,6 +312,7 @@ struct AudioState {
     fft_re: [f32; FFT_SIZE],
     fft_im: [f32; FFT_SIZE],
     fft_smooth: [f32; SPECTRUM_BINS],
+    loudness: LoudnessMeter,
 }
 
 impl AudioState {
@@ -923,6 +941,9 @@ impl AudioState {
         // Mix metronome + master gain + soft clip + peak & scope telemetry
         let mut peak_l = 0.0_f32;
         let mut peak_r = 0.0_f32;
+        if self.telemetry.loudness_reset.swap(false, Ordering::Relaxed) {
+            self.loudness.reset();
+        }
         let mut cursor = self.telemetry.scope_cursor.load(Ordering::Relaxed) as usize;
         // Downsample by 8x so 128 points show ~23ms (~1-2 low-bass cycles) clearly
         for i in 0..frames {
@@ -931,6 +952,7 @@ impl AudioState {
             let r = soft_limit((self.mix_right[i] + click) * self.master_volume);
             self.mix_left[i] = l;
             self.mix_right[i] = r;
+            self.loudness.process(l, r);
             peak_l = peak_l.max(l.abs());
             peak_r = peak_r.max(r.abs());
 
@@ -944,6 +966,14 @@ impl AudioState {
         self.telemetry
             .scope_cursor
             .store(cursor as u32, Ordering::Relaxed);
+        for (slot, value) in self
+            .telemetry
+            .loudness_bits
+            .iter()
+            .zip([self.loudness.momentary(), self.loudness.short_term(), self.loudness.integrated()])
+        {
+            slot.store(value.to_bits(), Ordering::Relaxed);
+        }
 
         self.telemetry
             .peak_left_bits
@@ -1208,6 +1238,7 @@ impl AudioEngine {
             fft_re: [0.0; FFT_SIZE],
             fft_im: [0.0; FFT_SIZE],
             fft_smooth: [0.0; SPECTRUM_BINS],
+            loudness: LoudnessMeter::new(sample_rate as f32),
         };
 
         let mut engine = Self {
@@ -1318,6 +1349,7 @@ impl AudioEngine {
             return;
         }
         st.sample_rate = sample_rate as f32;
+        st.loudness = LoudnessMeter::new(sample_rate as f32);
         for ch in &mut st.channels {
             ch.plugin.reset(sample_rate as f32);
         }
