@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useOsFileDrop, fileName } from "../osDrop";
 import { AutomationClipBox, AutomationEditor, AutomationPicker } from "./AutomationLayer";
-import { newAutomationClip, targetLabel } from "../automation";
+import { targetLabel } from "../automation";
 import {
   Play,
   Pause,
@@ -52,6 +52,11 @@ interface PlaylistViewProps {
   automation?: AutomationClip[];
   plugins?: PluginDescriptor[];
   onAutomationChange?: (clips: AutomationClip[]) => void;
+  /** The curve being edited (owned by the app so right-click menus elsewhere can open it). */
+  editingAutomationId?: number | null;
+  onEditAutomation?: (id: number | null) => void;
+  /** Add a clip for a target at the first free spot; also used by the right-click menus. */
+  onCreateAutomation?: (target: AutomationTarget) => void;
 }
 
 const toUi = (c: ArrangementClip): PlaylistClip => ({
@@ -139,6 +144,9 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   automation = [],
   plugins = [],
   onAutomationChange,
+  editingAutomationId,
+  onEditAutomation,
+  onCreateAutomation,
 }) => {
   const [clips, setClips] = useState<PlaylistClip[]>(() => project.arrangement.map(toUi));
   const [mutedTracks, setMutedTracks] = useState<Set<number>>(() => new Set(project.muted_tracks));
@@ -302,31 +310,18 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   // Automation clips: pick a target, then move, resize and edit the curve.
   const [pickerOpen, setPickerOpen] = useState(false);
   const autoBtnRef = useRef<HTMLButtonElement>(null);
-  const [editingAuto, setEditingAuto] = useState<number | null>(null);
+  const editingAuto = editingAutomationId ?? null;
+  const setEditingAuto = (update: number | null | ((cur: number | null) => number | null)) =>
+    onEditAutomation?.(typeof update === "function" ? update(editingAuto) : update);
   const autoLabel = (c: AutomationClip) => targetLabel(c.target, project, plugins);
   const changeAuto = (next: AutomationClip) => onAutomationChange?.(automation.map((c) => (c.id === next.id ? next : c)));
   const removeAuto = (id: number) => {
     onAutomationChange?.(automation.filter((c) => c.id !== id));
     setEditingAuto((cur) => (cur === id ? null : cur));
   };
-  const isFree = (track: number, bar: number, len: number) =>
-    !clipsRef.current.some((c) => c.track === track && c.bar < bar + len && bar < c.bar + c.lengthBars) &&
-    !automation.some((c) => c.track === track && c.bar < bar + len && bar < c.bar + c.length_bars);
   const createAuto = (target: AutomationTarget) => {
     setPickerOpen(false);
-    const here = Math.max(0, Math.min(TOTAL_BARS - 4, Math.floor(telemetryRef.current.playhead_step / 16)));
-    const starts = [here, ...Array.from({ length: TOTAL_BARS / 4 }, (_, i) => i * 4)];
-    for (const bar of starts) {
-      for (let track = 0; track < TOTAL_TRACKS; track++) {
-        if (!isFree(track, bar, 4)) continue;
-        const clip = newAutomationClip(project, plugins, target, track, bar);
-        onAutomationChange?.([...automation, clip]);
-        setEditingAuto(clip.id);
-        onSetHint(`Automating ${targetLabel(target, project, plugins)}: edit the curve below`);
-        return;
-      }
-    }
-    onSetHint("No free space for an automation clip: make room on the playlist first");
+    onCreateAutomation?.(target);
   };
   const editingClip = automation.find((c) => c.id === editingAuto) ?? null;
 

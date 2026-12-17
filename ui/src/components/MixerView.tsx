@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { GripVertical, X, Sliders, ExternalLink } from "lucide-react";
 import { DEPECHE_EQ_ID, FX_SLOTS, MIXER_INSERTS } from "../types";
-import type { Channel, EffectSlot, MixerInsert, PluginDescriptor, Telemetry } from "../types";
+import type { AutomationTarget, Channel, EffectSlot, MixerInsert, PluginDescriptor, Telemetry } from "../types";
+import { useAutomationMenu } from "../automationMenu";
 import { Fader } from "./Fader";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
 import { usePaneFocus } from "../paneFocus";
@@ -74,6 +75,9 @@ interface StripProps {
   onToggleMute?: () => void;
   onToggleSolo?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
+  /** What right-click "Create automation clip" on the fader and pan knob moves. */
+  volumeTarget?: AutomationTarget;
+  panTarget?: AutomationTarget;
   onSetHint: (text: string) => void;
 }
 
@@ -96,8 +100,12 @@ const ChannelStrip: React.FC<StripProps> = ({
   onToggleMute,
   onToggleSolo,
   onContextMenu,
+  volumeTarget,
+  panTarget,
   onSetHint,
-}) => (
+}) => {
+  const menu = useAutomationMenu();
+  return (
   <div
     className={`mixer-strip ${master ? "master-strip" : ""} ${selected ? "selected" : ""} ${
       empty ? "empty-insert" : ""
@@ -119,6 +127,7 @@ const ChannelStrip: React.FC<StripProps> = ({
         size={24}
         bipolar
         accent={KNOB_NEUTRAL}
+        automation={panTarget}
         onChange={onPan}
         onHint={(h) => onSetHint(h || (empty ? "" : `${name} pan`))}
       />
@@ -153,7 +162,7 @@ const ChannelStrip: React.FC<StripProps> = ({
       )}
     </div>
 
-    <div className="strip-fader-area">
+    <div className="strip-fader-area" onContextMenu={volumeTarget ? (e) => menu.open(e, volumeTarget) : undefined}>
       <div className="strip-scale">
         {DB_MARKS.map((m) => (
           <span key={m.label} className="strip-tick" style={{ top: markTop(m.gain) }}>
@@ -190,7 +199,8 @@ const ChannelStrip: React.FC<StripProps> = ({
       {name}
     </div>
   </div>
-);
+  );
+};
 
 export const MixerView: React.FC<MixerViewProps> = ({
   channels,
@@ -418,6 +428,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
           onSelect={() => setSelectedMaster(true)}
           onVolume={onMasterVolumeChange}
           onPan={() => {}}
+          volumeTarget={{ kind: "master_volume" }}
           onSetHint={onSetHint}
         />
 
@@ -456,6 +467,8 @@ export const MixerView: React.FC<MixerViewProps> = ({
                 }}
                 onVolume={(volume) => set({ volume })}
                 onPan={(pan) => set({ pan })}
+                volumeTarget={{ kind: "insert_volume", insert: track }}
+                panTarget={{ kind: "insert_pan", insert: track }}
                 onToggleMute={() => set({ muted: !ins.muted })}
                 onToggleSolo={() => set({ solo: !ins.solo })}
                 onSetHint={onSetHint}
@@ -603,6 +616,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
                         max={p.max}
                         defaultValue={p.default_value}
                         size={22}
+                        automation={{ kind: "fx_param", bus: editingSlot.bus, slot: editingSlot.slot, param: p.id }}
                         bipolar={p.min < 0 && p.max > 0}
                         onChange={(v) => onSetFxParam(editingSlot.bus, editingSlot.slot, p.id, v)}
                         onHint={(h) =>

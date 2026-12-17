@@ -1,4 +1,6 @@
 import React, { useRef } from "react";
+import type { AutomationTarget } from "../types";
+import { useAutomationMenu } from "../automationMenu";
 
 interface KnobProps {
   value: number;
@@ -13,6 +15,8 @@ interface KnobProps {
   valueText?: string;
   onChange: (value: number) => void;
   onHint?: (text: string) => void;
+  /** What right-click "Create automation clip" will move. */
+  automation?: AutomationTarget;
 }
 
 /** Neutral arc color for secondary knobs (pan, swing). */
@@ -33,7 +37,9 @@ export const Knob: React.FC<KnobProps> = ({
   valueText,
   onChange,
   onHint,
+  automation,
 }) => {
+  const menu = useAutomationMenu();
   const dragRef = useRef<{ startY: number; startVal: number } | null>(null);
   const norm = Math.min(1, Math.max(0, (value - min) / Math.max(1e-6, max - min)));
 
@@ -69,6 +75,7 @@ export const Knob: React.FC<KnobProps> = ({
   return (
     <div
       className="knob-wrap"
+      onContextMenu={automation ? (e) => menu.open(e, automation) : undefined}
       onMouseEnter={() => onHint?.(label ? `${label}: ${valueText ?? value.toFixed(1)}` : "")}
       onMouseLeave={() => onHint?.("")}
     >

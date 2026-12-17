@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dawBridge, isTauri } from "./bridge";
+import { AutomationMenuProvider } from "./automationMenu";
+import { placeAutomationClip, targetLabel } from "./automation";
 import { ChannelRack } from "./components/ChannelRack";
 import { DeviceRack } from "./components/DeviceRack";
 import { MixerView } from "./components/MixerView";
@@ -18,6 +20,7 @@ import { DEPECHE_EQ_ID } from "./types";
 import type {
   ArrangementClip,
   AutomationClip,
+  AutomationTarget,
   Channel,
   ExportFormat,
   BrowserNode,
@@ -88,6 +91,7 @@ export const App: React.FC = () => {
   const [hintText, setHintText] = useState("");
 
   const [view, setView] = useState<WorkspaceView>("studio");
+  const [automationEditId, setAutomationEditId] = useState<number | null>(null);
   const [songMode, setSongMode] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
   // The main pane's tabs: the playlist, and piano rolls (VS Code-style preview / pinned).
@@ -793,6 +797,31 @@ export const App: React.FC = () => {
     void dawBridge.setAutomation(automation).catch((err) => setHintText(String(err)));
   };
 
+  const showPlaylistWindow = () => {
+    setView("studio");
+    editors.showPlaylist();
+    setFocusedPane("playlist");
+  };
+
+  /** Right-click "Create automation clip": a flat clip at the control's value, curve editor open. */
+  const handleCreateAutomation = (target: AutomationTarget) => {
+    if (!project) return;
+    const clip = placeAutomationClip(project, plugins, target, telemetryRef.current.playhead_step / 16);
+    if (!clip) {
+      setHintText("No free space for an automation clip: make room on the playlist first");
+      return;
+    }
+    handleAutomationChange([...(project.automation ?? []), clip]);
+    setAutomationEditId(clip.id);
+    showPlaylistWindow();
+    setHintText(`Automating ${targetLabel(target, project, plugins)}: edit the curve below the playlist`);
+  };
+
+  const handleEditAutomation = (id: number) => {
+    setAutomationEditId(id);
+    showPlaylistWindow();
+  };
+
   /** Ruler click: play the song from there (switching to song mode). */
   const handleSeek = (step: number) => {
     if (!songMode) handleSetSongMode(true);
@@ -949,6 +978,9 @@ export const App: React.FC = () => {
           automation={project.automation}
           plugins={plugins}
           onAutomationChange={handleAutomationChange}
+          editingAutomationId={automationEditId}
+          onEditAutomation={setAutomationEditId}
+          onCreateAutomation={handleCreateAutomation}
         />
       ) : (
         <PianoRoll
@@ -1019,6 +1051,12 @@ export const App: React.FC = () => {
 
   return (
     <PaneFocusContext.Provider value={paneFocus}>
+    <AutomationMenuProvider
+      clips={project.automation ?? []}
+      label={(t) => targetLabel(t, project, plugins)}
+      onCreate={handleCreateAutomation}
+      onEdit={handleEditAutomation}
+    >
     <div className="daw-root">
       {gitMissing && git.check && <GitRequiredDialog check={git.check} onRecheck={async () => void (await gitActions.checkInstalled())} />}
       <TopMenuBar
@@ -1263,6 +1301,7 @@ export const App: React.FC = () => {
         );
       })()}
     </div>
+    </AutomationMenuProvider>
     </PaneFocusContext.Provider>
   );
 };

@@ -98,6 +98,7 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
                   max={p.max}
                   defaultValue={p.default_value}
                   size={34}
+                  automation={{ kind: "channel_param", channel: channel.id, param: p.id }}
                   label={p.name}
                   valueText={formatParam(p.name, val, p.unit)}
                   onChange={(next) => {

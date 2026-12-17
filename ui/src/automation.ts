@@ -171,3 +171,30 @@ export function automatedValue(clips: AutomationClip[] | undefined, target: Auto
   const t = Math.min(1, Math.max(0, (bar - best.bar) / best.length_bars));
   return best.min + (best.max - best.min) * evalPoints(best.points, t);
 }
+
+const TRACKS = 8;
+const BARS = 32;
+
+/**
+ * A new clip at the first free spot on the playlist, starting at `fromBar` and then trying every
+ * four bars from the start. `null` when the playlist has no room left.
+ */
+export function placeAutomationClip(
+  project: Project,
+  plugins: PluginDescriptor[],
+  target: AutomationTarget,
+  fromBar: number,
+  lengthBars = 4,
+): AutomationClip | null {
+  const taken = (track: number, bar: number) =>
+    project.arrangement.some((c) => c.track === track && c.bar < bar + lengthBars && bar < c.bar + c.length_bars) ||
+    (project.automation ?? []).some((c) => c.track === track && c.bar < bar + lengthBars && bar < c.bar + c.length_bars);
+  const first = Math.max(0, Math.min(BARS - lengthBars, Math.floor(fromBar)));
+  const starts = [first, ...Array.from({ length: BARS / lengthBars }, (_, i) => i * lengthBars)];
+  for (const bar of starts) {
+    for (let track = 0; track < TRACKS; track++) {
+      if (!taken(track, bar)) return newAutomationClip(project, plugins, target, track, bar, lengthBars);
+    }
+  }
+  return null;
+}

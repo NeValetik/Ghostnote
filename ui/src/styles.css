@@ -5263,3 +5263,20 @@ textarea:focus-visible {
 .auto-point.active {
   background: #7cc4ee;
 }
+
+.auto-context {
+  min-width: 210px;
+}
+
+.auto-context-title {
+  padding: 4px 9px 6px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 3px;
+  color: var(--text-dim);
+  font-size: 10.5px;
+}
+
+.auto-context .context-item {
+  justify-content: flex-start;
+  gap: 8px;
+}

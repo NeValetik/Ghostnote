@@ -572,6 +572,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             max={1.25}
             defaultValue={0.85}
             size={24}
+            automation={{ kind: "master_volume" }}
             onChange={onMasterVolumeChange}
             onHint={(h) => onSetHint(h || `Master ${Math.round(project.master_volume * 100)}%`)}
           />
