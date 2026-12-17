@@ -15,6 +15,8 @@ use engine::{
     EngineCommand, ExportFormat, FX_SLOTS, MIXER_INSERTS, MixerInsert, Pattern, PianoNote,
     PluginGarbage, Project, RenderChannel, RenderFxSlot, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
 };
+mod gitnative;
+
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
 
@@ -224,6 +226,9 @@ struct DawState {
     exporting: bool,
     /// Set to stop the running export.
     export_cancel: Arc<AtomicBool>,
+    /// The project folder this project is saved in (a Git repository), if it has one.
+    /// `None` for a new project or one opened from a single `.dsp` file.
+    project_dir: Option<PathBuf>,
 }
 
 struct AppState {
@@ -269,6 +274,7 @@ impl DawState {
             sample_cache: HashMap::new(),
             exporting: false,
             export_cancel: Arc::new(AtomicBool::new(false)),
+            project_dir: None,
         };
 
         state.sync_all_channels_to_engine();
@@ -2133,6 +2139,7 @@ fn new_project(state: State<AppState>) -> Result<Project, String> {
         }
     }
     daw.project = proj;
+    daw.project_dir = None;
     daw.engine.send(EngineCommand::Stop);
     daw.engine.send(EngineCommand::SetBpm(daw.project.bpm));
     daw.engine.send(EngineCommand::SetSwing(daw.project.swing));
@@ -2149,6 +2156,7 @@ fn new_project(state: State<AppState>) -> Result<Project, String> {
 fn load_starter_project(state: State<AppState>) -> Result<Project, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
     daw.project = Project::starter();
+    daw.project_dir = None;
     daw.engine.send(EngineCommand::Stop);
     daw.engine.send(EngineCommand::SetBpm(daw.project.bpm));
     daw.engine.send(EngineCommand::SetSwing(daw.project.swing));
@@ -2195,6 +2203,7 @@ fn open_project_dialog(state: State<AppState>) -> Result<Option<Project>, String
 
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
     daw.project = proj;
+    daw.project_dir = None;
     daw.engine.send(EngineCommand::Stop);
     daw.engine.send(EngineCommand::SetBpm(daw.project.bpm));
     daw.engine.send(EngineCommand::SetSwing(daw.project.swing));
@@ -2565,6 +2574,21 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
+            gitnative::git_check,
+            gitnative::open_external_url,
+            gitnative::project_new_folder_dialog,
+            gitnative::project_save_folder_dialog,
+            gitnative::project_open_folder_dialog,
+            gitnative::project_save,
+            gitnative::project_init_git,
+            gitnative::git_state,
+            gitnative::git_stage,
+            gitnative::git_unstage,
+            gitnative::git_discard,
+            gitnative::git_commit,
+            gitnative::git_switch_branch,
+            gitnative::git_create_branch,
+            gitnative::git_restore_version,
             get_telemetry,
             set_spectrum_bus,
             set_playing,

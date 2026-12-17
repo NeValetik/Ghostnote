@@ -14,6 +14,7 @@ dspf-host = { workspace = true }
 plugins-builtin = { workspace = true }
 vst-host = { workspace = true }
 engine = { workspace = true }
+ghostnote-project = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 rfd = { workspace = true }
