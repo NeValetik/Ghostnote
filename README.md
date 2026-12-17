@@ -38,7 +38,7 @@ gaps they leave:
 | Gap in most DAWs | What Ghostnote does about it |
 | --- | --- |
 | Projects are opaque binary blobs, so no diff, no merge | Git-native project folders with small, diffable files ([design](docs/GIT_NATIVE.md)) |
-| A project breaks a year later: "missing plugin", a plugin update that sounds different | Plugins are requested by ID and pinned in a lock file with SHA-256 hashes |
+| A project breaks a year later: "missing plugin", a plugin update that sounds different | Plugins are requested by ID and recorded in a lock file; opening a project lists what is missing and downloads open-source plugins with a checked SHA-256 |
 | Proprietary, hard-to-read project formats | Open, documented, human-readable files, plus the open [DSPF](docs/DSPF_SPEC.md) plugin format |
 | "What if the chorus were half-time?" means copying the project | Versions of a song are Git branches |
 | Limited scripting, no way for tools or agents to drive the app | A scriptable engine; an MCP server is planned |
@@ -103,6 +103,9 @@ effects and the open **DSPF** format.
 - **Ready-made plugins.** `npm run fetch-plugins` downloads open-source ones: Dexed, Surge XT,
   Surge XT Effects, Monique, JC303, String Machine, Airwindows Consolidated and the Dragonfly
   reverbs. Those downloads are Windows x64 builds, and the binaries are never committed.
+- **Missing plugins.** Opening a project that uses plugins you do not have shows a list: open-source
+  ones download with one click (checked against a pinned SHA-256 before anything is unpacked), the
+  rest say what to install yourself. Channels stay in place until the plugin is found.
 - **Platforms.** The plugin's own editor window is only implemented on Windows so far. The VST
   hosting code also covers macOS and Linux, but there you work through the plugin's parameters.
 - **Not supported yet:** AU, CLAP and AAX. The [browser demo](https://timurcravtov.github.io/Ghostnote/preview/)

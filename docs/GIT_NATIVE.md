@@ -96,14 +96,31 @@ sha256 = "9f2c…"
 platforms = ["linux-x86_64", "macos-universal", "windows-x86_64"]
 ```
 
-Commit both files. On a new machine, `ghostnote install` (and opening the project in the app) reads
-the lock file, downloads each plugin for the current platform into `.ghostnote/plugins/`, **checks
-the SHA-256**, and reports anything it could not resolve. Downloads never run code; a mismatching
-hash is an error, not a warning.
+Commit both files. When you open a project, Ghostnote compares the plugins it names with what is
+installed on this computer. Anything missing is listed in a **Missing plugins** window (also under
+File > Project plugins…): open-source plugins can be downloaded with one click, the rest say what to
+install yourself. Downloads go to Ghostnote's `plugins/vst3` and `plugins/vst2` folders, are
+**checked against a pinned SHA-256 before anything is unpacked**, and never run code. A mismatching
+hash is an error, not a warning, and leaves nothing behind. The project keeps working meanwhile:
+channels stay in place and play as soon as their plugin is found.
 
-The existing `npm run fetch-plugins` and
-[`plugins/default-plugins.json`](../plugins/default-plugins.json) already do this for the default
-synths, so the resolver builds on that.
+[`plugins/default-plugins.json`](../plugins/default-plugins.json) is the registry that ships with the
+app (and what `npm run fetch-plugins` reads). A plugin's id is built from its file name, so
+`Dexed.vst3` is `ext.vst3.dexed`. For plugins from that registry the lock file records
+`source = "registry"`, the version and the platforms that have a build; the registry itself pins the
+download address and hash. A plugin you host yourself can be pinned in the lock file:
+
+```toml
+[[plugin]]
+id = "ext.vst3.fm-bell"
+version = "0.3"
+source = "url"
+url = "https://example.com/fm-bell-0.3-win.zip"   # https only
+sha256 = "9f2c…"                                   # required; without it the entry is only a link
+extract = "fm-bell/FMBell.vst3"                    # path inside the zip (a file or a .vst3 folder)
+```
+
+A `source` written in `ghostnote.toml` without a hash is shown as a link to copy, never downloaded.
 
 ### Where plugins come from
 
@@ -158,9 +175,9 @@ Built in stages; each stage is useful on its own.
 1. **Format.** *Implemented.* Folder layout, manifest, lock file, generated `.gitignore` and
    `.gitattributes`, import and export of `.dsp` files (`crates/project`). Saving writes only the
    files that changed and removes the ones that no longer exist.
-2. **Resolver.** *Planned.* `ghostnote install`, the registry, hash checking, a "missing plugins"
-   panel. Until then, `ghostnote.lock` lists the plugins in use and `ext.*` plugins are marked
-   `source = "manual"`.
+2. **Resolver.** *Implemented.* The bundled registry, hash-checked downloads, and the "Missing
+   plugins" window (`crates/project`: `registry`, `resolve`, `install`). Plugins the registry does not
+   know are marked `source = "manual"`. A command-line `ghostnote install` is planned.
 3. **Git basics in the UI.** *Implemented.* `git init` for a project folder, a status indicator,
    staging, **checkpoints** (commit with a message), history, restoring a version, and creating and
    switching branches. Uses the system `git`.
