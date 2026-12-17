@@ -5557,3 +5557,13 @@ textarea:focus-visible {
 .export-loud {
   margin-top: 6px;
 }
+
+.midi-light {
+  color: var(--text-dim);
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+.midi-light.on {
+  color: var(--accent-hi);
+}

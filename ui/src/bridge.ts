@@ -1393,6 +1393,30 @@ function makeDemoProject(id?: DemoSongId): Project {
 }
 
 let mockProject = makeDemoProject();
+let midiTarget = 0;
+const midiListeners = new Set<(e: { note: number; velocity: number; on: boolean }) => void>();
+
+type MidiAccessLike = { inputs: Map<string, { name?: string | null; onmidimessage: ((ev: { data?: Uint8Array | null }) => void) | null }> };
+let webMidi: Promise<MidiAccessLike | null> | null = null;
+/** Web MIDI, asked for once; null where the browser has none or the user said no. */
+function webMidiAccess(): Promise<MidiAccessLike | null> {
+  const nav = navigator as unknown as { requestMIDIAccess?: () => Promise<MidiAccessLike> };
+  if (!nav.requestMIDIAccess) return Promise.resolve(null);
+  webMidi ??= nav.requestMIDIAccess().catch(() => null);
+  return webMidi;
+}
+
+/** One raw MIDI message: a note on or off, or a controller. Note-on with velocity 0 is a note-off. */
+export function parseMidiMessage(bytes: number[]): { kind: "on"; note: number; velocity: number } | { kind: "off"; note: number } | { kind: "cc" } | null {
+  if (bytes.length < 3) return null;
+  const [status, a, b] = bytes;
+  const type = status & 0xf0;
+  if (type === 0x90 && b > 0) return { kind: "on", note: a & 0x7f, velocity: b & 0x7f };
+  if (type === 0x90 || type === 0x80) return { kind: "off", note: a & 0x7f };
+  if (type === 0xb0) return { kind: "cc" };
+  return null;
+}
+
 const LUFS_FLOOR = -120;
 /** The demo has no real signal: it derives plausible loudness from the animated level. */
 const mockLoud = { momentary: LUFS_FLOOR, shortTerm: LUFS_FLOOR, integrated: LUFS_FLOOR, energy: 0, blocks: 0 };
@@ -2133,6 +2157,55 @@ export const dawBridge = {
 
   async previewNoteOff(channelId: number, note: number) {
     if (isTauri) return invoke<void>("preview_note_off", { channelId, note });
+  },
+
+  /** MIDI keyboards and controllers: the desktop app lists the system's ports, the browser asks Web MIDI. */
+  async listMidiInputs(): Promise<string[]> {
+    if (isTauri) return invoke<string[]>("list_midi_inputs");
+    const access = await webMidiAccess();
+    return access ? [...access.inputs.values()].map((i) => i.name ?? "MIDI input") : [];
+  },
+
+  /** Plays notes from the named input on the selected channel; null disconnects. */
+  async connectMidiInput(name: string | null): Promise<string | null> {
+    if (isTauri) return invoke<string | null>("connect_midi_input", { name });
+    const access = await webMidiAccess();
+    if (!access) throw new Error("This browser has no Web MIDI support. Try Chrome or Edge, or use the desktop app.");
+    for (const input of access.inputs.values()) input.onmidimessage = null;
+    if (name == null) return null;
+    const input = [...access.inputs.values()].find((i) => i.name === name);
+    if (!input) throw new Error(`MIDI input "${name}" is not connected`);
+    input.onmidimessage = (ev) => {
+      const msg = parseMidiMessage(ev.data ? [...ev.data] : []);
+      if (!msg || msg.kind === "cc") return;
+      const ch = mockProject.channels.find((c) => c.id === midiTarget) ?? mockProject.channels[0];
+      if (ch && msg.kind === "on") auditionSynthPreview(ch.name, msg.note);
+      midiListeners.forEach((fn) => fn({ note: msg.note, velocity: msg.kind === "on" ? msg.velocity : 0, on: msg.kind === "on" }));
+    };
+    return name;
+  },
+
+  /** The channel hardware notes play (the one selected in the app). */
+  async setMidiTarget(channelId: number) {
+    midiTarget = channelId;
+    if (isTauri) return invoke<void>("set_midi_target", { channelId });
+  },
+
+  /** Notes arriving from hardware, for the activity light. */
+  onMidiActivity(cb: (e: { note: number; velocity: number; on: boolean }) => void): () => void {
+    if (!isTauri) {
+      midiListeners.add(cb);
+      return () => midiListeners.delete(cb);
+    }
+    let stop: UnlistenFn | null = null;
+    let active = true;
+    void listen<{ note: number | null; velocity: number; on: boolean }>("midi-activity", (ev) => {
+      if (active && ev.payload.note != null) cb({ note: ev.payload.note, velocity: ev.payload.velocity, on: ev.payload.on });
+    }).then((fn) => (active ? (stop = fn) : fn()));
+    return () => {
+      active = false;
+      stop?.();
+    };
   },
 
   async newProject(): Promise<Project> {

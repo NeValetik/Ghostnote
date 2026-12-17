@@ -36,6 +36,7 @@ import { PaneFocusContext, type PaneId } from "./paneFocus";
 import { EditorTabStrip, useEditorTabs } from "./components/EditorTabs";
 import { ExportDialog } from "./components/ExportDialog";
 import { AudioOutputMenu, savedAudioOutput } from "./components/AudioOutputMenu";
+import { MidiInputMenu } from "./components/MidiInputMenu";
 
 const QWERTY_KEY_MAP: Record<string, number> = {
   KeyZ: 0,
@@ -1275,6 +1276,7 @@ export const App: React.FC = () => {
           )}
           {qwertyEnabled && <span className="status-item">OCT {qwertyOctave}</span>}
           <span className="status-item">{project.channels.length} CH</span>
+          <MidiInputMenu selectedChannelId={selectedChannelId} onSetHint={setHintText} />
           <AudioOutputMenu
             deviceName={deviceName}
             sampleRate={sampleRate}
