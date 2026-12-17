@@ -186,6 +186,51 @@ fn scan(
     }
 }
 
+/// Stable plugin id for a scanned file: `ext.<format>.<file name without extension>`, lowercase,
+/// spaces as dashes. Projects store this id, never a path.
+pub fn plugin_id(f: &VstFile) -> String {
+    format!("ext.{}.{}", f.format.as_str(), f.name.to_lowercase().replace(' ', "-"))
+}
+
+/// VSTs in the app's own `plugins/vst3` and `plugins/vst2` folders first (the default synths
+/// live there), then the system plugin folders. The first file with a given id wins.
+pub fn scan_all(plugins_dir: &Path) -> Vec<VstFile> {
+    let mut vst3_dirs = vec![plugins_dir.join("vst3")];
+    let mut vst2_dirs = vec![plugins_dir.join("vst2")];
+
+    #[cfg(target_os = "windows")]
+    {
+        vst3_dirs.push(PathBuf::from(r"C:\Program Files\Common Files\VST3"));
+        vst2_dirs.push(PathBuf::from(r"C:\Program Files\VstPlugins"));
+        vst2_dirs.push(PathBuf::from(r"C:\Program Files\Steinberg\VstPlugins"));
+        vst2_dirs.push(PathBuf::from(r"C:\Program Files\Common Files\VST2"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        vst3_dirs.push(PathBuf::from("/Library/Audio/Plug-Ins/VST3"));
+        vst2_dirs.push(PathBuf::from("/Library/Audio/Plug-Ins/VST"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        vst3_dirs.push(PathBuf::from("/usr/lib/vst3"));
+        vst3_dirs.push(PathBuf::from("/usr/local/lib/vst3"));
+        vst2_dirs.push(PathBuf::from("/usr/lib/vst"));
+        vst2_dirs.push(PathBuf::from("/usr/lib/lxvst"));
+    }
+
+    let mut files = Vec::new();
+    for dir in &vst3_dirs {
+        scan_vst3(dir, &mut files);
+    }
+    for dir in &vst2_dirs {
+        scan_vst2(dir, &mut files);
+    }
+    let mut seen = std::collections::HashSet::new();
+    files.retain(|f| seen.insert(plugin_id(f)));
+    files
+}
+
+
 /// Converts a fixed-size, NUL-terminated C string buffer to a `String`.
 pub(crate) fn c_buf_to_string(buf: &[std::ffi::c_char]) -> String {
     let bytes: Vec<u8> = buf
@@ -200,4 +245,17 @@ pub(crate) fn c_buf_to_string(buf: &[std::ffi::c_char]) -> String {
 pub(crate) fn utf16_to_string(buf: &[u16]) -> String {
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..len]).trim().to_string()
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::*;
+
+    #[test]
+    fn plugin_ids_are_lowercase_with_dashes() {
+        let f = VstFile { format: VstFormat::Vst3, name: "Surge XT Effects".into(), path: PathBuf::from("x") };
+        assert_eq!(plugin_id(&f), "ext.vst3.surge-xt-effects");
+        let g = VstFile { format: VstFormat::Vst2, name: "String-Machine".into(), path: PathBuf::from("y") };
+        assert_eq!(plugin_id(&g), "ext.vst2.string-machine");
+    }
 }

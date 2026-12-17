@@ -2715,53 +2715,14 @@ fn scan_audio_tree(dir: &Path, depth: usize, max_depth: usize) -> Option<Browser
     })
 }
 
-/// Safe filesystem-only discovery of installed VST3 and VST2 plugins on the system.
-/// Does NOT load or execute third-party DLLs (actual VST2/VST3 audio hosting comes in Phase 2).
-/// Stable plugin id for a scanned VST file.
+/// Stable plugin id for a scanned VST file (shared with the command-line tool).
 fn vst_id(f: &VstFile) -> String {
-    format!(
-        "ext.{}.{}",
-        f.format.as_str(),
-        f.name.to_lowercase().replace(' ', "-")
-    )
+    vst_host::plugin_id(f)
 }
 
-/// VSTs in the app's own `plugins/vst3` and `plugins/vst2` folders first (the default synths
-/// live there), then the system plugin folders. The first file with a given id wins.
+/// VSTs in the app's own `plugins/vst3` and `plugins/vst2` folders first, then the system folders.
 fn scan_vst_files(plugins_dir: &Path) -> Vec<VstFile> {
-    let mut vst3_dirs = vec![plugins_dir.join("vst3")];
-    let mut vst2_dirs = vec![plugins_dir.join("vst2")];
-
-    #[cfg(target_os = "windows")]
-    {
-        vst3_dirs.push(PathBuf::from(r"C:\Program Files\Common Files\VST3"));
-        vst2_dirs.push(PathBuf::from(r"C:\Program Files\VstPlugins"));
-        vst2_dirs.push(PathBuf::from(r"C:\Program Files\Steinberg\VstPlugins"));
-        vst2_dirs.push(PathBuf::from(r"C:\Program Files\Common Files\VST2"));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        vst3_dirs.push(PathBuf::from("/Library/Audio/Plug-Ins/VST3"));
-        vst2_dirs.push(PathBuf::from("/Library/Audio/Plug-Ins/VST"));
-    }
-    #[cfg(target_os = "linux")]
-    {
-        vst3_dirs.push(PathBuf::from("/usr/lib/vst3"));
-        vst3_dirs.push(PathBuf::from("/usr/local/lib/vst3"));
-        vst2_dirs.push(PathBuf::from("/usr/lib/vst"));
-        vst2_dirs.push(PathBuf::from("/usr/lib/lxvst"));
-    }
-
-    let mut files = Vec::new();
-    for dir in &vst3_dirs {
-        vst_host::scan_vst3(dir, &mut files);
-    }
-    for dir in &vst2_dirs {
-        vst_host::scan_vst2(dir, &mut files);
-    }
-    let mut seen = std::collections::HashSet::new();
-    files.retain(|f| seen.insert(vst_id(f)));
-    files
+    vst_host::scan_all(plugins_dir)
 }
 
 fn base64_encode(input: &[u8]) -> String {
