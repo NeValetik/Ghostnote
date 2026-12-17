@@ -10,6 +10,7 @@ pub mod files;
 pub mod folder;
 pub mod git;
 pub mod ignore;
+pub mod registry;
 
 pub use error::{ProjectError, Result};
 pub use folder::{LoadReport, SaveReport, is_project_dir, load, save};
