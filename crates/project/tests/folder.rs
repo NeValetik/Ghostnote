@@ -476,3 +476,120 @@ fn old_automation_files_without_shapes_load_as_linear() {
     let (loaded, _) = load(dir.path()).unwrap();
     assert!(loaded.automation[0].points.iter().all(|p| p.shape == AutomationShape::Linear));
 }
+
+/* ---- plugin resolution ---- */
+
+mod resolve {
+    use super::*;
+    use ghostnote_project::resolve::{Status, download_for, plan};
+
+    fn saved_with(plugin: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = rich_project();
+        p.mixer[2].effects[1].as_mut().unwrap().plugin_id = plugin.into();
+        save(&mut p, dir.path()).unwrap();
+        dir
+    }
+
+    fn builtin_only(id: &str) -> bool {
+        id.starts_with("org.depeche.")
+    }
+
+    #[test]
+    fn a_registry_plugin_that_is_missing_can_be_downloaded() {
+        let dir = saved_with("ext.vst3.dexed");
+        let needs = plan(dir.path(), &builtin_only, "win32-x64").unwrap();
+        let dexed = needs.iter().find(|n| n.id == "ext.vst3.dexed").unwrap();
+        assert_eq!(dexed.status, Status::Downloadable);
+        assert_eq!(dexed.origin, "registry");
+        assert_eq!(dexed.version.as_deref(), Some("1.1.1"));
+        assert!(dexed.link.as_deref().unwrap_or("").starts_with("https://"), "{dexed:?}");
+        // Built-in plugins are never missing.
+        assert!(needs.iter().filter(|n| n.id.starts_with("org.depeche.")).all(|n| n.status == Status::Installed));
+        let d = download_for(dir.path(), "ext.vst3.dexed", "win32-x64").unwrap().unwrap();
+        assert_eq!((d.format.as_str(), d.install_name.as_str()), ("vst3", "Dexed.vst3"));
+        assert_eq!(d.sha256.len(), 64);
+    }
+
+    #[test]
+    fn an_installed_plugin_needs_nothing() {
+        let dir = saved_with("ext.vst3.dexed");
+        let needs = plan(dir.path(), &|id: &str| id == "ext.vst3.dexed" || builtin_only(id), "win32-x64").unwrap();
+        assert!(needs.iter().all(|n| n.status == Status::Installed), "{needs:?}");
+    }
+
+    #[test]
+    fn a_system_without_a_build_is_told_to_install_by_hand() {
+        let dir = saved_with("ext.vst3.dexed");
+        let needs = plan(dir.path(), &builtin_only, "linux-x64").unwrap();
+        let dexed = needs.iter().find(|n| n.id == "ext.vst3.dexed").unwrap();
+        assert_eq!(dexed.status, Status::Manual);
+        let note = dexed.note.as_deref().unwrap();
+        assert!(note.contains("linux-x64") && note.contains("win32-x64"), "{note}");
+        assert!(download_for(dir.path(), "ext.vst3.dexed", "linux-x64").unwrap().is_none());
+    }
+
+    #[test]
+    fn an_unknown_plugin_is_manual_and_keeps_a_link_from_the_manifest() {
+        let dir = saved_with("ext.vst3.some-paid-synth");
+        let manifest_path = dir.path().join("ghostnote.toml");
+        let text = fs::read_to_string(&manifest_path).unwrap().replace(
+            "[plugins.\"ext.vst3.some-paid-synth\"]",
+            "[plugins.\"ext.vst3.some-paid-synth\"]\nsource = \"https://example.com/paid-synth\"",
+        );
+        fs::write(&manifest_path, text).unwrap();
+        let needs = plan(dir.path(), &builtin_only, "win32-x64").unwrap();
+        let n = needs.iter().find(|n| n.id == "ext.vst3.some-paid-synth").unwrap();
+        assert_eq!(n.status, Status::Manual);
+        assert_eq!(n.link.as_deref(), Some("https://example.com/paid-synth"));
+        assert!(n.note.as_deref().unwrap().contains("Install it yourself"), "{n:?}");
+        // A source without a hash is a link, never a download.
+        assert!(download_for(dir.path(), "ext.vst3.some-paid-synth", "win32-x64").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_hash_pinned_url_in_the_lock_file_is_downloadable() {
+        let dir = saved_with("ext.vst3.fm-bell");
+        let sha = "ab".repeat(32);
+        fs::write(
+            dir.path().join("ghostnote.lock"),
+            format!("[[plugin]]\nid = \"ext.vst3.fm-bell\"\nname = \"FM Bell\"\nversion = \"0.3\"\nsource = \"url\"\nurl = \"https://example.com/fm-bell.zip\"\nsha256 = \"{sha}\"\nextract = \"fm-bell/FMBell.vst3\"\n"),
+        )
+        .unwrap();
+        let needs = plan(dir.path(), &builtin_only, "win32-x64").unwrap();
+        let n = needs.iter().find(|n| n.id == "ext.vst3.fm-bell").unwrap();
+        assert_eq!((n.status, n.origin.as_str()), (Status::Downloadable, "url"));
+        let d = download_for(dir.path(), "ext.vst3.fm-bell", "linux-x64").unwrap().unwrap();
+        assert_eq!((d.install_name.as_str(), d.extract.as_deref()), ("FMBell.vst3", Some("fm-bell/FMBell.vst3")));
+    }
+
+    #[test]
+    fn lock_entries_with_unsafe_paths_hashes_or_urls_are_not_downloadable() {
+        let sha = "cd".repeat(32);
+        for (url, hash, extract) in [
+            ("http://example.com/x.zip", sha.as_str(), "X.vst3"),   // plain http to the internet
+            ("https://example.com/x.zip", "not-a-hash", "X.vst3"),  // no valid pin
+            ("https://example.com/x.zip", sha.as_str(), "../X.vst3"), // climbs out of the plugins folder
+            ("file:///etc/passwd", sha.as_str(), "X.vst3"),
+        ] {
+            let dir = saved_with("ext.vst3.evil");
+            fs::write(
+                dir.path().join("ghostnote.lock"),
+                format!("[[plugin]]\nid = \"ext.vst3.evil\"\nsource = \"url\"\nurl = \"{url}\"\nsha256 = \"{hash}\"\nextract = \"{extract}\"\n"),
+            )
+            .unwrap();
+            assert!(download_for(dir.path(), "ext.vst3.evil", "win32-x64").unwrap().is_none(), "{url} {hash} {extract}");
+        }
+    }
+
+    #[test]
+    fn a_different_locked_version_is_pointed_out() {
+        let dir = saved_with("ext.vst3.dexed");
+        let path = dir.path().join("ghostnote.lock");
+        let text = fs::read_to_string(&path).unwrap().replace("version = \"1.1.1\"", "version = \"1.0.2\"");
+        fs::write(&path, text).unwrap();
+        let needs = plan(dir.path(), &builtin_only, "win32-x64").unwrap();
+        let n = needs.iter().find(|n| n.id == "ext.vst3.dexed").unwrap();
+        assert!(n.note.as_deref().unwrap().contains("1.0.2") && n.note.as_deref().unwrap().contains("1.1.1"), "{n:?}");
+    }
+}

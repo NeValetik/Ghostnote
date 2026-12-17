@@ -11,6 +11,7 @@ pub mod folder;
 pub mod git;
 pub mod ignore;
 pub mod registry;
+pub mod resolve;
 
 pub use error::{ProjectError, Result};
 pub use folder::{LoadReport, SaveReport, is_project_dir, load, save};
