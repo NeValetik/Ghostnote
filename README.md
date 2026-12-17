@@ -26,6 +26,24 @@ VST2/VST3 plugins or the open **DSPF** plugin format.
 > **Status: `0.0.1`, early preview.** The core workflow works, but expect rough edges and breaking
 > changes to project files and APIs.
 
+## Why Ghostnote
+
+Most DAWs are excellent at making sounds and poor at being *projects*. Ghostnote is built around the
+gaps they leave:
+
+| Gap in most DAWs | What Ghostnote does about it |
+| --- | --- |
+| Projects are opaque binary blobs, so no diff, no merge | Git-native project folders with small, sorted, diffable files ([design](docs/GIT_NATIVE.md)) |
+| A project breaks a year later: "missing plugin", a plugin update that sounds different | Plugins are requested by ID and pinned in a lock file with SHA-256 hashes |
+| Proprietary, hard-to-read project formats | Open, documented, human-readable files, plus the open [DSPF](docs/DSPF_SPEC.md) plugin format |
+| "What if the chorus were half-time?" means copying the project | Versions of a song are Git branches |
+| Limited scripting, no way for tools or agents to drive the app | A scriptable engine; an MCP server is planned |
+| Rendering needs the GUI | The engine already renders offline, so a command-line render is a natural next step |
+| Locked to one OS, or paid-only | Windows, macOS and Linux, free and open source |
+
+It is deliberately *not* trying to out-feature the big DAWs at multitrack recording, comping or
+warping. The aim is a fast, pattern-first workflow whose projects you can trust, share and version.
+
 ## Features
 
 **Workflow**
