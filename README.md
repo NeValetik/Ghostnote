@@ -1,54 +1,161 @@
-# Ghostnote
+<div align="center">
 
-A cross-platform (Windows, Linux, macOS) digital audio workstation written in Rust, featuring an FL Studio-inspired Channel Rack step sequencer, an interactive Piano Roll, a real-time CPAL audio engine, and **DSPF** — an open-source C-ABI dynamic plugin format.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-lockup-dark.png">
+  <img src="docs/assets/logo-lockup-light.png" alt="Ghostnote" height="72">
+</picture>
+
+**A fast, friendly, cross-platform DAW with a pattern-first workflow.**
+
+[![version](https://img.shields.io/badge/version-0.0.1-9b78fc?style=flat-square)](#status)
+[![platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-2d2d2d?style=flat-square)](#getting-started)
+[![built with](https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Tauri%20%C2%B7%20React-2d2d2d?style=flat-square)](#architecture)
+[![license](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2d2d2d?style=flat-square)](#license)
+
+</div>
+
+<p align="center">
+  <img src="docs/assets/screenshot.png" alt="Ghostnote: channel rack, playlist and mixer" width="900">
+</p>
+
+Ghostnote is a digital audio workstation written in Rust with a React interface in a Tauri shell.
+Sketch beats in the step sequencer, write melodies in the piano roll, arrange patterns into a song,
+and mix everything through a 14-insert mixer with an effect chain. Bring your own sounds with
+VST2/VST3 plugins or the open **DSPF** plugin format.
+
+> **Status: `0.0.1`, early preview.** The core workflow works, but expect rough edges and breaking
+> changes to project files and APIs.
 
 ## Features
 
-- **Channel Rack (Step Sequencer)**: 16-step and 32-step beat grids with 4-beat grouping, mute/solo, per-channel volume & pan, audition triggers, and 4 switchable patterns.
-- **Piano Roll**: Interactive vertical piano keyboard (clickable for live pitch preview), snap quantization (`1/4`, `1/8`, `1/16`, `1/32`), click/drag note creation, move, right-edge resize, right-click delete, live playhead, and a velocity lane.
-- **Built-in Instruments**: Procedural analog-style **Kick**, **Snare**, **Metal Hi-Hat**, **Studio Clap**, and an 8-voice polyphonic **SubSynth** (Saw/Square/Triangle/Sine, resonant SVF low-pass filter, detune, ADSR).
-- **DSPF Open-Source Plugin Format**: Load third-party instruments compiled as `.dll` / `.so` / `.dylib` / `.dspf` dynamic libraries from the `plugins/` folder. See [`docs/DSPF_SPEC.md`](docs/DSPF_SPEC.md).
-- **Save & Load**: Serialize projects to human-readable `.dsp` JSON files.
+**Workflow**
 
-## Workspace Layout
+- **Window layout like FL Studio.** Every tool is its own window. Drag a title tab to re-dock it,
+  split the screen, stack windows as tabs, pull a window out as a floating one, pin it back,
+  maximize it, or resize it by its edges. Your layout is remembered between sessions, and
+  **View → Reset window layout** brings the default back.
+- **Channel Rack.** 16 and 32 step grids, per-channel volume and pan, mute and solo, swing,
+  four switchable patterns, and drag-and-drop for samples and plugins.
+- **Piano Roll.** Click-to-preview keyboard, snap (`1/4`, `1/8`, `1/16`, `1/32`), draw, move and
+  resize notes, a velocity lane, and live playhead. Play notes from your computer keyboard.
+- **Playlist.** Arrange patterns on tracks, loop, slice, mute and seek along a ruler.
+- **Mixer.** Master plus 14 inserts, 8 effect slots per insert with drag-and-drop ordering and
+  bypass, live level meters.
+- **Export.** Render to WAV or MP3.
 
-| Crate | Purpose |
+**Sound**
+
+- **Built-in instruments.** Analog-style Kick, Snare, Hi-Hat and Clap, an 8-voice **SubSynth**
+  (saw, square, triangle, sine, resonant filter, ADSR) and a sampler.
+- **Built-in effects.** A 7-band parametric equalizer with a live spectrum, a limiter and a
+  master tone control.
+- **VST2 / VST3 hosting.** Plugins are scanned from `plugins/vst3`, `plugins/vst2` and your
+  system folders. Open-source synths such as Dexed and Surge XT can be fetched with one command.
+- **DSPF.** An open, C-ABI plugin format for instruments and effects, written in Rust or any
+  language with C FFI. See [`docs/DSPF_SPEC.md`](docs/DSPF_SPEC.md).
+- **Sample packs.** Browse the packs in [`packs/`](packs) straight from the browser window.
+
+**Projects**
+
+- Save and load human-readable `.dsp` (JSON) projects.
+
+## Getting started
+
+You need [Rust](https://rustup.rs) (stable) and [Node.js](https://nodejs.org) 18 or newer.
+On Linux, install the Tauri system dependencies first (see the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)).
+
+```bash
+git clone https://github.com/TimurCravtov/DepecheStudio.git ghostnote
+cd ghostnote/ui
+npm install
+npm run tauri:dev
+```
+
+This starts the Vite dev server, then builds and opens the desktop app. UI edits hot-reload,
+and Rust edits rebuild and restart the app.
+
+### Just the interface, in a browser
+
+```bash
+cd ui
+npm run dev
+```
+
+Open <http://localhost:5173>. Outside Tauri the UI runs against a mock backend with a demo
+project and WebAudio previews, so nothing touches your disk. It is the quickest way to work on
+the interface.
+
+### Build an installer
+
+```bash
+cd ui
+npm run tauri:build
+```
+
+### Get some synths (optional)
+
+```bash
+cd ui
+npm run fetch-plugins
+```
+
+Downloads the open-source plugins listed in
+[`plugins/default-plugins.json`](plugins/default-plugins.json), verified against pinned SHA-256
+hashes, into `plugins/vst3` and `plugins/vst2`. They are gitignored and never committed.
+
+## Keyboard shortcuts
+
+| Key | Action |
 | --- | --- |
-| `crates/dspf-api` | Stable C-ABI (`#[repr(C)]`) plugin spec + safe Rust SDK & `export_dspf_plugin!` macro |
-| `crates/dspf-host` | Dynamic library loader (`libloading`) and unified plugin registry |
-| `crates/plugins-builtin` | Built-in drum & synth instruments implemented against `dspf-api` |
-| `crates/engine` | Real-time `cpal` audio engine, lock-free `rtrb` command queue, sequencer, and project model |
-| `crates/app` | `eframe`/`egui` desktop DAW interface |
-| `crates/example-plugin` | External `cdylib` DSPF plugin (`FM Bell`) proving dynamic loading end-to-end |
+| `Space` | Play / pause |
+| `L` | Switch between pattern and song mode |
+| `F5` / `F6` / `F7` | Studio / Channel rack / Piano roll |
+| `F9` | Show or hide the mixer |
+| `Alt` + `F8` | Show or hide the browser |
+| `Z`–`M`, `Q`–`I` | Play notes from the computer keyboard |
+| `[` / `]` | Change keyboard octave |
+| `Esc` | Leave a maximized window |
 
-## Quick Start
+## Architecture
+
+Ghostnote is a Cargo workspace plus a web UI.
+
+| Path | Purpose |
+| --- | --- |
+| `ui/` | React + Vite interface, including the dockable window manager |
+| `crates/tauri-app` | Tauri 2 desktop shell: the main app |
+| `crates/engine` | Real-time `cpal` audio engine, lock-free command queue, sequencer, project model |
+| `crates/dspf-api` | Stable C-ABI plugin spec, safe Rust SDK and `export_dspf_plugin!` macro |
+| `crates/dspf-host` | Dynamic library loader and unified plugin registry |
+| `crates/plugins-builtin` | Built-in drums, synths, sampler and effects |
+| `crates/vst-host` | VST2 and VST3 plugin hosting |
+| `crates/example-plugin` | `FM Bell`, an external DSPF plugin proving dynamic loading end to end |
+| `crates/app` | Early `egui` frontend (the workspace default member, not the main app) |
+
+Useful checks:
 
 ```bash
-# Run Ghostnote
-cargo run --release
+cd ui && npx tsc -b          # type-check the interface
+cargo check -p depeche-tauri # check the Tauri crate and its capabilities
 ```
 
-Press **Space** to play the built-in starter beat and bassline.
-
-### Loading the Example External Plugin
+### Writing a plugin
 
 ```bash
-# Build the external FM Bell plugin
-cargo build --release -p dspf-fm-bell
-
-# Windows (PowerShell)
-New-Item -ItemType Directory -Force plugins | Out-Null
-Copy-Item target\release\dspf_fm_bell.dll plugins\
-
-# Linux
-mkdir -p plugins && cp target/release/libdspf_fm_bell.so plugins/
-
-# macOS
-mkdir -p plugins && cp target/release/libdspf_fm_bell.dylib plugins/
+cargo build --release -p dspf-fm-bell        # build the example plugin
+mkdir -p plugins && cp target/release/libdspf_fm_bell.so plugins/   # .dll on Windows, .dylib on macOS
 ```
 
-Then click **Rescan plugins/ Folder** in the right-hand Plugin Inspector and add **FM Bell [DSPF]** from **+ Add Instrument Channel**.
+Then rescan plugins in the browser window and add **FM Bell** to the rack.
+
+## Contributing
+
+Issues and pull requests are welcome. Use
+[conventional commits](https://www.conventionalcommits.org) (`feat:`, `fix:`, `style:`) for
+commit messages, and run the checks above before opening a pull request.
 
 ## License
 
-Dual-licensed under MIT or Apache-2.0.
+Dual-licensed under [MIT](https://opensource.org/license/mit) or
+[Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0), at your option.
