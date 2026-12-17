@@ -10,6 +10,7 @@ pub mod files;
 pub mod folder;
 pub mod git;
 pub mod ignore;
+pub mod install;
 pub mod registry;
 pub mod resolve;
 
