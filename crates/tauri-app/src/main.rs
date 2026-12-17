@@ -15,7 +15,7 @@ use engine::{
     EngineCommand, ExportFormat, FX_SLOTS, MIXER_INSERTS, MixerInsert, Pattern, PianoNote,
     PluginGarbage, Project, RenderChannel, RenderFxSlot, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
 };
-mod gitnative;
+mod document;
 mod midi_in;
 
 use serde::{Deserialize, Serialize};
@@ -231,9 +231,8 @@ struct DawState {
     exporting: bool,
     /// Set to stop the running export.
     export_cancel: Arc<AtomicBool>,
-    /// The project folder this project is saved in (a Git repository), if it has one.
-    /// `None` for a new project or one opened from a single `.dsp` file.
-    project_dir: Option<PathBuf>,
+    /// The `.gnote` file this project lives in. `None` until an unsaved project is saved.
+    document: Option<ghostnote_project::Document>,
 }
 
 struct AppState {
@@ -282,7 +281,7 @@ impl DawState {
             sample_cache: HashMap::new(),
             exporting: false,
             export_cancel: Arc::new(AtomicBool::new(false)),
-            project_dir: None,
+            document: None,
         };
 
         state.sync_all_channels_to_engine();
@@ -2436,7 +2435,7 @@ fn new_project(state: State<AppState>) -> Result<Project, String> {
         }
     }
     daw.project = proj;
-    daw.project_dir = None;
+    daw.document = None;
     daw.engine.send(EngineCommand::Stop);
     daw.engine.send(EngineCommand::SetBpm(daw.project.bpm));
     daw.engine.send(EngineCommand::SetSwing(daw.project.swing));
@@ -2453,7 +2452,7 @@ fn new_project(state: State<AppState>) -> Result<Project, String> {
 fn load_starter_project(state: State<AppState>) -> Result<Project, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
     daw.project = Project::starter();
-    daw.project_dir = None;
+    daw.document = None;
     daw.engine.send(EngineCommand::Stop);
     daw.engine.send(EngineCommand::SetBpm(daw.project.bpm));
     daw.engine.send(EngineCommand::SetSwing(daw.project.swing));
@@ -2464,53 +2463,6 @@ fn load_starter_project(state: State<AppState>) -> Result<Project, String> {
     daw.sync_all_channels_to_engine();
     update_channel_ids(&state, &daw.project);
     Ok(daw.project.clone())
-}
-
-#[tauri::command]
-fn save_project_dialog(state: State<AppState>) -> Result<Option<String>, String> {
-    let (name, json) = {
-        let daw = state.daw.lock().map_err(|e| e.to_string())?;
-        let json = daw.project.to_json().map_err(|e| e.to_string())?;
-        (daw.project.name.clone(), json)
-    };
-
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("Depeche Studio Project", &["dsp", "json"])
-        .set_file_name(format!("{}.dsp", name.replace(' ', "_")))
-        .save_file()
-    else {
-        return Ok(None);
-    };
-
-    std::fs::write(&path, json).map_err(|e| format!("Save failed: {e}"))?;
-    Ok(Some(path.to_string_lossy().into_owned()))
-}
-
-#[tauri::command]
-fn open_project_dialog(state: State<AppState>) -> Result<Option<Project>, String> {
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("Depeche Studio Project", &["dsp", "json"])
-        .pick_file()
-    else {
-        return Ok(None);
-    };
-
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("Read failed: {e}"))?;
-    let proj = Project::from_json(&text).map_err(|e| format!("Invalid project file: {e}"))?;
-
-    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
-    daw.project = proj;
-    daw.project_dir = None;
-    daw.engine.send(EngineCommand::Stop);
-    daw.engine.send(EngineCommand::SetBpm(daw.project.bpm));
-    daw.engine.send(EngineCommand::SetSwing(daw.project.swing));
-    daw.engine
-        .send(EngineCommand::SetMasterVolume(daw.project.master_volume));
-    daw.engine
-        .send(EngineCommand::SetMetronome(daw.project.metronome));
-    daw.sync_all_channels_to_engine();
-    update_channel_ids(&state, &daw.project);
-    Ok(Some(daw.project.clone()))
 }
 
 #[tauri::command]
@@ -2768,15 +2720,15 @@ fn main() {
         shutdown: Arc::clone(&shutdown),
         midi: midi_in::MidiState::default(),
         // Double-clicking a `.gnote` file starts Ghostnote with its path as an argument.
-        pending_open: Mutex::new(gitnative::project_path_from_args(&std::env::args().collect::<Vec<_>>())),
+        pending_open: Mutex::new(document::project_path_from_args(&std::env::args().collect::<Vec<_>>())),
     };
 
     tauri::Builder::default()
         // Must be the first plugin. Double-clicking a `.gnote` file while Ghostnote is running
         // starts a second process; it hands the path to this one and exits.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(path) = gitnative::project_path_from_args(&argv) {
-                gitnative::request_open(app, path);
+            if let Some(path) = document::project_path_from_args(&argv) {
+                document::request_open(app, path);
             } else if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
@@ -2845,27 +2797,29 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
-            gitnative::git_check,
-            gitnative::open_external_url,
-            gitnative::project_new_folder_dialog,
-            gitnative::project_save_folder_dialog,
-            gitnative::project_open_folder_dialog,
-            gitnative::project_save,
-            gitnative::project_init_git,
-            gitnative::project_open_file_dialog,
-            gitnative::project_open_path,
-            gitnative::project_pending_open,
-            gitnative::project_plugin_needs,
-            gitnative::project_install_plugins,
-            gitnative::project_resync_plugins,
-            gitnative::git_state,
-            gitnative::git_stage,
-            gitnative::git_unstage,
-            gitnative::git_discard,
-            gitnative::git_commit,
-            gitnative::git_switch_branch,
-            gitnative::git_create_branch,
-            gitnative::git_restore_version,
+            document::project_new_dialog,
+            document::project_save_as_dialog,
+            document::project_import_folder_dialog,
+            document::project_save,
+            document::project_open_dialog,
+            document::project_open_path,
+            document::project_pending_open,
+            document::project_plugin_needs,
+            document::project_install_plugins,
+            document::project_resync_plugins,
+            document::vcs_state,
+            document::vcs_stage,
+            document::vcs_unstage,
+            document::vcs_discard,
+            document::vcs_commit,
+            document::vcs_switch_branch,
+            document::vcs_create_branch,
+            document::vcs_restore_version,
+            document::vcs_pick_directory,
+            document::vcs_save_version,
+            document::vcs_open_version,
+            document::vcs_version_changes,
+            document::vcs_export_version,
             get_telemetry,
             set_spectrum_bus,
             export_stems,
@@ -2920,8 +2874,6 @@ fn main() {
             preview_note_off,
             new_project,
             load_starter_project,
-            save_project_dialog,
-            open_project_dialog,
             rescan_plugins,
             list_plugins,
             add_sample_folder_dialog,
@@ -2934,8 +2886,8 @@ fn main() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event {
                 for url in urls {
-                    if let Some(path) = url.to_file_path().ok().filter(|p| ghostnote_project::project_dir_for(p).is_ok()) {
-                        gitnative::request_open(app, path);
+                    if let Some(path) = url.to_file_path().ok().filter(|p| ghostnote_project::document::has_extension(p)) {
+                        document::request_open(app, path);
                     }
                 }
             }
