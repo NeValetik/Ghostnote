@@ -37,7 +37,7 @@ gaps they leave:
 
 | Gap in most DAWs | What Ghostnote does about it |
 | --- | --- |
-| Projects are opaque binary blobs, so no diff, no merge | Git-native project folders with small, sorted, diffable files ([design](docs/GIT_NATIVE.md)) |
+| Projects are opaque binary blobs, so no diff, no merge | Git-native project folders with small, diffable files ([design](docs/GIT_NATIVE.md)) |
 | A project breaks a year later: "missing plugin", a plugin update that sounds different | Plugins are requested by ID and pinned in a lock file with SHA-256 hashes |
 | Proprietary, hard-to-read project formats | Open, documented, human-readable files, plus the open [DSPF](docs/DSPF_SPEC.md) plugin format |
 | "What if the chorus were half-time?" means copying the project | Versions of a song are Git branches |
@@ -108,37 +108,39 @@ effects and the open **DSPF** format.
 - **Not supported yet:** AU, CLAP and AAX. The [browser demo](https://timurcravtov.github.io/Ghostnote/preview/)
   has no plugin hosting.
 
-## Git-native projects (planned)
+## Git-native projects
 
-Ghostnote is being designed so a song behaves like source code. Today a project is a single `.dsp`
-file; the goal is a project **folder** you can version, branch, share and rebuild on any machine.
+A Ghostnote project is a **folder** you can version, branch and share, not a single binary blob.
+**Git 2.23 or newer is required** for the desktop app: Ghostnote checks for it on startup and, if
+it is missing, shows a dialog with the download page and an install command for your system.
 
 ```text
 my-song/
-├─ ghostnote.toml     # manifest: tempo, format version, plugin IDs and version requirements
-├─ ghostnote.lock     # resolved plugins: exact version, source and SHA-256
-├─ channels/  patterns/  arrangement.json  mixer.json   # small, sorted, diff-friendly files
-├─ samples/           # your audio (Git LFS ready)
+├─ ghostnote.toml     # manifest: name, tempo, rack order, plugin requirements
+├─ ghostnote.lock     # plugins the project uses
+├─ channels/  patterns/  arrangement.json  mixer.json   # small files, stable field order
+├─ samples/           # your audio, copied in and hashed (Git LFS ready)
 ├─ .gitignore         # generated: caches, exports and plugin binaries stay out of Git
+├─ .gitattributes     # generated: LF line endings and LFS rules for audio
 └─ .ghostnote/        # local cache, never committed
 ```
 
-- **Plugins by ID, not by path.** Projects record plugin IDs and versions. On a new machine,
-  Ghostnote resolves them from a registry or a direct source, downloads them and checks the SHA-256
-  from the lock file. Plugins that cannot be redistributed are listed as "install manually" and the
-  project still opens.
-- **Readable diffs and clean merges.** Stable IDs, deterministic output and one small file per
-  channel and pattern, so a Git diff says what changed musically.
-- **Built-in `.gitignore` and `.gitattributes`.** Created with every project, including Git LFS
-  rules for audio files.
-- **Git in the app.** One-click checkpoints, history, restore, and branches as song variations.
+- **Save as project folder** (**File** menu, `Ctrl`+`S`): writes only the files that changed, so a
+  small edit is a small Git diff. **Open project folder** loads one back; **Open .dsp file** still
+  works for old projects.
+- **Git in the app.** The **Source Control** window (`Ctrl`+`Shift`+`G`, or the branch in the
+  status bar) runs the real `git` in your project folder: initialize a repository, stage and
+  discard changes, commit, browse history, switch or create branches (song versions) and restore an
+  earlier version.
+- **Plugins by ID, not by path.** Projects record plugin IDs such as `ext.vst3.Dexed`, never file
+  paths. Downloading plugins on a new machine from a registry is the next stage.
+- **Built-in `.gitignore` and `.gitattributes`.** Created with every project and never overwritten.
 
-The full design, plugin ID scheme and rollout stages are in [`docs/GIT_NATIVE.md`](docs/GIT_NATIVE.md).
-
-**Preview.** A VS Code-style **Source Control** window is already in the app (**View → Source
-control**, `Ctrl`+`Shift`+`G`, or the branch in the status bar): stage and discard changes, write a
-commit message, browse history and switch branches. It runs on simulated data for now and is not
-connected to a real repository yet.
+Implemented today: the folder format, the Git integration and the Git requirement. Still planned:
+plugin resolver and registry, a side-by-side "what changed" view for song variations, and a merge
+driver that understands patterns. The design and rollout stages are in
+[`docs/GIT_NATIVE.md`](docs/GIT_NATIVE.md). The [browser demo](https://timurcravtov.github.io/Ghostnote/preview/)
+has no filesystem, so its Source Control window runs on simulated data.
 
 <p align="center">
   <img src="docs/assets/screenshot-git.png" alt="The Source Control window next to the channel rack" width="900">
@@ -150,7 +152,8 @@ connected to a real repository yet.
 > interface running in the browser with a mock backend (no VST hosting, no files). It is built from `ui/` by
 > `.github/workflows/pages.yml` on every push to `main`.
 
-You need [Rust](https://rustup.rs) (stable) and [Node.js](https://nodejs.org) 18 or newer.
+You need [Rust](https://rustup.rs) (stable), [Node.js](https://nodejs.org) 18 or newer and
+[Git](https://git-scm.com/downloads) 2.23 or newer (the app uses it for project history).
 On Linux, install the Tauri system dependencies first (see the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)).
 

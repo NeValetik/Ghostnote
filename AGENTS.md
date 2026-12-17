@@ -56,10 +56,13 @@ cd ../ui && GHOSTNOTE_BASE=/Ghostnote/preview/ VITE_DEMO=1 npm run build -- --ou
 ```sh
 cd ui && npx tsc -b                 # UI type-check
 cargo check -p depeche-tauri        # Tauri crate; also validates tauri.conf.json and capabilities/
+cargo test -p ghostnote-project     # project folders + Git integration; runs the real git (2.23+)
 ```
 
 ## Notes
 
+- Projects are folders (`crates/project`, design in `docs/GIT_NATIVE.md`). The desktop app requires the system `git` 2.23+;
+  `GitRequiredDialog` blocks the UI until it is found. The browser demo simulates Source Control.
 - `cargo run` at the repo root runs `crates/app` (the egui frontend, which is the workspace default member), not the Tauri app.
 - The window is frameless (`decorations: false`). The custom title bar is `ui/src/components/TopMenuBar.tsx` plus `WindowControls.tsx`.
   New window APIs need matching permissions in `crates/tauri-app/capabilities/default.json`.

@@ -16,7 +16,8 @@ before you spend time on it.
 
 ## Setting up
 
-You need [Rust](https://rustup.rs) (stable) and [Node.js](https://nodejs.org) 18 or newer. On Linux,
+You need [Rust](https://rustup.rs) (stable), [Node.js](https://nodejs.org) 18 or newer and
+[Git](https://git-scm.com/downloads) 2.23 or newer (the project-folder tests run the real `git`). On Linux,
 install the [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/) too.
 
 ```bash
@@ -41,6 +42,7 @@ Run the checks that CI-style review will look at:
 cd ui && npx tsc -b            # type-check the interface
 cd ui && npm run build         # production build
 cargo check -p depeche-tauri   # Tauri crate, tauri.conf.json and capabilities
+cargo test -p ghostnote-project # project folders and Git integration (needs git 2.23+)
 ```
 
 If you touched the interface, please attach a screenshot or short recording to the pull request.
@@ -55,6 +57,7 @@ If you touched the interface, please attach a screenshot or short recording to t
 | `crates/dspf-api`, `crates/dspf-host` | Plugin format SDK and loader |
 | `crates/plugins-builtin` | Built-in instruments and effects |
 | `crates/vst-host` | VST2 / VST3 hosting |
+| `crates/project` | Project folders on disk and the Git integration |
 
 ## Conventions
 

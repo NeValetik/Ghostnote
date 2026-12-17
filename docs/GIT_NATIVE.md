@@ -1,7 +1,8 @@
 # Git-native projects
 
-> **Status: design, not implemented yet.** This describes where Ghostnote is going. Today a project
-> is still a single `.dsp` JSON file. Details will change as it is built.
+> **Status.** Stages 1 (format) and 3 (Git basics in the UI) are implemented, along with the Git
+> requirement below. Stages 2 (resolver and registry), 4 (variations) and 5 (smart merge) are still
+> design. Details of those will change as they are built.
 
 ## Why
 
@@ -20,11 +21,11 @@ my-song/
 ├─ ghostnote.toml        # manifest: name, format version, tempo, plugin requirements
 ├─ ghostnote.lock        # resolved plugins: exact version, source, SHA-256
 ├─ channels/             # one small file per channel (instrument, mixer routing, plugin state)
-│  ├─ kick.json
-│  └─ bass.json
+│  ├─ 001-kick.json      # numbered by channel ID
+│  └─ 002-bass.json
 ├─ patterns/             # one file per pattern: steps and notes
-│  ├─ verse.json
-│  └─ chorus.json
+│  ├─ 01-verse.json      # the prefix is the pattern order
+│  └─ 02-chorus.json
 ├─ arrangement.json      # playlist: which pattern plays where
 ├─ mixer.json            # inserts, effect chains, sends
 ├─ samples/              # your own audio (see "Samples")
@@ -40,8 +41,9 @@ Rules that keep it diff- and merge-friendly:
 
 - **Stable IDs, not positions.** Channels, patterns, notes and clips get an ID (short, random, stored
   in the file). Reordering a list never rewrites every item.
-- **Deterministic output.** Keys are sorted, numbers are formatted one way, files end with a
-  newline. Saving without changes produces no diff.
+- **Deterministic output.** Fields are always written in the same order, lists are sorted, numbers
+  are formatted one way, files end with a newline. Saving without changes produces no diff. Steps
+  that are off are not stored at all, only the hits.
 - **Small files.** A change to one pattern touches one file.
 - **No volatile data.** No timestamps, window layout, zoom levels, or cursor positions in
   committed files. Those live in `.ghostnote/`.
@@ -141,7 +143,7 @@ exports/
 *.tmp
 
 # Plugin binaries are resolved from ghostnote.lock, never committed
-plugins/
+/plugins/
 
 # OS and editor noise
 .DS_Store
@@ -151,17 +153,39 @@ Thumbs.db
 
 ## Git inside the app
 
-Planned in stages; each stage is useful on its own.
+Built in stages; each stage is useful on its own.
 
-1. **Format.** Folder layout, manifest, lock file, generated `.gitignore` and `.gitattributes`,
-   import and export of today's `.dsp` files.
-2. **Resolver.** `ghostnote install`, the registry, hash checking, a "missing plugins" panel.
-3. **Git basics in the UI.** `git init` on new projects, a status indicator, **checkpoints**
-   (one-click commit with a message), history, and restoring a version. Uses the system `git`.
-4. **Variations.** Branches presented as song versions, with a side-by-side "what changed"
-   view for patterns, arrangement and mixer.
-5. **Smart merge.** A merge driver that understands patterns and the arrangement, so two people
-   (or two branches) editing different channels merge without conflict.
+1. **Format.** *Implemented.* Folder layout, manifest, lock file, generated `.gitignore` and
+   `.gitattributes`, import and export of `.dsp` files (`crates/project`). Saving writes only the
+   files that changed and removes the ones that no longer exist.
+2. **Resolver.** *Planned.* `ghostnote install`, the registry, hash checking, a "missing plugins"
+   panel. Until then, `ghostnote.lock` lists the plugins in use and `ext.*` plugins are marked
+   `source = "manual"`.
+3. **Git basics in the UI.** *Implemented.* `git init` for a project folder, a status indicator,
+   staging, **checkpoints** (commit with a message), history, restoring a version, and creating and
+   switching branches. Uses the system `git`.
+4. **Variations.** *Planned.* Branches presented as song versions, with a side-by-side "what
+   changed" view for patterns, arrangement and mixer.
+5. **Smart merge.** *Planned.* A merge driver that understands patterns and the arrangement, so two
+   people (or two branches) editing different channels merge without conflict.
+
+### Git is required
+
+The desktop app needs the system `git`, **version 2.23 or newer** (for `git switch` and
+`git restore`). It runs `git --version` at startup and whenever the window regains focus. If Git is
+missing or too old, a dialog blocks the app and offers:
+
+- a **Download Git** button (opens the official page at git-scm.com, nothing is downloaded or
+  installed silently), and
+- the package-manager command for your system (`winget`, Homebrew, `apt`, `dnf`, `pacman` or `zypper`), which you
+  can copy.
+
+The dialog closes as soon as Git is found; there is nothing to restart in most cases. Ghostnote
+never reads your Git credentials: every command runs with prompts disabled, and a commit falls back
+to a `Ghostnote user` identity only if you have not configured one.
+
+The library tests in `crates/project` run the real `git` (`cargo test -p ghostnote-project`), including a
+test that checks the app's behaviour when Git is missing and when it is too old.
 
 ## Open questions
 
