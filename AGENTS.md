@@ -1,4 +1,4 @@
-# Depeche Studio — agent notes
+# Ghostnote — agent notes
 
 ## Running the app
 
