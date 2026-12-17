@@ -25,7 +25,7 @@ const PANEL_TITLES: Record<DockPanelId, string> = {
   editor: "Playlist / Piano roll",
   mixer: "Mixer",
   device: "Device Rack",
-  git: "Git",
+  git: "History",
   meters: "Meters",
 };
 

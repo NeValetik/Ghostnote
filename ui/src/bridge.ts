@@ -2231,10 +2231,6 @@ export const dawBridge = {
     return structuredClone(mockProject);
   },
 
-  async saveProjectDialog(): Promise<string | null> {
-    if (isTauri) return invoke<string | null>("save_project_dialog");
-    return "preview-only.dsp";
-  },
 
   /** Writes the song, or the active pattern, as a .mid file. Resolves to the path, or null if cancelled. */
   async exportMidi(patternOnly: boolean): Promise<string | null> {
@@ -2248,10 +2244,6 @@ export const dawBridge = {
     throw new Error("MIDI import runs in the desktop app (npm run tauri:dev), not the browser preview");
   },
 
-  async openProjectDialog(): Promise<Project | null> {
-    if (isTauri) return invoke<Project | null>("open_project_dialog");
-    return null;
-  },
 
   async listPlugins(): Promise<RescanResult> {
     if (isTauri) return invoke<RescanResult>("list_plugins");

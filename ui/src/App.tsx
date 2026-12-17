@@ -13,10 +13,10 @@ import { TopMenuBar } from "./components/TopMenuBar";
 import { DockWorkspace } from "./components/DockWorkspace";
 import { SourceControlView } from "./components/SourceControlView";
 import { MetersView } from "./components/MetersView";
-import { GitRequiredDialog } from "./components/GitRequiredDialog";
 import { MissingPluginsDialog } from "./components/MissingPluginsDialog";
-import { gitApi, type OpenedProject, type PluginNeed } from "./git/gitApi";
-import { gitActions, useGit } from "./git/gitStore";
+import { vcsApi, type OpenedProject, type PluginNeed } from "./vcs/vcsApi";
+import { vcsActions, useVcs } from "./vcs/vcsStore";
+import { SaveVersionDialog } from "./components/SaveVersionDialog";
 import { GitBranch } from "lucide-react";
 import { DEPECHE_EQ_ID } from "./types";
 import type {
@@ -106,7 +106,7 @@ export const App: React.FC = () => {
   const [showDeviceRack, setShowDeviceRack] = useState(false);
   const [showGit, setShowGit] = useState(false);
   const [showMeters, setShowMeters] = useState(false);
-  const git = useGit();
+  const vcs = useVcs();
   const [editorExpanded, setEditorExpanded] = useState(false);
   const [openEq, setOpenEq] = useState<{ bus: number; slot: number } | null>(null);
   const [qwertyEnabled, setQwertyEnabled] = useState(true);
@@ -211,7 +211,7 @@ export const App: React.FC = () => {
       // Ctrl+S saves from anywhere, even inside a text field.
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyS") {
         e.preventDefault();
-        void saveToFolderRef.current();
+        void saveProjectRef.current();
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -356,12 +356,12 @@ export const App: React.FC = () => {
     exportFormat,
   ]);
 
-  /* ---- project folders and Git (desktop app) ---- */
+  /* ---- project files and version history (desktop app) ---- */
 
   // Plugins the open project names that this computer lacks; the dialog offers to download them.
   const [pluginNeeds, setPluginNeeds] = useState<PluginNeed[] | null>(null);
   const checkProjectPlugins = (announceWhenNone: boolean) =>
-    void gitApi.pluginNeeds().then((needs) => {
+    void vcsApi.pluginNeeds().then((needs) => {
       const missing = needs.filter((n) => n.status !== "installed");
       if (missing.length > 0) setPluginNeeds(needs);
       else if (announceWhenNone) setHintText("Every plugin this project uses is installed");
@@ -370,74 +370,75 @@ export const App: React.FC = () => {
     const res = await dawBridge.rescanPlugins();
     setPlugins(res.plugins);
     setDiscoveredVst(res.discovered_vst);
-    await gitApi.resyncPlugins();
+    await vcsApi.resyncPlugins();
     setHintText("Plugins installed");
   };
 
   const applyOpened = (opened: OpenedProject, verb: string) => {
     setProject(opened.project);
     setSelectedChannelId(opened.project.channels[0]?.id ?? 1);
-    gitActions.adopt(opened);
+    vcsActions.adopt(opened);
     const warn = opened.warnings[0];
-    setHintText(warn ? `${verb}: ${warn}` : `${verb} ${opened.dir}`);
+    setHintText(warn ? `${verb}: ${warn}` : `${verb} ${opened.file}`);
     checkProjectPlugins(false);
   };
   const reportError = (e: unknown) => setHintText(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 
-  const handleNewProjectFolder = () =>
-    void gitApi.newProjectFolder().then((o) => o && applyOpened(o, "Created"), reportError);
+  const handleNewProjectFile = () =>
+    void vcsApi.newProject().then((o) => o && applyOpened(o, "Created"), reportError);
   const handleOpenProjectFile = () =>
-    void gitApi.openProjectFile().then((o) => o && applyOpened(o, "Opened"), reportError);
-  const handleOpenProjectFolder = () =>
-    void gitApi.openProjectFolder().then((o) => o && applyOpened(o, "Opened"), reportError);
-  const handleSaveAsProjectFolder = () =>
-    void gitApi.saveAsProjectFolder().then((o) => o && applyOpened(o, "Saved to"), reportError);
-  const handleSaveToFolder = async () => {
+    void vcsApi.openProject().then((o) => o && applyOpened(o, "Opened"), reportError);
+  const handleImportProjectFolder = () =>
+    void vcsApi.importFolder().then((o) => o && applyOpened(o, "Imported to"), reportError);
+  const handleSaveProjectFileAs = () =>
+    void vcsApi.saveAs().then((o) => o && applyOpened(o, "Saved to"), reportError);
+  const handleSaveProjectFile = async () => {
     if (!isTauri) {
-      setHintText("Saving project folders needs the desktop app");
+      setHintText("Saving projects needs the desktop app");
       return;
     }
     try {
-      const dir = await gitApi.save();
-      if (dir === null) handleSaveAsProjectFolder();
+      const file = await vcsApi.save();
+      if (file === null) handleSaveProjectFileAs();
       else {
-        setHintText(`Saved to ${dir}`);
-        void gitActions.refresh(false);
+        setHintText(`Saved to ${file}`);
+        void vcsActions.refresh(false);
       }
     } catch (e) {
       reportError(e);
     }
   };
-  const saveToFolderRef = useRef(handleSaveToFolder);
-  saveToFolderRef.current = handleSaveToFolder;
-
-  // Git is required: look for it at start-up, and again whenever the window regains focus
-  // (the likely moment someone has just installed it).
-  useEffect(() => {
-    if (!isTauri) return;
-    void gitActions.checkInstalled();
-    const onFocus = () => void gitActions.checkInstalled();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, []);
+  // The `.gnote` file the Save version dialog is open for.
+  const [saveVersionFor, setSaveVersionFor] = useState<string | null>(null);
+  const closeSaveVersion = useCallback(() => setSaveVersionFor(null), []);
+  const handleSaveVersion = () => {
+    if (vcs.file) return setSaveVersionFor(vcs.file);
+    // History lives inside the file, so a project that has none yet is saved first.
+    void vcsApi.saveAs().then((o) => {
+      if (!o) return;
+      applyOpened(o, "Saved to");
+      setSaveVersionFor(o.file);
+    }, reportError);
+  };
+  const saveProjectRef = useRef(handleSaveProjectFile);
+  saveProjectRef.current = handleSaveProjectFile;
 
   // Double-clicking a .gnote file starts Ghostnote with that project (or, if it is already running,
-  // asks it to open it). Wait for Git, which opening a project needs.
+  // asks it to open it).
   const openHandlersRef = useRef({ applyOpened, reportError });
   openHandlersRef.current = { applyOpened, reportError };
-  const gitReady = isTauri && git.check?.installed === true && git.check.meets_minimum;
   useEffect(() => {
-    if (!gitReady) return;
+    if (!isTauri) return;
     const openPending = () =>
-      void gitApi.pendingOpen().then((path) => {
+      void vcsApi.pendingOpen().then((path) => {
         if (!path) return;
         const { applyOpened: apply, reportError: report } = openHandlersRef.current;
-        gitApi.openPath(path).then((o) => apply(o, "Opened"), report);
+        vcsApi.openPath(path).then((o) => apply(o, "Opened"), report);
       });
     openPending();
     let off: (() => void) | undefined;
     let dead = false;
-    void gitApi.onOpenRequest(openPending).then((u) => {
+    void vcsApi.onOpenRequest(openPending).then((u) => {
       if (dead) u();
       else off = u;
     });
@@ -445,19 +446,17 @@ export const App: React.FC = () => {
       dead = true;
       off?.();
     };
-  }, [gitReady]);
-
-  // After Source Control rewrote files (discard, switch branch, restore), pick up the project from disk.
-  useEffect(() => {
-    gitActions.setReloadHandler((proj) => {
-      setProject(proj);
-      setSelectedChannelId((id) => (proj.channels.some((c) => c.id === id) ? id : (proj.channels[0]?.id ?? 1)));
-      setHintText("Project reloaded from its folder");
-    });
-    return () => gitActions.setReloadHandler(null);
   }, []);
 
-  const gitMissing = isTauri && git.check !== null && (!git.check.installed || !git.check.meets_minimum);
+  // After Source Control loaded another version (discard, switch branch, restore), show it.
+  useEffect(() => {
+    vcsActions.setReloadHandler((proj) => {
+      setProject(proj);
+      setSelectedChannelId((id) => (proj.channels.some((c) => c.id === id) ? id : (proj.channels[0]?.id ?? 1)));
+      setHintText("Loaded that version of the project");
+    });
+    return () => vcsActions.setReloadHandler(null);
+  }, []);
 
   if (!project) {
     return (
@@ -1095,7 +1094,7 @@ export const App: React.FC = () => {
     editor: editorElement,
     mixer: mixerElement,
     device: deviceElement,
-    git: <SourceControlView onOpenFolder={handleOpenProjectFolder} onSaveAsFolder={handleSaveAsProjectFolder} />,
+    git: <SourceControlView onOpenProject={handleOpenProjectFile} onSaveAs={handleSaveProjectFileAs} />,
     meters: <MetersView telemetryRef={telemetryRef} />,
   };
 
@@ -1108,8 +1107,8 @@ export const App: React.FC = () => {
       onEdit={handleEditAutomation}
     >
     <div className="daw-root">
-      {gitMissing && git.check && <GitRequiredDialog check={git.check} onRecheck={async () => void (await gitActions.checkInstalled())} />}
-      {!gitMissing && pluginNeeds && (
+      {saveVersionFor && <SaveVersionDialog file={saveVersionFor} onSaved={setHintText} onClose={closeSaveVersion} />}
+      {pluginNeeds && (
         <MissingPluginsDialog needs={pluginNeeds} onInstalled={handlePluginsInstalled} onClose={() => setPluginNeeds(null)} />
       )}
       <TopMenuBar
@@ -1132,8 +1131,18 @@ export const App: React.FC = () => {
         onClonePattern={handleClonePattern}
         onClearPattern={handleClearPattern}
         onAddChannel={handleAddChannel}
-        onNewProject={() => void dawBridge.newProject().then(setProject)}
-        onLoadStarter={() => void dawBridge.loadStarterProject().then(setProject)}
+        onNewProject={() =>
+          void dawBridge.newProject().then((proj) => {
+            setProject(proj);
+            void vcsActions.refresh(false);
+          })
+        }
+        onLoadStarter={() =>
+          void dawBridge.loadStarterProject().then((proj) => {
+            setProject(proj);
+            void vcsActions.refresh(false);
+          })
+        }
         onLoadDemo={
           isTauri
             ? undefined
@@ -1143,14 +1152,6 @@ export const App: React.FC = () => {
                   setSelectedChannelId(proj.channels[0]?.id ?? 1);
                   setHintText(`Loaded demo: ${proj.name}`);
                 })
-        }
-        onOpenProject={() =>
-          void dawBridge.openProjectDialog().then((proj) => {
-            if (proj) {
-              setProject(proj);
-              setSelectedChannelId(proj.channels[0]?.id ?? 1);
-            }
-          })
         }
         onImportMidi={() =>
           void dawBridge
@@ -1171,12 +1172,13 @@ export const App: React.FC = () => {
             .then((path) => path && setHintText(`Exported MIDI to ${path}`))
             .catch((err) => setHintText(String(err)))
         }
-        onSaveProject={() => void dawBridge.saveProjectDialog()}
-        onNewProjectFolder={isTauri ? handleNewProjectFolder : undefined}
+        onNewProjectFile={isTauri ? handleNewProjectFile : undefined}
         onOpenProjectFile={isTauri ? handleOpenProjectFile : undefined}
-        onOpenProjectFolder={isTauri ? handleOpenProjectFolder : undefined}
-        onSaveToFolder={isTauri ? () => void handleSaveToFolder() : undefined}
-        onSaveAsProjectFolder={isTauri ? handleSaveAsProjectFolder : undefined}
+        onSaveProjectFile={isTauri ? () => void handleSaveProjectFile() : undefined}
+        onSaveProjectFileAs={isTauri ? handleSaveProjectFileAs : undefined}
+        onSaveVersion={isTauri ? handleSaveVersion : undefined}
+        onShowVersions={isTauri ? () => setShowGit(true) : undefined}
+        onImportProjectFolder={isTauri ? handleImportProjectFolder : undefined}
         onCheckProjectPlugins={isTauri ? () => checkProjectPlugins(true) : undefined}
         onRescanPlugins={handleRescanPlugins}
         onSetView={(next) => {
@@ -1301,12 +1303,8 @@ export const App: React.FC = () => {
           >
             <GitBranch size={12} />
             <span>
-              {git.mode === "real" && !git.projectDir
-                ? "Not in a folder"
-                : git.mode === "real" && !git.isRepo
-                  ? "No Git"
-                  : git.branch}
-              {git.isRepo && git.files.length > 0 ? ` · ${git.files.length}` : ""}
+              {vcs.mode === "real" && !vcs.file ? "Not saved" : vcs.viewing ? `${vcs.branch} @ ${vcs.viewing.slice(0, 7)}` : vcs.branch}
+              {vcs.files.length > 0 ? ` · ${vcs.files.length}` : ""}
             </span>
           </button>
           <span className="status-hint" key={statusHint}>

@@ -78,19 +78,17 @@ interface TopMenuBarProps {
   onLoadStarter: () => void;
   /** Browser demo only: load one of the bundled demo songs. */
   onLoadDemo?: (id: DemoSongId) => void;
-  /** Opens a single `.dsp` file. */
-  onOpenProject: () => void;
   onImportMidi: () => void;
   onExportMidi: (patternOnly: boolean) => void;
-  /** Saves a single `.dsp` file. */
-  onSaveProject: () => void;
-  /** Desktop app: project folders under Git. Absent in the browser demo. */
-  onNewProjectFolder?: () => void;
+  /** Desktop app: projects as `.gnote` files. Absent in the browser demo. */
+  onNewProjectFile?: () => void;
   onOpenProjectFile?: () => void;
-  onOpenProjectFolder?: () => void;
-  onSaveToFolder?: () => void;
-  onSaveAsProjectFolder?: () => void;
-  /** Checks the open project folder for plugins this computer lacks. */
+  onSaveProjectFile?: () => void;
+  onSaveProjectFileAs?: () => void;
+  onSaveVersion?: () => void;
+  onShowVersions?: () => void;
+  onImportProjectFolder?: () => void;
+  /** Checks the open project for plugins this computer lacks. */
   onCheckProjectPlugins?: () => void;
   /** Opens the export dialog with this format chosen. */
   onExport: (format: ExportFormat) => void;
@@ -141,15 +139,15 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onNewProject,
   onLoadStarter,
   onLoadDemo,
-  onOpenProject,
   onImportMidi,
   onExportMidi,
-  onSaveProject,
-  onNewProjectFolder,
+  onNewProjectFile,
   onOpenProjectFile,
-  onOpenProjectFolder,
-  onSaveToFolder,
-  onSaveAsProjectFolder,
+  onSaveProjectFile,
+  onSaveProjectFileAs,
+  onSaveVersion,
+  onShowVersions,
+  onImportProjectFolder,
   onCheckProjectPlugins,
   onExport,
   songMode,
@@ -293,24 +291,30 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
       case "file":
         return (
           <>
-            {onNewProjectFolder && (
+            {onNewProjectFile && (
               <>
-                <button onClick={run(onNewProjectFolder)}>
-                  <span>New project folder…</span>
+                <button onClick={run(onNewProjectFile)}>
+                  <span>New project…</span>
                 </button>
                 <button onClick={run(onOpenProjectFile ?? (() => {}))}>
                   <span>Open project…</span>
                   <span className="menu-meta">.gnote</span>
                 </button>
-                <button onClick={run(onOpenProjectFolder ?? (() => {}))}>
-                  <span>Open project folder…</span>
-                </button>
-                <button onClick={run(onSaveToFolder ?? (() => {}))}>
+                <button onClick={run(onSaveProjectFile ?? (() => {}))}>
                   <span>Save</span>
                   <span className="menu-meta">Ctrl+S</span>
                 </button>
-                <button onClick={run(onSaveAsProjectFolder ?? (() => {}))}>
-                  <span>Save as project folder…</span>
+                <button onClick={run(onSaveVersion ?? (() => {}))}>
+                  <span>Save version…</span>
+                </button>
+                <button onClick={run(onShowVersions ?? (() => {}))}>
+                  <span>Version history</span>
+                </button>
+                <button onClick={run(onSaveProjectFileAs ?? (() => {}))}>
+                  <span>Save as…</span>
+                </button>
+                <button onClick={run(onImportProjectFolder ?? (() => {}))}>
+                  <span>Import project folder…</span>
                 </button>
                 {onCheckProjectPlugins && (
                   <button onClick={run(onCheckProjectPlugins)}>
@@ -321,7 +325,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               </>
             )}
             <button onClick={run(onNewProject)}>
-              <span>{onNewProjectFolder ? "New unsaved project" : "New project"}</span>
+              <span>{onNewProjectFile ? "New unsaved project" : "New project"}</span>
             </button>
             <button onClick={run(onLoadStarter)}>Load starter beat</button>
             {onLoadDemo && (
@@ -337,12 +341,6 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               </>
             )}
             <div className="menu-sep" />
-            <button onClick={run(onOpenProject)}>
-              <span>{onNewProjectFolder ? "Open .dsp file…" : "Open…"}</span>
-            </button>
-            <button onClick={run(onSaveProject)}>
-              <span>{onNewProjectFolder ? "Export .dsp file…" : "Save as…"}</span>
-            </button>
             <button onClick={run(onImportMidi)}>
               <span>Import MIDI…</span>
               <span className="menu-meta">.mid</span>

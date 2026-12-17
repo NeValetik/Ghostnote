@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Copy, Download, X } from "lucide-react";
-import { gitApi, type PluginInstallResult, type PluginNeed, type PluginProgress } from "../git/gitApi";
+import { vcsApi, type PluginInstallResult, type PluginNeed, type PluginProgress } from "../vcs/vcsApi";
 
 interface Props {
   needs: PluginNeed[];
@@ -31,7 +31,7 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, onInstalled, onCl
   useEffect(() => {
     let off: (() => void) | undefined;
     let dead = false;
-    void gitApi.onPluginProgress((p) => setProgress((cur) => ({ ...cur, [p.id]: p }))).then((u) => {
+    void vcsApi.onPluginProgress((p) => setProgress((cur) => ({ ...cur, [p.id]: p }))).then((u) => {
       if (dead) u();
       else off = u;
     });
@@ -52,7 +52,7 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, onInstalled, onCl
     setBusy(true);
     setError(null);
     try {
-      const out = await gitApi.installPlugins(pending.map((n) => n.id));
+      const out = await vcsApi.installPlugins(pending.map((n) => n.id));
       setResults((cur) => ({ ...cur, ...Object.fromEntries(out.map((r) => [r.id, r])) }));
       if (out.some((r) => r.ok)) await onInstalled();
     } catch (e) {

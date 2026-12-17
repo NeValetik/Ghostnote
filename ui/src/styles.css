@@ -5671,3 +5671,135 @@ textarea:focus-visible {
   white-space: nowrap;
   user-select: text;
 }
+
+/* ---- saved versions ---- */
+
+.sc-version .sc-commit-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sc-version.open,
+.sc-version .sc-commit-row:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+.sc-version.current .sc-commit-msg {
+  font-weight: 600;
+}
+.sc-version-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 10px 10px 32px;
+}
+.sc-version-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  opacity: 0.75;
+}
+.sc-version-file span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-version-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.sc-version-actions button,
+.sc-viewing button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.sc-version-actions button:hover,
+.sc-viewing button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+}
+.sc-version-actions button.sc-confirm {
+  border-color: rgba(155, 120, 252, 0.6);
+  background: rgba(155, 120, 252, 0.2);
+}
+.sc-version-note {
+  margin-top: 4px;
+  font-size: 11px;
+  opacity: 0.75;
+  overflow-wrap: anywhere;
+}
+.sc-viewing {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 10px 10px;
+  padding: 9px;
+  border: 1px solid rgba(155, 120, 252, 0.4);
+  border-radius: 8px;
+  background: rgba(155, 120, 252, 0.1);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.sc-viewing > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.savever-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+  font-size: 12px;
+}
+.savever-field input[type="text"] {
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  color: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.savever-field input[type="text"]:focus {
+  border-color: rgba(155, 120, 252, 0.7);
+}
+.savever-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  font-size: 12px;
+}
+.savever-dir {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.savever-dir code {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
