@@ -5,7 +5,7 @@
   <img src="docs/assets/logo-lockup-light.png" alt="Ghostnote" height="72">
 </picture>
 
-**Ghostnote:: Your free, open-source studio for beats, melodies and mixes.**
+**Ghostnote :: Your free, open-source studio for beats, melodies and mixes.**
 
 [![version](https://img.shields.io/badge/version-0.0.1-9b78fc?style=flat-square)](#status)
 [![platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-2d2d2d?style=flat-square)](#getting-started)
