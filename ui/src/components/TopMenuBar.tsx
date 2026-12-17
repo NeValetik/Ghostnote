@@ -541,10 +541,10 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           <button
             className={editorMode === "playlist" ? "active" : ""}
             onClick={() => onSetEditorMode("playlist")}
-            title="Arrangement (F5)"
+            title="Composition (F5)"
           >
             <ListMusic size={13} />
-            <span className="view-switch-label">Arrange</span>
+            <span className="view-switch-label">Compose</span>
           </button>
           <button
             className={editorMode === "roll" ? "active" : ""}

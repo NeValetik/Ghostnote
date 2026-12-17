@@ -1742,6 +1742,26 @@ export const dawBridge = {
     return enabled;
   },
 
+  async renamePattern(index: number, name: string): Promise<Project> {
+    if (isTauri) return invoke<Project>("rename_pattern", { index, name });
+    const pat = mockProject.patterns[index];
+    if (pat && name.trim()) pat.name = name.trim();
+    return structuredClone(mockProject);
+  },
+
+  async deletePattern(index: number): Promise<Project> {
+    if (isTauri) return invoke<Project>("delete_pattern", { index });
+    if (mockProject.patterns.length <= 1) throw new Error("A project needs at least one pattern");
+    mockProject.patterns.splice(index, 1);
+    mockProject.arrangement = mockProject.arrangement
+      .filter((c) => c.pattern !== index)
+      .map((c) => (c.pattern > index ? { ...c, pattern: c.pattern - 1 } : c));
+    if (mockProject.active_pattern > index || mockProject.active_pattern >= mockProject.patterns.length) {
+      mockProject.active_pattern = Math.max(0, mockProject.active_pattern - 1);
+    }
+    return structuredClone(mockProject);
+  },
+
   async selectPattern(index: number): Promise<Project> {
     if (isTauri) return invoke<Project>("select_pattern", { index });
     mockProject.active_pattern = index;

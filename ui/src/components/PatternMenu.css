@@ -1,0 +1,54 @@
+.pattern-menu {
+  position: fixed;
+  z-index: 350;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  background: var(--bg-1);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.pattern-menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-hi);
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.pattern-menu button:hover:not(:disabled) {
+  background: var(--bg-2);
+}
+
+.pattern-menu button.danger:hover:not(:disabled) {
+  background: rgba(224, 92, 92, 0.16);
+  color: #f08a8a;
+}
+
+.pattern-menu button:disabled {
+  opacity: 0.4;
+}
+
+.pattern-menu kbd {
+  color: var(--text-sub);
+  font: inherit;
+}
+
+.picker-rename {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 5px;
+  border: 1px solid #9486e8;
+  border-radius: 4px;
+  background: var(--bg-0);
+  color: var(--text-hi);
+  font-size: 10.5px;
+  outline: none;
+}

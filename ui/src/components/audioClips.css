@@ -1,0 +1,107 @@
+/* Sounds (a pattern that just plays one audio file) are purple; patterns stay neutral. */
+.picker-kind {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.picker-kind svg {
+  flex-shrink: 0;
+  opacity: 0.6;
+}
+
+.picker-item.audio {
+  background: rgba(148, 134, 232, 0.035);
+  box-shadow: inset 0 0 0 1px transparent;
+  transition:
+    background var(--fast) var(--ease),
+    box-shadow var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+
+.picker-item.audio:hover {
+  background: rgba(148, 134, 232, 0.11);
+  box-shadow: inset 0 0 0 1px rgba(148, 134, 232, 0.28);
+}
+
+.picker-item.audio.active {
+  background: rgba(148, 134, 232, 0.27);
+  box-shadow: inset 0 0 0 1px #a99df0;
+  color: #fff;
+}
+
+.picker-item.audio .picker-bar {
+  background: rgba(148, 134, 232, 0.35);
+}
+
+.picker-item.audio.active .picker-bar {
+  background: #c3b9ff;
+}
+
+.picker-item.audio .picker-kind svg {
+  color: #a99df0;
+  opacity: 0.5;
+  transition: opacity var(--fast) var(--ease);
+}
+
+.picker-item.audio:hover .picker-kind svg {
+  opacity: 0.8;
+}
+
+.picker-item.audio.active .picker-kind svg {
+  color: #d6ceff;
+  opacity: 1;
+}
+
+.picker-wave {
+  display: block;
+  width: 100%;
+  height: 20px;
+  opacity: 0.38;
+  transition:
+    opacity var(--fast) var(--ease),
+    filter var(--fast) var(--ease);
+}
+
+.picker-item.audio:hover .picker-wave {
+  opacity: 0.7;
+}
+
+.picker-item.audio.active .picker-wave {
+  opacity: 1;
+  filter: brightness(1.2);
+}
+
+.pl-clip.audio {
+  background: rgba(148, 134, 232, 0.1);
+  border-color: rgba(148, 134, 232, 0.34);
+}
+
+.pl-clip.audio.clip-selected {
+  background: rgba(148, 134, 232, 0.26);
+  border-color: #c3b9ff;
+  box-shadow: 0 0 0 1px #c3b9ff;
+}
+
+/* Crop handles on both edges of a sound. */
+.pl-clip-trim {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: ew-resize;
+  transition: background var(--fast) var(--ease);
+}
+
+.pl-clip.audio:hover .pl-clip-trim,
+.pl-clip.audio:hover .pl-clip-resize {
+  background: rgba(169, 157, 240, 0.22);
+}
+
+.pl-clip.audio .pl-clip-trim:hover,
+.pl-clip.audio .pl-clip-resize:hover {
+  background: rgba(169, 157, 240, 0.55);
+}

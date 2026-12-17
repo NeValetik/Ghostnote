@@ -510,6 +510,14 @@ export const App: React.FC = () => {
     void dawBridge.selectPattern(idx).then(setProject);
   };
 
+  const handleRenamePattern = (idx: number, name: string) => {
+    void dawBridge.renamePattern(idx, name).then(setProject).catch((err) => setHintText(String(err)));
+  };
+
+  const handleDeletePattern = (idx: number) => {
+    void dawBridge.deletePattern(idx).then(setProject).catch((err) => setHintText(String(err)));
+  };
+
   const handleClonePattern = () => {
     void dawBridge.cloneActivePattern().then(setProject).catch((err) => setHintText(String(err)));
   };
@@ -819,8 +827,10 @@ export const App: React.FC = () => {
       .dropSampleToArrangement(path, name, track, bar)
       .then((proj) => {
         setProject(proj);
+        // Audio lands on the playlist, so Play has to play the playlist.
+        if (!songMode) handleSetSongMode(true);
         const clean = name.replace(/\.[^.]+$/, "").replace(/_/g, " ");
-        setHintText(`Placed “${clean}” on track ${track + 1}, bar ${bar + 1}`);
+        setHintText(`Placed “${clean}” on track ${track + 1}, bar ${Number((bar + 1).toFixed(2))}`);
       })
       .catch((err) => setHintText(String(err)));
   };
@@ -1018,6 +1028,8 @@ export const App: React.FC = () => {
           isExpanded={editorExpanded}
           onToggleExpand={() => setEditorExpanded((v) => !v)}
           onSelectPattern={handleSelectPattern}
+          onRenamePattern={handleRenamePattern}
+          onDeletePattern={handleDeletePattern}
           onSetHint={setHintText}
           onArrangementChange={handleArrangementChange}
           onSeek={handleSeek}

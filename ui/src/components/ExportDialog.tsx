@@ -154,7 +154,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                   </span>
                 </>
               ) : (
-                <span className="export-warn">The arrangement is empty. Place patterns on the playlist first.</span>
+                <span className="export-warn">The composition is empty. Place patterns on the playlist first.</span>
               )}
             </div>
 
@@ -226,7 +226,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                 <div className="export-stems-head">
                   {stems.length > 0
                     ? `${stems.length} WAV files, one per mixer track, all the same length. Master effects and the master fader are not applied.`
-                    : "No instrument plays in the arrangement, so there is nothing to export."}
+                    : "No instrument plays in the composition, so there is nothing to export."}
                 </div>
                 <ol className="export-stem-list">
                   {stems.map((s, i) => (

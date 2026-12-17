@@ -113,6 +113,8 @@ export interface ArrangementClip {
   pattern: number;
   length_bars: number;
   muted: boolean;
+  /** How far into the sound the clip starts, in bars (cropped from the left). */
+  offset_bars?: number;
 }
 
 /** What an automation clip moves. Inserts are 1-based; `bus` 0 is Master. Mirrors the engine's enum. */

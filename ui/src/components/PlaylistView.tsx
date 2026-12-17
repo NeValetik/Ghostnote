@@ -16,9 +16,13 @@ import {
   Maximize2,
   Minimize2,
   Activity,
+  AudioLines,
+  LayoutGrid,
 } from "lucide-react";
 import { patternLoopSteps, type ArrangementClip, type AutomationClip, type AutomationTarget, type PluginDescriptor, type Project, type Telemetry } from "../types";
 import { PatternShadow } from "./PatternShadow";
+import { AudioThumb, ClipWaveform, audioClipPath } from "./ClipWaveform";
+import { ConfirmDelete, PatternMenu, RenameField } from "./PatternMenu";
 import { beginDrag, useDropTarget } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
 
@@ -28,6 +32,8 @@ interface PlaylistClip {
   bar: number;
   patternIndex: number;
   lengthBars: number;
+  /** How far into the sound the clip starts, in bars (cropped from the left). */
+  offsetBars: number;
   muted?: boolean;
 }
 
@@ -39,6 +45,8 @@ interface PlaylistViewProps {
   isExpanded?: boolean;
   onToggleExpand?: () => void;
   onSelectPattern: (idx: number) => void;
+  onRenamePattern: (idx: number, name: string) => void;
+  onDeletePattern: (idx: number) => void;
   onSetHint: (text: string) => void;
   /** The playlist changed (debounced); the app stores it in the project. */
   onArrangementChange: (clips: ArrangementClip[], mutedTracks: number[]) => void;
@@ -65,6 +73,7 @@ const toUi = (c: ArrangementClip): PlaylistClip => ({
   bar: c.bar,
   patternIndex: c.pattern,
   lengthBars: c.length_bars,
+  offsetBars: c.offset_bars ?? 0,
   muted: c.muted,
 });
 const toModel = (c: PlaylistClip): ArrangementClip => ({
@@ -73,8 +82,12 @@ const toModel = (c: PlaylistClip): ArrangementClip => ({
   bar: c.bar,
   pattern: c.patternIndex,
   length_bars: c.lengthBars,
+  offset_bars: c.offsetBars,
   muted: !!c.muted,
 });
+
+/** Sounds crop to the nearest 16th note; patterns resize by whole bars. */
+const cropSnap = (bars: number, free: boolean) => (free ? Math.round(bars * 256) / 256 : Math.round(bars * 16) / 16);
 
 /** Free (Alt) positions keep this resolution, in bars. */
 const FREE_GRID = 1 / 256;
@@ -85,7 +98,7 @@ const fmtBar = (bar: number) => (Number.isInteger(bar) ? `${bar + 1}` : (bar + 1
 type Tool = "draw" | "paint" | "delete" | "mute" | "slice" | "select";
 
 const TOOLS: { id: Tool; label: string; hint: string; icon: React.ReactNode }[] = [
-  { id: "draw", label: "Draw", hint: "Click to place · drag to move · drag the right edge to resize", icon: <Pencil size={13} /> },
+  { id: "draw", label: "Draw", hint: "Click to place · Shift+click to select · drag to move · drag the right edge to resize", icon: <Pencil size={13} /> },
   { id: "paint", label: "Paint", hint: "Drag across a track to paint clips", icon: <Paintbrush size={13} /> },
   { id: "delete", label: "Delete", hint: "Click or drag over clips to delete", icon: <Eraser size={13} /> },
   { id: "mute", label: "Mute", hint: "Click a clip to mute or unmute it", icon: <VolumeX size={13} /> },
@@ -102,7 +115,8 @@ const ZOOM_MAX = 128;
 
 type Drag =
   | { type: "move"; startX: number; startY: number; origin: Map<number, { bar: number; track: number }> }
-  | { type: "resize"; clipId: number; startX: number; startLen: number }
+  | { type: "resize"; clipId: number; startX: number; startLen: number; audio: boolean; maxLen: number }
+  | { type: "trim"; clipId: number; startX: number; bar: number; len: number; offset: number; minBar: number }
   | { type: "paint"; track: number }
   | { type: "erase" };
 
@@ -136,6 +150,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   isExpanded,
   onToggleExpand,
   onSelectPattern,
+  onRenamePattern,
+  onDeletePattern,
   onSetHint,
   onArrangementChange,
   onSeek,
@@ -149,6 +165,26 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   onCreateAutomation,
 }) => {
   const [clips, setClips] = useState<PlaylistClip[]>(() => project.arrangement.map(toUi));
+  // The pattern list: its right-click menu, the item being renamed, a delete waiting for a yes.
+  const [patternMenu, setPatternMenu] = useState<{ idx: number; x: number; y: number } | null>(null);
+  const [renaming, setRenaming] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState<number | null>(null);
+  const closePatternMenu = React.useCallback(() => setPatternMenu(null), []);
+  const cancelDelete = React.useCallback(() => setDeleting(null), []);
+  const deletePattern = (idx: number) => {
+    setDeleting(null);
+    setSelected(new Set());
+    onDeletePattern(idx);
+  };
+  const requestDelete = (idx: number) => {
+    if (project.patterns.length <= 1) {
+      onSetHint("A project needs at least one pattern");
+    } else if (clips.some((c) => c.patternIndex === idx)) {
+      setDeleting(idx);
+    } else {
+      deletePattern(idx);
+    }
+  };
   const [mutedTracks, setMutedTracks] = useState<Set<number>>(() => new Set(project.muted_tracks));
   const [tool, setTool] = useState<Tool>("draw");
   const [clipLen, setClipLen] = useState<number | "auto">("auto");
@@ -254,12 +290,24 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
   // Patterns or sounds dragged from the picker / browser land on the bar and track under the pointer.
   const [dropAt, setDropAt] = useState<{ track: number; bar: number; label: string; widthBars: number } | null>(null);
+  // Drops snap to whole bars unless Alt is held. Drag events don't carry the key, so track it.
+  const altRef = useRef(false);
+  useEffect(() => {
+    const read = (e: KeyboardEvent | PointerEvent) => {
+      altRef.current = e.altKey;
+    };
+    const events = ["keydown", "keyup", "pointermove", "pointerup"] as const;
+    events.forEach((type) => window.addEventListener(type, read, true));
+    return () => events.forEach((type) => window.removeEventListener(type, read, true));
+  }, []);
   const cellAt = (x: number, y: number) => {
     const el = document.elementFromPoint(x, y)?.closest("[data-track]") as HTMLElement | null;
     if (!el) return null;
     const track = Number(el.dataset.track);
-    const bar = Math.floor((x - el.getBoundingClientRect().left) / barPx);
-    return bar >= 0 && bar < TOTAL_BARS ? { track, bar } : null;
+    const raw = (x - el.getBoundingClientRect().left) / barPx;
+    if (raw < 0) return null;
+    const bar = altRef.current ? freeRound(raw) : Math.floor(raw);
+    return bar < TOTAL_BARS ? { track, bar } : null;
   };
   const dropRef = useDropTarget<HTMLDivElement>({
     accepts: ["pattern", "sample", "plugin"],
@@ -296,12 +344,14 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           onSetHint("That spot is taken — drop on empty space");
           return;
         }
+        setSelected(new Set());
         onDropSample?.(payload.path, payload.name, cell.track, cell.bar);
       } else if (payload.kind === "plugin") {
         if (clipAt(cell.track, cell.bar)) {
           onSetHint("That spot is taken — drop on empty space");
           return;
         }
+        setSelected(new Set());
         onDropPlugin?.(payload.pluginId, payload.name, cell.track, cell.bar);
       }
     },
@@ -345,6 +395,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       paths.forEach((path, i) => {
         const track = cell.track + i;
         if (track >= TOTAL_TRACKS || clipAt(track, cell.bar)) return;
+        setSelected(new Set());
         onDropSample?.(path, fileName(path), track, cell.bar);
         placed++;
       });
@@ -366,10 +417,12 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       track,
       bar,
       patternIndex,
+      offsetBars: 0,
       lengthBars: Math.max(1, Math.min(lenFor(patternIndex), nextStart - bar)),
     };
     clipsRef.current = [...clipsRef.current, clip];
     setClips(clipsRef.current);
+    setSelected((prev) => (prev.size > 0 ? new Set() : prev));
     return true;
   };
 
@@ -400,6 +453,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     if (e.button !== 0) return;
     const bar = laneBar(e, e.currentTarget);
     if (tool === "draw") {
+      if (e.shiftKey) return;
       if (placeClip(track, bar)) {
         onSetHint(`Placed ${project.patterns[project.active_pattern]?.name} on track ${track + 1}, bar ${fmtBar(bar)}`);
       }
@@ -451,14 +505,18 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     if (tool === "slice") {
       const rect = e.currentTarget.getBoundingClientRect();
       const raw = (e.clientX - rect.left) / barPx;
-      // Whole bars from the clip start, or exactly here with Alt.
-      const cut = e.altKey ? freeRound(raw) : Math.round(raw);
+      // Whole bars from the clip start (16ths for a sound), or exactly here with Alt.
+      const pat = project.patterns[clip.patternIndex];
+      const audio = !!pat && audioClipPath(pat, project.channels) !== null;
+      const cut = audio ? cropSnap(raw, e.altKey) : e.altKey ? freeRound(raw) : Math.round(raw);
       if (cut > 0 && cut < clip.lengthBars) {
         const right: PlaylistClip = {
           ...clip,
           id: nextIdRef.current++,
           bar: clip.bar + cut,
           lengthBars: clip.lengthBars - cut,
+          // The second half of a sound carries on from the cut instead of starting over.
+          offsetBars: audio ? clip.offsetBars + cut : 0,
         };
         setClips((prev) => [
           ...prev.map((c) => (c.id === clip.id ? { ...c, lengthBars: cut } : c)),
@@ -471,15 +529,39 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
     onSelectPattern(clip.patternIndex);
 
-    // Right-edge grab resizes (draw/paint/select).
+    // Right-edge grab resizes (draw/paint/select); a sound also crops from its left edge.
     const rect = e.currentTarget.getBoundingClientRect();
+    const pat = project.patterns[clip.patternIndex];
+    const audio = !!pat && audioClipPath(pat, project.channels) !== null;
+    const others = clipsRef.current.filter((c) => c.track === clip.track && c.id !== clip.id);
     if (e.clientX > rect.right - 7) {
-      dragRef.current = { type: "resize", clipId: clip.id, startX: e.clientX, startLen: clip.lengthBars };
+      const maxLen = others
+        .filter((c) => c.bar > clip.bar)
+        .reduce((m, c) => Math.min(m, c.bar - clip.bar), TOTAL_BARS - clip.bar);
+      dragRef.current = { type: "resize", clipId: clip.id, startX: e.clientX, startLen: clip.lengthBars, audio, maxLen };
+      return;
+    }
+    if (audio && e.clientX < rect.left + 7) {
+      const minBar = others
+        .filter((c) => c.bar < clip.bar)
+        .reduce((m, c) => Math.max(m, c.bar + c.lengthBars), 0);
+      dragRef.current = {
+        type: "trim",
+        clipId: clip.id,
+        startX: e.clientX,
+        bar: clip.bar,
+        len: clip.lengthBars,
+        offset: clip.offsetBars,
+        minBar,
+      };
       return;
     }
 
     let moving = new Set<number>([clip.id]);
-    if (tool === "select") {
+    // The pen selects with Shift, and drags a selection it is grabbed by.
+    const selecting = tool === "select" || (tool === "draw" && (e.shiftKey || selected.has(clip.id)));
+    if (tool === "draw" && !selecting && selected.size > 0) setSelected(new Set());
+    if (selecting) {
       if (e.shiftKey) {
         const next = new Set(selected);
         if (next.has(clip.id)) next.delete(clip.id);
@@ -524,9 +606,21 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       );
     } else if (drag.type === "resize") {
       const raw = drag.startLen + (e.clientX - drag.startX) / barPx;
-      const len = free ? Math.max(1 / 16, freeRound(raw)) : Math.max(1, Math.round(raw));
+      const len = drag.audio
+        ? Math.min(drag.maxLen, Math.max(1 / 16, cropSnap(raw, free)))
+        : free ? Math.max(1 / 16, freeRound(raw)) : Math.max(1, Math.round(raw));
       setClips((prev) =>
         prev.map((c) => (c.id === drag.clipId ? { ...c, lengthBars: Math.min(TOTAL_BARS - c.bar, len) } : c))
+      );
+    } else if (drag.type === "trim") {
+      // The sound stays put on the timeline: the clip's start and its offset move together.
+      const raw = cropSnap((e.clientX - drag.startX) / barPx, free);
+      const least = Math.max(-drag.offset, drag.minBar - drag.bar);
+      const d = Math.min(Math.max(raw, least), Math.max(least, drag.len - 1 / 16));
+      setClips((prev) =>
+        prev.map((c) =>
+          c.id === drag.clipId ? { ...c, bar: drag.bar + d, lengthBars: drag.len - d, offsetBars: drag.offset + d } : c
+        )
       );
     }
   };
@@ -571,7 +665,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     <section className="pane playlist-window" {...pane.paneProps}>
       <div className="pane-head">
         <div className="pane-title-group">
-          <span className="pane-title">Arrangement</span>
+          <span className="pane-title">Composition</span>
         </div>
 
         <div className="edit-toolbar">
@@ -580,7 +674,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
               <button
                 className={`icon-btn sm ${isPlayingSong ? "active" : ""}`}
                 onClick={onTogglePlaySong}
-                title={isPlayingSong ? "Pause arrangement" : "Play arrangement"}
+                title={isPlayingSong ? "Pause composition" : "Play composition"}
               >
                 {isPlayingSong ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
               </button>
@@ -667,23 +761,81 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         {/* Pattern picker */}
         <div className="playlist-picker">
           <div className="picker-list">
-            {project.patterns.map((pat, idx) => (
+            {project.patterns.map((pat, idx) => {
+              const audioPath = audioClipPath(pat, project.channels);
+              const shadow = <PatternShadow pattern={pat} channels={project.channels} className="picker-shadow" />;
+              if (renaming === idx) {
+                return (
+                  <div key={`rename${idx}`} className={`picker-item ${audioPath ? "audio" : ""} active`}>
+                    <RenameField
+                      name={pat.name}
+                      onDone={(name) => {
+                        setRenaming(null);
+                        if (name?.trim() && name.trim() !== pat.name) onRenamePattern(idx, name.trim());
+                      }}
+                    />
+                  </div>
+                );
+              }
+              return (
               <button
                 key={pat.name + idx}
-                className={`picker-item ${idx === project.active_pattern ? "active" : ""}`}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  onSelectPattern(idx);
+                  setPatternMenu({ idx, x: e.clientX, y: e.clientY });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key !== "F2" && e.key !== "Delete") return;
+                  // Handled here, so Delete doesn't also remove the clips selected on the grid.
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.key === "F2") setRenaming(idx);
+                  else requestDelete(idx);
+                }}
+                className={`picker-item ${audioPath ? "audio" : ""} ${idx === project.active_pattern ? "active" : ""}`}
                 onPointerDown={(e) => beginDrag(e, { kind: "pattern", index: idx, name: pat.name })}
                 onClick={() => onSelectPattern(idx)}
-                title="Click to edit · drag onto the playlist to place it"
+                title="Click to edit · drag onto the playlist to place it · right-click to rename or delete"
               >
                 <span className="picker-bar" />
                 <span className="picker-main">
-                  <span className="picker-name">{pat.name}</span>
-                  <PatternShadow pattern={pat} channels={project.channels} className="picker-shadow" />
+                  <span className="picker-kind">
+                    {audioPath ? <AudioLines size={11} /> : <LayoutGrid size={11} />}
+                    <span className="picker-name">{pat.name}</span>
+                  </span>
+                  {audioPath ? <AudioThumb path={audioPath} fallback={shadow} /> : shadow}
                 </span>
               </button>
-            ))}
+              );
+            })}
           </div>
         </div>
+
+        {patternMenu && (
+          <PatternMenu
+            x={patternMenu.x}
+            y={patternMenu.y}
+            canDelete={project.patterns.length > 1}
+            onRename={() => {
+              setRenaming(patternMenu.idx);
+              setPatternMenu(null);
+            }}
+            onDelete={() => {
+              requestDelete(patternMenu.idx);
+              setPatternMenu(null);
+            }}
+            onClose={closePatternMenu}
+          />
+        )}
+        {deleting !== null && project.patterns[deleting] && (
+          <ConfirmDelete
+            name={project.patterns[deleting].name}
+            clips={clips.filter((c) => c.patternIndex === deleting).length}
+            onDelete={() => deletePattern(deleting)}
+            onCancel={cancelDelete}
+          />
+        )}
 
         {/* Timeline: scrolls both ways; ruler sticks to the top, track headers to the left */}
         <div
@@ -768,10 +920,19 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
                       {rowClips.map((clip) => {
                         const pat = project.patterns[clip.patternIndex];
+                        const audioPath = pat ? audioClipPath(pat, project.channels) : null;
+                        const shadow = pat && (
+                          <PatternShadow
+                            pattern={pat}
+                            channels={project.channels}
+                            lengthSteps={clip.lengthBars * 16}
+                            className="pl-clip-shadow"
+                          />
+                        );
                         return (
                           <div
                             key={clip.id}
-                            className={`pl-clip ${clip.muted ? "clip-muted" : ""} ${
+                            className={`pl-clip ${audioPath ? "audio" : ""} ${clip.muted ? "clip-muted" : ""} ${
                               selected.has(clip.id) ? "clip-selected" : ""
                             }`}
                             style={{ left: clip.bar * barPx, width: clip.lengthBars * barPx }}
@@ -780,21 +941,26 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                             title={`${pat?.name ?? "Pattern"} · bar ${fmtBar(clip.bar)} · right-click (hold and drag) to delete · Alt+drag to place freely`}
                           >
                             <div className="pl-clip-head">{pat?.name ?? "Pattern"}</div>
-                            {pat && (
+                            {pat && !audioPath && (
                               <PatternEnds
                                 patternBars={pat.num_steps / 16}
                                 clipBars={clip.lengthBars}
                                 barPx={barPx}
                               />
                             )}
-                            {pat && (
-                              <PatternShadow
-                                pattern={pat}
-                                channels={project.channels}
-                                lengthSteps={clip.lengthBars * 16}
-                                className="pl-clip-shadow"
+                            {pat && audioPath ? (
+                              <ClipWaveform
+                                path={audioPath}
+                                bpm={project.bpm}
+                                loopBars={patternLoopSteps(pat) / 16}
+                                offsetBars={clip.offsetBars}
+                                barPx={barPx}
+                                fallback={shadow}
                               />
+                            ) : (
+                              shadow
                             )}
+                            {audioPath && <span className="pl-clip-trim" />}
                             <span className="pl-clip-resize" />
                           </div>
                         );
