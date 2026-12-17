@@ -16,6 +16,7 @@ use engine::{
     PluginGarbage, Project, RenderChannel, RenderFxSlot, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
 };
 mod gitnative;
+mod midi_in;
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
@@ -241,6 +242,7 @@ struct AppState {
     garbage: PluginGarbage,
     channel_ids: Mutex<Vec<u32>>,
     shutdown: Arc<AtomicBool>,
+    midi: midi_in::MidiState,
 }
 
 impl DawState {
@@ -2250,6 +2252,24 @@ fn import_midi(state: State<AppState>) -> Result<Option<MidiImportDto>, String> 
     Ok(Some(MidiImportDto { project: daw.project.clone(), pattern: index, channels: ids.len(), warnings: plan.warnings }))
 }
 
+/// The MIDI input ports the system lists.
+#[tauri::command]
+fn list_midi_inputs() -> Result<Vec<String>, String> {
+    midi_in::list_inputs()
+}
+
+/// Plays notes from the named MIDI input on the selected channel; `None` disconnects.
+#[tauri::command]
+fn connect_midi_input(app: tauri::AppHandle, state: State<AppState>, name: Option<String>) -> Result<Option<String>, String> {
+    midi_in::connect(&app, &state.midi, name)
+}
+
+/// The channel hardware MIDI notes play (the one selected in the app).
+#[tauri::command]
+fn set_midi_target(state: State<AppState>, channel_id: u32) {
+    state.midi.set_target(channel_id);
+}
+
 #[tauri::command]
 fn cancel_export(state: State<AppState>) -> Result<(), String> {
     let daw = state.daw.lock().map_err(|e| e.to_string())?;
@@ -2783,6 +2803,7 @@ fn main() {
         garbage,
         channel_ids: Mutex::new(initial_ids),
         shutdown: Arc::clone(&shutdown),
+        midi: midi_in::MidiState::default(),
     };
 
     tauri::Builder::default()
@@ -2869,6 +2890,9 @@ fn main() {
             export_stems,
             export_midi,
             import_midi,
+            list_midi_inputs,
+            connect_midi_input,
+            set_midi_target,
             reset_loudness,
             set_playing,
             stop_playback,
