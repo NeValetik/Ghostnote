@@ -18,6 +18,9 @@ interface KnobProps {
 /** Neutral arc color for secondary knobs (pan, swing). */
 export const KNOB_NEUTRAL = "#8e8e8e";
 
+/** Blue arc for level knobs (volume), matching the meters and faders. */
+export const KNOB_LEVEL = "#4f8cff";
+
 /**
  * Minimal rotary: thin arc track, soft disc, pointer. Hover states are CSS-driven.
  */

@@ -14,7 +14,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import type { ExportFormat, PluginDescriptor, Project, Telemetry, WorkspaceView } from "../types";
-import { Knob } from "./Knob";
+import { Knob, KNOB_LEVEL } from "./Knob";
 import { WindowControls } from "./WindowControls";
 
 /** Project title: looks like a text field at rest, edits in place on click. Enter saves, Esc cancels. */
@@ -516,6 +516,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             max={1.25}
             defaultValue={0.85}
             size={24}
+            accent={KNOB_LEVEL}
             onChange={onMasterVolumeChange}
             onHint={(h) => onSetHint(h || `Master ${Math.round(project.master_volume * 100)}%`)}
           />
