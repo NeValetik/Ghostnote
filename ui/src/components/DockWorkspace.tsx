@@ -16,8 +16,8 @@ import { Maximize2, Minimize2, Pin, PictureInPicture2, X } from "lucide-react";
  * as a floating window, maximize, or resize by its edges. The layout is saved between sessions.
  */
 
-export type DockPanelId = "browser" | "rack" | "editor" | "mixer" | "device";
-export type OptionalPanelId = "browser" | "mixer" | "device";
+export type DockPanelId = "browser" | "rack" | "editor" | "mixer" | "device" | "git";
+export type OptionalPanelId = "browser" | "mixer" | "device" | "git";
 
 const PANEL_TITLES: Record<DockPanelId, string> = {
   browser: "Browser",
@@ -25,6 +25,7 @@ const PANEL_TITLES: Record<DockPanelId, string> = {
   editor: "Playlist / Piano roll",
   mixer: "Mixer",
   device: "Device Rack",
+  git: "Git",
 };
 
 const CLOSABLE: Record<DockPanelId, boolean> = {
@@ -33,6 +34,7 @@ const CLOSABLE: Record<DockPanelId, boolean> = {
   editor: false,
   mixer: true,
   device: true,
+  git: true,
 };
 
 const LAYOUT_KEY = "ghostnote.layout.v1";
@@ -132,6 +134,12 @@ function addPanel(
   });
 }
 
+/** Source Control opens as a tab next to the browser when there is one. */
+function addGitPanel(api: DockviewApi) {
+  const browser = api.getPanel("browser");
+  return addPanel(api, "git", browser ? { referencePanel: browser, direction: "within" } : { direction: "left" });
+}
+
 function buildDefaultLayout(api: DockviewApi, visible: Record<OptionalPanelId, boolean>) {
   api.clear();
   const rack = addPanel(api, "rack");
@@ -139,6 +147,7 @@ function buildDefaultLayout(api: DockviewApi, visible: Record<OptionalPanelId, b
   const mixer = visible.mixer ? addPanel(api, "mixer", { direction: "below" }) : null;
   const browser = visible.browser ? addPanel(api, "browser", { direction: "left" }) : null;
   if (visible.device) addPanel(api, "device", { direction: "below" });
+  if (visible.git) addGitPanel(api);
 
   const w = api.width;
   const h = api.height;
@@ -198,7 +207,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
       }, 300);
     });
     api.onDidRemovePanel((p) => {
-      if (p.id === "browser" || p.id === "mixer" || p.id === "device") {
+      if (p.id === "browser" || p.id === "mixer" || p.id === "device" || p.id === "git") {
         latest.current.onVisibleChange(p.id, false);
       }
     });
@@ -214,17 +223,18 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
   useEffect(() => {
     const api = apiRef.current;
     if (!ready || !api) return;
-    (["browser", "mixer", "device"] as const).forEach((id) => {
+    (["browser", "mixer", "device", "git"] as const).forEach((id) => {
       const existing = api.getPanel(id);
       if (visible[id] && !existing) {
         const anchor = api.getPanel("rack") ?? api.getPanel("editor");
         if (id === "browser") addPanel(api, id, { direction: "left" });
+        else if (id === "git") addGitPanel(api).api.setActive();
         else addPanel(api, id, anchor ? { referencePanel: anchor, direction: "below" } : { direction: "below" });
       } else if (!visible[id] && existing) {
         api.removePanel(existing);
       }
     });
-  }, [ready, visible.browser, visible.mixer, visible.device]);
+  }, [ready, visible.browser, visible.mixer, visible.device, visible.git]);
 
   // Maximize / restore the editor from its own expand button or Esc.
   useEffect(() => {
@@ -242,7 +252,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
     firstReset.current = resetToken;
     localStorage.removeItem(LAYOUT_KEY);
     const v = latest.current.visible;
-    buildDefaultLayout(api, { browser: true, mixer: true, device: v.device });
+    buildDefaultLayout(api, { browser: true, mixer: true, device: v.device, git: v.git });
     (["browser", "mixer"] as const).forEach((id) => latest.current.onVisibleChange(id, true));
   }, [ready, resetToken]);
 

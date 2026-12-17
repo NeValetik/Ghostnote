@@ -4192,6 +4192,7 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
 }
 
 .sc-top {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -4200,7 +4201,6 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
 }
 
 .sc-branch-wrap {
-  position: relative;
   min-width: 0;
 }
 
@@ -4248,10 +4248,10 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
 
 .sc-menu {
   position: absolute;
-  top: 28px;
-  left: 0;
+  top: 34px;
+  left: 10px;
+  right: 10px;
   z-index: 30;
-  min-width: 200px;
   padding: 4px;
   border: 1px solid var(--line-hi);
   border-radius: var(--radius-sm);
@@ -4514,8 +4514,16 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 26px;
+  height: 38px;
   padding: 0 10px 0 12px;
+}
+
+.sc-commit-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
 }
 
 .sc-commit-row:hover {
@@ -4528,7 +4536,6 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
 }
 
 .sc-commit-msg {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   color: var(--text-hi);
@@ -4552,6 +4559,12 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
 
 .dock-panel-body > .sc {
   background: var(--bg-1);
+}
+
+.status-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
 .status-git {

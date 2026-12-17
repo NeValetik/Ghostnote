@@ -9,6 +9,9 @@ import { PlaylistView } from "./components/PlaylistView";
 import { RightBrowser } from "./components/RightBrowser";
 import { TopMenuBar } from "./components/TopMenuBar";
 import { DockWorkspace } from "./components/DockWorkspace";
+import { SourceControlView } from "./components/SourceControlView";
+import { useGit } from "./git/gitStore";
+import { GitBranch } from "lucide-react";
 import { DEPECHE_EQ_ID } from "./types";
 import type {
   ArrangementClip,
@@ -91,6 +94,8 @@ export const App: React.FC = () => {
   const [layoutResetToken, setLayoutResetToken] = useState(0);
   const [showMixer, setShowMixer] = useState(true);
   const [showDeviceRack, setShowDeviceRack] = useState(false);
+  const [showGit, setShowGit] = useState(false);
+  const git = useGit();
   const [editorExpanded, setEditorExpanded] = useState(false);
   const [openEq, setOpenEq] = useState<{ bus: number; slot: number } | null>(null);
   const [qwertyEnabled, setQwertyEnabled] = useState(true);
@@ -254,6 +259,11 @@ export const App: React.FC = () => {
       if (e.altKey && e.code === "F8") {
         e.preventDefault();
         setShowBrowser((v) => !v);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "KeyG") {
+        e.preventDefault();
+        setShowGit((v) => !v);
         return;
       }
 
@@ -929,6 +939,7 @@ export const App: React.FC = () => {
     editor: editorElement,
     mixer: mixerElement,
     device: deviceElement,
+    git: <SourceControlView />,
   };
 
   return (
@@ -992,6 +1003,8 @@ export const App: React.FC = () => {
             setShowMixer((v) => !v);
           }
         }}
+        showGit={showGit}
+        onToggleGit={() => setShowGit((v) => !v)}
         onToggleDeviceRack={() => setShowDeviceRack((v) => !v)}
         onResetLayout={() => setLayoutResetToken((n) => n + 1)}
         onToggleQwerty={() => setQwertyEnabled((v) => !v)}
@@ -1001,10 +1014,11 @@ export const App: React.FC = () => {
         <div className="dock-host" style={{ display: view === "studio" ? "flex" : "none" }}>
           <DockWorkspace
             panels={dockPanels}
-            visible={{ browser: showBrowser, mixer: showMixer, device: showDeviceRack }}
+            visible={{ browser: showBrowser, mixer: showMixer, device: showDeviceRack, git: showGit }}
             onVisibleChange={(id, v) => {
               if (id === "browser") setShowBrowser(v);
               else if (id === "mixer") setShowMixer(v);
+              else if (id === "git") setShowGit(v);
               else setShowDeviceRack(v);
             }}
             editorExpanded={editorExpanded}
@@ -1074,9 +1088,22 @@ export const App: React.FC = () => {
       </div>
 
       <footer className="statusbar">
-        <span className="status-hint" key={statusHint}>
-          {statusHint}
-        </span>
+        <div className="status-left">
+          <button
+            className="status-git"
+            title="Source Control (Ctrl+Shift+G)"
+            onClick={() => setShowGit((v) => !v)}
+          >
+            <GitBranch size={12} />
+            <span>
+              {git.branch}
+              {git.files.length > 0 ? ` · ${git.files.length}` : ""}
+            </span>
+          </button>
+          <span className="status-hint" key={statusHint}>
+            {statusHint}
+          </span>
+        </div>
         <div className="status-right">
           {qwertyEnabled && <span className="status-item">OCT {qwertyOctave}</span>}
           <span className="status-item">{project.channels.length} CH</span>

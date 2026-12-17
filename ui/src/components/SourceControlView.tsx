@@ -26,7 +26,7 @@ const FileRow: React.FC<{ file: GitFile }> = ({ file }) => {
   return (
     <div className={`sc-file ${file.status === "D" ? "deleted" : ""}`} title={`${file.path} · ${STATUS_TITLE[file.status]}`}>
       <span className="sc-file-name">{name}</span>
-      {dir && <span className="sc-file-dir">{dir}</span>}
+      <span className="sc-file-dir">{dir}</span>
       <span className="sc-file-actions">
         {!file.staged && (
           <button title="Discard changes" onClick={() => gitActions.discard(file.path)}>
@@ -213,9 +213,11 @@ export const SourceControlView: React.FC = () => {
                 <span className="sc-dot">
                   <GitCommitHorizontal size={13} />
                 </span>
-                <span className="sc-commit-msg">{c.message}</span>
-                <span className="sc-commit-meta">
-                  {c.hash} · {relativeTime(c.date)}
+                <span className="sc-commit-text">
+                  <span className="sc-commit-msg">{c.message}</span>
+                  <span className="sc-commit-meta">
+                    {c.hash} · {relativeTime(c.date)}
+                  </span>
                 </span>
               </div>
             ))}
