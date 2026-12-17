@@ -104,6 +104,15 @@ my-song/
 
 The full design, plugin ID scheme and rollout stages are in [`docs/GIT_NATIVE.md`](docs/GIT_NATIVE.md).
 
+**Preview.** A VS Code-style **Source Control** window is already in the app (**View → Source
+control**, `Ctrl`+`Shift`+`G`, or the branch in the status bar): stage and discard changes, write a
+commit message, browse history and switch branches. It runs on simulated data for now and is not
+connected to a real repository yet.
+
+<p align="center">
+  <img src="docs/assets/screenshot-git.png" alt="The Source Control window next to the channel rack" width="900">
+</p>
+
 ## Getting started
 
 You need [Rust](https://rustup.rs) (stable) and [Node.js](https://nodejs.org) 18 or newer.
@@ -158,6 +167,7 @@ hashes, into `plugins/vst3` and `plugins/vst2`. They are gitignored and never co
 | `F5` / `F6` / `F7` | Studio / Channel rack / Piano roll |
 | `F9` | Show or hide the mixer |
 | `Alt` + `F8` | Show or hide the browser |
+| `Ctrl` + `Shift` + `G` | Show or hide Source Control |
 | `Z`–`M`, `Q`–`I` | Play notes from the computer keyboard |
 | `[` / `]` | Change keyboard octave |
 | `Esc` | Leave a maximized window |
