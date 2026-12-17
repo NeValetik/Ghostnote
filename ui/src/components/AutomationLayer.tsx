@@ -1,20 +1,22 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Activity, ChevronRight, X } from "lucide-react";
-import type { AutomationClip, AutomationPoint, PluginDescriptor, Project } from "../types";
-import { evalPoints, listTargets, targetLabel, targetRange, type TargetGroup, type TargetParts } from "../automation";
+import type { AutomationClip, AutomationPoint, AutomationShape, PluginDescriptor, Project } from "../types";
+import { curvePath, listTargets, targetLabel, targetRange, type TargetGroup, type TargetParts } from "../automation";
 
 const MIN_BARS = 1;
 
+const SHAPES: [AutomationShape, string, string][] = [
+  ["linear", "Linear", "A straight line to the next point"],
+  ["step", "Step", "Hold the value, then jump at the next point"],
+  ["smooth", "Smooth", "Ease in and out between the points"],
+];
+
 /** A tiny line preview of the curve inside its clip. */
 const CurvePreview: React.FC<{ points: AutomationPoint[] }> = ({ points }) => {
-  const sorted = [...points].sort((a, b) => a.t - b.t);
-  const path = [{ t: 0, v: evalPoints(points, 0) }, ...sorted, { t: 1, v: evalPoints(points, 1) }]
-    .map((p, i) => `${i ? "L" : "M"}${(p.t * 100).toFixed(2)} ${((1 - p.v) * 100).toFixed(2)}`)
-    .join(" ");
   return (
     <svg className="auto-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      <path d={path} vectorEffect="non-scaling-stroke" />
+      <path d={curvePath(points, 100, 100)} vectorEffect="non-scaling-stroke" />
     </svg>
   );
 };
@@ -99,6 +101,8 @@ const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1
 export const AutomationEditor: React.FC<EditorProps> = ({ clip, parts, onChange, onClose }) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const [active, setActive] = useState<number | null>(null);
+  /** The point whose outgoing segment the shape buttons change; `null` means the whole clip. */
+  const [selected, setSelected] = useState<number | null>(null);
   const [hover, setHover] = useState<{ t: number; v: number } | null>(null);
   const clipRef = useRef(clip);
   clipRef.current = clip;
@@ -113,8 +117,9 @@ export const AutomationEditor: React.FC<EditorProps> = ({ clip, parts, onChange,
 
   const setPoints = (points: AutomationPoint[]) => onChange({ ...clipRef.current, points });
 
-  const startDrag = (index: number) => {
+  const startDrag = (index: number, select = true) => {
     setActive(index);
+    if (select) setSelected(index);
     const move = (ev: PointerEvent) => {
       const p = toPoint(ev);
       const pts = clipRef.current.points.map((q, i) => (i === index ? p : q));
@@ -132,14 +137,17 @@ export const AutomationEditor: React.FC<EditorProps> = ({ clip, parts, onChange,
   const onBackgroundDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     const p = toPoint(e);
-    const pts = [...clipRef.current.points, p];
+    // A new point carries on with the shape of the segment it lands in.
+    const before = [...clipRef.current.points].filter((q) => q.t <= p.t).sort((a, b) => b.t - a.t)[0];
+    const pts = [...clipRef.current.points, { ...p, shape: before?.shape }];
     clipRef.current = { ...clipRef.current, points: pts };
     setPoints(pts);
-    startDrag(pts.length - 1);
+    startDrag(pts.length - 1, false);
   };
 
   const removePoint = (index: number) => {
     if (clip.points.length <= 1) return;
+    setSelected(null);
     setPoints(clip.points.filter((_, i) => i !== index));
   };
 
@@ -151,10 +159,13 @@ export const AutomationEditor: React.FC<EditorProps> = ({ clip, parts, onChange,
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const sorted = clip.points.map((p, i) => ({ ...p, i })).sort((a, b) => a.t - b.t);
-  const line = [{ t: 0, v: evalPoints(clip.points, 0) }, ...sorted, { t: 1, v: evalPoints(clip.points, 1) }]
-    .map((p, n) => `${n ? "L" : "M"}${p.t * 1000} ${(1 - p.v) * 100}`)
-    .join(" ");
+  const line = curvePath(clip.points, 1000, 100);
+  const sel = selected != null && selected < clip.points.length ? selected : null;
+  const shapeOf = (p: AutomationPoint): AutomationShape => p.shape ?? "linear";
+  const shapeOn = (id: AutomationShape) => (sel != null ? shapeOf(clip.points[sel]) === id : clip.points.every((p) => shapeOf(p) === id));
+  const applyShape = (id: AutomationShape) =>
+    setPoints(clip.points.map((p, i) => (sel == null || i === sel ? { ...p, shape: id } : p)));
+  const rank = sel == null ? 0 : [...clip.points].sort((a, b) => a.t - b.t).indexOf(clip.points[sel]) + 1;
   const toValue = (v: number) => clip.min + (clip.max - clip.min) * v;
 
   return (
@@ -169,8 +180,23 @@ export const AutomationEditor: React.FC<EditorProps> = ({ clip, parts, onChange,
           {fmt(clip.min)} to {fmt(clip.max)}
         </span>
         <span className="auto-editor-hint">
-          {hover ? `${fmt(toValue(hover.v))} at ${(hover.t * clip.length_bars + clip.bar + 1).toFixed(2)}` : "Click to add a point · drag to move · double-click a point to remove"}
+          {hover ? `${fmt(toValue(hover.v))} at ${(hover.t * clip.length_bars + clip.bar + 1).toFixed(2)}` : "Click to add a point · double-click a point to remove"}
         </span>
+        <div className="auto-shapes" role="group" aria-label="Curve shape">
+          {SHAPES.map(([id, name, tip]) => (
+            <button key={id} className={shapeOn(id) ? "on" : ""} title={tip} onClick={() => applyShape(id)}>
+              {name}
+            </button>
+          ))}
+        </div>
+        <button
+          className="auto-scope-chip"
+          disabled={sel == null}
+          onClick={() => setSelected(null)}
+          title={sel == null ? "The shape buttons change every segment. Click a point to change just the segment after it." : "Click to change every segment again"}
+        >
+          {sel == null ? "Whole clip" : `Point ${rank}`}
+        </button>
         <label className="auto-editor-mute">
           <input type="checkbox" checked={clip.muted} onChange={(e) => onChange({ ...clip, muted: e.target.checked })} />
           Mute
@@ -200,7 +226,7 @@ export const AutomationEditor: React.FC<EditorProps> = ({ clip, parts, onChange,
         {clip.points.map((p, i) => (
           <span
             key={i}
-            className={`auto-point ${active === i ? "active" : ""}`}
+            className={`auto-point ${active === i ? "active" : ""} ${sel === i ? "selected" : ""}`}
             style={{ left: `${p.t * 100}%`, top: `${(1 - p.v) * 100}%` }}
             onPointerDown={(e) => {
               e.stopPropagation();

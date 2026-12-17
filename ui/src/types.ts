@@ -129,7 +129,11 @@ export type AutomationTarget =
 export interface AutomationPoint {
   t: number;
   v: number;
+  /** How the curve travels from this point to the next; a straight line when missing. */
+  shape?: AutomationShape;
 }
+
+export type AutomationShape = "linear" | "step" | "smooth";
 
 export interface AutomationClip {
   id: number;

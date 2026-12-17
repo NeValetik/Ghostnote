@@ -5340,3 +5340,81 @@ textarea:focus-visible {
   justify-content: flex-start;
   gap: 8px;
 }
+
+.auto-shapes {
+  display: inline-flex;
+  margin-left: auto;
+  border: 1px solid var(--line-hi);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.auto-shapes button {
+  height: 20px;
+  padding: 0 9px;
+  border: none;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 10.5px;
+}
+
+.auto-shapes button:last-child {
+  border-right: none;
+}
+
+.auto-shapes button:hover {
+  background: var(--bg-3);
+  color: var(--text-hi);
+}
+
+.auto-shapes button.on {
+  background: var(--bg-4);
+  color: var(--text-hi);
+}
+
+.auto-scope-chip {
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 10.5px;
+}
+
+.auto-scope-chip:not(:disabled):hover {
+  background: var(--bg-3);
+  color: var(--text-hi);
+}
+
+.auto-scope-chip:disabled {
+  color: var(--text-dim);
+}
+
+.auto-point.selected {
+  background: #7cc4ee;
+  box-shadow: 0 0 0 2px rgba(124, 196, 238, 0.35);
+}
+
+.auto-scope,
+.auto-owner,
+.auto-sep,
+.auto-editor-head strong,
+.auto-editor-range,
+.auto-scope-chip,
+.auto-editor-mute {
+  flex: none;
+  white-space: nowrap;
+}
+
+.auto-editor-hint {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.auto-shapes {
+  flex: none;
+  margin-left: 0;
+}

@@ -174,19 +174,56 @@ export function newAutomationClip(
   };
 }
 
-/** Linear interpolation along a clip's points, holding the first and last values outside them. */
+const smoothstep = (u: number) => u * u * (3 - 2 * u);
+
+/** One segment's value, `u` (0..1) of the way from `a` to `b`, following the shape of `a`. */
+function between(a: AutomationPoint, b: AutomationPoint, u: number): number {
+  switch (a.shape) {
+    case "step":
+      return a.v;
+    case "smooth":
+      return a.v + (b.v - a.v) * smoothstep(u);
+    default:
+      return a.v + (b.v - a.v) * u;
+  }
+}
+
+/** The curve's value at `t` (0..1): each point's shape up to the next point, holding the first and last values outside. */
 export function evalPoints(points: AutomationPoint[], t: number): number {
   if (points.length === 0) return 0;
   const sorted = [...points].sort((a, b) => a.t - b.t);
   if (t <= sorted[0].t) return sorted[0].v;
   for (let i = 1; i < sorted.length; i++) {
-    if (t <= sorted[i].t) {
+    if (t < sorted[i].t) {
       const a = sorted[i - 1];
       const b = sorted[i];
-      return b.t === a.t ? b.v : a.v + ((b.v - a.v) * (t - a.t)) / (b.t - a.t);
+      return between(a, b, (t - a.t) / (b.t - a.t));
     }
   }
   return sorted[sorted.length - 1].v;
+}
+
+/** An SVG path for the curve in a `width` x `height` box, with the real step and smooth shapes. */
+export function curvePath(points: AutomationPoint[], width: number, height: number): string {
+  if (points.length === 0) return "";
+  const sorted = [...points].sort((a, b) => a.t - b.t);
+  const x = (t: number) => (t * width).toFixed(2);
+  const y = (v: number) => ((1 - v) * height).toFixed(2);
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  let d = `M0 ${y(first.v)} L${x(first.t)} ${y(first.v)}`;
+  for (let i = 1; i < sorted.length; i++) {
+    const a = sorted[i - 1];
+    const b = sorted[i];
+    if (a.shape === "step") {
+      d += ` L${x(b.t)} ${y(a.v)} L${x(b.t)} ${y(b.v)}`;
+    } else if (a.shape === "smooth") {
+      for (let k = 1; k <= 16; k++) d += ` L${x(a.t + ((b.t - a.t) * k) / 16)} ${y(between(a, b, k / 16))}`;
+    } else {
+      d += ` L${x(b.t)} ${y(b.v)}`;
+    }
+  }
+  return `${d} L${width} ${y(last.v)}`;
 }
 
 /** The automated value of a target at a song position (in bars), or `null` before its first clip. */
