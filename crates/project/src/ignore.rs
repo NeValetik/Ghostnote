@@ -27,6 +27,7 @@ pub const GITATTRIBUTES: &str = "\
 *.json text eol=lf
 *.toml text eol=lf
 *.lock text eol=lf
+*.gnote text eol=lf
 
 # Audio goes to Git LFS. Without git-lfs installed, Git simply stores these as normal files.
 *.wav filter=lfs diff=lfs merge=lfs -text

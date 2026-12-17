@@ -32,12 +32,10 @@ pub struct Loaded {
     pub warnings: Vec<String>,
 }
 
-/// Opens a project folder (or its `ghostnote.toml`), or a legacy `.dsp` file.
+/// Opens a project folder, its `Name.gnote` file or its `ghostnote.toml`, or a legacy `.dsp` file.
 pub fn load_project(path: &Path) -> Result<Loaded> {
-    let dir = if path.is_dir() {
-        Some(path.to_path_buf())
-    } else if path.file_name().is_some_and(|n| n == gp::files::MANIFEST) {
-        path.parent().map(Path::to_path_buf)
+    let dir = if path.is_dir() || gp::is_launcher(path) || path.file_name().is_some_and(|n| n == gp::files::MANIFEST) {
+        Some(gp::project_dir_for(path).map_err(|e| e.to_string())?)
     } else {
         None
     };

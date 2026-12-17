@@ -593,3 +593,22 @@ mod resolve {
         assert!(n.note.as_deref().unwrap().contains("1.0.2") && n.note.as_deref().unwrap().contains("1.1.1"), "{n:?}");
     }
 }
+
+#[test]
+fn saving_leaves_a_gnote_file_to_double_click() {
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("Night Drive");
+    let mut p = rich_project();
+    let first = save(&mut p, &dir).unwrap();
+    assert!(first.written.contains(&"Night Drive.gnote".to_string()), "{first:?}");
+    let launcher = dir.join("Night Drive.gnote");
+    assert!(launcher.is_file());
+    // Opening the launcher finds and loads the project next to it.
+    let found = ghostnote_project::project_dir_for(&launcher).unwrap();
+    let (loaded, _) = load(&found).unwrap();
+    assert_eq!(loaded.channels.len(), p.channels.len());
+    // Saving again neither rewrites it nor adds a second one.
+    let again = save(&mut p, &dir).unwrap();
+    assert!(again.written.is_empty(), "{again:?}");
+    assert_eq!(names(&dir, ".").iter().filter(|n| n.ends_with(".gnote")).count(), 1);
+}

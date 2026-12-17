@@ -166,6 +166,9 @@ pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
     for name in ignore::ensure_defaults(dir)? {
         report.written.push(name.to_string());
     }
+    if let Some(name) = crate::launcher::ensure_launcher(dir)? {
+        report.written.push(name);
+    }
     report.written.sort();
     report.removed.sort();
     Ok(report)

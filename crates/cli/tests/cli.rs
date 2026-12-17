@@ -55,6 +55,9 @@ fn the_manifest_path_and_a_missing_project_are_handled() {
     let t = tempfile::tempdir().unwrap();
     let folder = song(t.path());
     ok(&bin().arg("info").arg(folder.join("ghostnote.toml")).output().unwrap());
+    // The .gnote file Ghostnote leaves in every project opens it too.
+    let launcher = fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|e| e == "gnote")).expect("a .gnote file");
+    assert!(ok(&bin().arg("info").arg(&launcher).output().unwrap()).contains("CLI Test"));
     let out = bin().arg("info").arg(t.path().join("nope")).output().unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("no such project"));
