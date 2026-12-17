@@ -1,0 +1,263 @@
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  DockviewReact,
+  type DockviewApi,
+  type DockviewReadyEvent,
+  type IDockviewHeaderActionsProps,
+  type IDockviewPanelHeaderProps,
+  type IDockviewPanelProps,
+} from "dockview-react";
+import "dockview-react/dist/styles/dockview.css";
+import { Maximize2, Minimize2, Pin, PictureInPicture2, X } from "lucide-react";
+
+/**
+ * FL Studio-style window manager. Every tool (browser, channel rack, playlist / piano roll, mixer,
+ * device rack) is a window you can drag by its title tab to re-dock, split, stack as tabs, pull out
+ * as a floating window, maximize, or resize by its edges. The layout is saved between sessions.
+ */
+
+export type DockPanelId = "browser" | "rack" | "editor" | "mixer" | "device";
+export type OptionalPanelId = "browser" | "mixer" | "device";
+
+const PANEL_TITLES: Record<DockPanelId, string> = {
+  browser: "Browser",
+  rack: "Channel Rack",
+  editor: "Playlist / Piano roll",
+  mixer: "Mixer",
+  device: "Device Rack",
+};
+
+const CLOSABLE: Record<DockPanelId, boolean> = {
+  browser: true,
+  rack: false,
+  editor: false,
+  mixer: true,
+  device: true,
+};
+
+const LAYOUT_KEY = "ghostnote.layout.v1";
+
+export const DockPanelsContext = createContext<Partial<Record<DockPanelId, React.ReactNode>>>({});
+
+const PanelBody: React.FC<IDockviewPanelProps> = ({ api }) => {
+  const nodes = useContext(DockPanelsContext);
+  return <div className="dock-panel-body">{nodes[api.id as DockPanelId]}</div>;
+};
+
+const PanelTab: React.FC<IDockviewPanelHeaderProps> = ({ api, params }) => (
+  <div className="dock-tab">
+    <span className="dock-tab-title">{api.title}</span>
+    {(params as { closable?: boolean } | undefined)?.closable && (
+      <button
+        className="dock-tab-close"
+        title="Close window"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => api.close()}
+      >
+        <X size={11} />
+      </button>
+    )}
+  </div>
+);
+
+/** Per-window buttons: float / dock, maximize / restore. */
+const HeaderActions: React.FC<IDockviewHeaderActionsProps> = ({ group, containerApi }) => {
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const subs = [
+      group.api.onDidLocationChange(() => bump((n) => n + 1)),
+      containerApi.onDidMaximizedGroupChange(() => bump((n) => n + 1)),
+    ];
+    return () => subs.forEach((s) => s.dispose());
+  }, [group, containerApi]);
+
+  const floating = group.api.location.type === "floating";
+  const maximized = group.api.isMaximized();
+
+  const toggleFloat = () => {
+    if (group.api.isMaximized()) group.api.exitMaximized();
+    if (floating) {
+      const anchor = containerApi.groups.find((g) => g !== group && g.api.location.type === "grid");
+      group.api.moveTo(anchor ? { group: anchor, position: "right" } : { position: "right" });
+    } else {
+      const w = Math.min(640, Math.round(containerApi.width * 0.6));
+      const h = Math.min(420, Math.round(containerApi.height * 0.6));
+      containerApi.addFloatingGroup(group, {
+        width: w,
+        height: h,
+        x: Math.round((containerApi.width - w) / 2),
+        y: Math.round((containerApi.height - h) / 3),
+      });
+    }
+  };
+
+  return (
+    <div className="dock-actions">
+      <button
+        className="dock-action"
+        title={floating ? "Dock window" : "Float window"}
+        onClick={toggleFloat}
+      >
+        {floating ? <Pin size={12} /> : <PictureInPicture2 size={12} />}
+      </button>
+      <button
+        className="dock-action"
+        title={maximized ? "Restore window" : "Maximize window"}
+        onClick={() => (maximized ? group.api.exitMaximized() : group.api.maximize())}
+      >
+        {maximized ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+      </button>
+    </div>
+  );
+};
+
+const COMPONENTS = { panel: PanelBody };
+const TAB_COMPONENTS = { tab: PanelTab };
+const THEME = { name: "ghostnote", className: "dockview-theme-ghostnote", gap: 6 };
+
+function addPanel(
+  api: DockviewApi,
+  id: DockPanelId,
+  position?: Parameters<DockviewApi["addPanel"]>[0]["position"],
+) {
+  return api.addPanel({
+    id,
+    component: "panel",
+    tabComponent: "tab",
+    title: PANEL_TITLES[id],
+    params: { closable: CLOSABLE[id] },
+    minimumWidth: id === "browser" ? 170 : 220,
+    minimumHeight: 110,
+    position,
+  });
+}
+
+function buildDefaultLayout(api: DockviewApi, visible: Record<OptionalPanelId, boolean>) {
+  api.clear();
+  const rack = addPanel(api, "rack");
+  addPanel(api, "editor", { referencePanel: rack, direction: "right" });
+  const mixer = visible.mixer ? addPanel(api, "mixer", { direction: "below" }) : null;
+  const browser = visible.browser ? addPanel(api, "browser", { direction: "left" }) : null;
+  if (visible.device) addPanel(api, "device", { direction: "below" });
+
+  const w = api.width;
+  const h = api.height;
+  if (browser) browser.api.setSize({ width: 232 });
+  rack.api.setSize({ width: Math.round((w - (browser ? 232 : 0)) * 0.39) });
+  if (mixer) mixer.api.setSize({ height: Math.round(h * 0.55) });
+  rack.api.setActive();
+}
+
+interface DockWorkspaceProps {
+  panels: Partial<Record<DockPanelId, React.ReactNode>>;
+  visible: Record<OptionalPanelId, boolean>;
+  onVisibleChange: (id: OptionalPanelId, visible: boolean) => void;
+  editorExpanded: boolean;
+  onEditorExpandedChange: (expanded: boolean) => void;
+  /** Bump to throw the saved layout away and rebuild the default one. */
+  resetToken: number;
+}
+
+export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
+  panels,
+  visible,
+  onVisibleChange,
+  editorExpanded,
+  onEditorExpandedChange,
+  resetToken,
+}) => {
+  const apiRef = useRef<DockviewApi | null>(null);
+  const [ready, setReady] = useState(false);
+  const latest = useRef({ visible, onVisibleChange, onEditorExpandedChange });
+  latest.current = { visible, onVisibleChange, onEditorExpandedChange };
+
+  const onReady = (e: DockviewReadyEvent) => {
+    const api = e.api;
+    apiRef.current = api;
+    let restored = false;
+    try {
+      const saved = localStorage.getItem(LAYOUT_KEY);
+      if (saved) {
+        api.fromJSON(JSON.parse(saved));
+        restored = !!api.getPanel("rack") && !!api.getPanel("editor");
+      }
+    } catch {
+      restored = false;
+    }
+    if (!restored) buildDefaultLayout(api, latest.current.visible);
+
+    let saveTimer: number | undefined;
+    api.onDidLayoutChange(() => {
+      window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => {
+        try {
+          localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON()));
+        } catch {
+          /* storage full or unavailable: layout just isn't remembered */
+        }
+      }, 300);
+    });
+    api.onDidRemovePanel((p) => {
+      if (p.id === "browser" || p.id === "mixer" || p.id === "device") {
+        latest.current.onVisibleChange(p.id, false);
+      }
+    });
+    api.onDidMaximizedGroupChange((ev) => {
+      if (ev.group.panels.some((p) => p.id === "editor")) {
+        latest.current.onEditorExpandedChange(ev.isMaximized);
+      }
+    });
+    setReady(true);
+  };
+
+  // Menu toggles / View menu: open or close the optional windows.
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!ready || !api) return;
+    (["browser", "mixer", "device"] as const).forEach((id) => {
+      const existing = api.getPanel(id);
+      if (visible[id] && !existing) {
+        const anchor = api.getPanel("rack") ?? api.getPanel("editor");
+        if (id === "browser") addPanel(api, id, { direction: "left" });
+        else addPanel(api, id, anchor ? { referencePanel: anchor, direction: "below" } : { direction: "below" });
+      } else if (!visible[id] && existing) {
+        api.removePanel(existing);
+      }
+    });
+  }, [ready, visible.browser, visible.mixer, visible.device]);
+
+  // Maximize / restore the editor from its own expand button or Esc.
+  useEffect(() => {
+    const api = apiRef.current;
+    const editor = api?.getPanel("editor");
+    if (!ready || !api || !editor) return;
+    if (editorExpanded && !editor.group.api.isMaximized()) editor.group.api.maximize();
+    else if (!editorExpanded && editor.group.api.isMaximized()) editor.group.api.exitMaximized();
+  }, [ready, editorExpanded]);
+
+  const firstReset = useRef(resetToken);
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!ready || !api || resetToken === firstReset.current) return;
+    firstReset.current = resetToken;
+    localStorage.removeItem(LAYOUT_KEY);
+    const v = latest.current.visible;
+    buildDefaultLayout(api, { browser: true, mixer: true, device: v.device });
+    (["browser", "mixer"] as const).forEach((id) => latest.current.onVisibleChange(id, true));
+  }, [ready, resetToken]);
+
+  return (
+    <DockPanelsContext.Provider value={panels}>
+      <DockviewReact
+        className="dock-root"
+        components={COMPONENTS}
+        tabComponents={TAB_COMPONENTS}
+        defaultTabComponent={PanelTab}
+        rightHeaderActionsComponent={HeaderActions}
+        theme={THEME}
+        floatingGroupBounds="boundedWithinViewport"
+        onReady={onReady}
+      />
+    </DockPanelsContext.Provider>
+  );
+};

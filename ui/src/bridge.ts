@@ -907,6 +907,13 @@ export const dawBridge = {
     return mockProject.bpm;
   },
 
+  async setProjectName(name: string): Promise<string> {
+    if (isTauri) return invoke<string>("set_project_name", { name });
+    const clean = name.trim();
+    if (clean) mockProject.name = clean.slice(0, 80);
+    return mockProject.name;
+  },
+
   async setSwing(swing: number): Promise<number> {
     if (isTauri) return invoke<number>("set_swing", { swing });
     mockProject.swing = Math.min(0.45, Math.max(0, swing));

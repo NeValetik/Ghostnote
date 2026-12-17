@@ -562,15 +562,16 @@ export const MixerView: React.FC<MixerViewProps> = ({
                       </span>
                     </>
                   )}
-                  <button
-                    className={`mute-led ${fx?.enabled ? "on" : "off"}`}
-                    disabled={!fx}
-                    title={fx ? (fx.enabled ? "Bypass effect" : "Enable effect") : "Empty slot"}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (fx) onSetFxEnabled(activeBus, idx, !fx.enabled);
-                    }}
-                  />
+                  {fx && (
+                    <button
+                      className={`mute-led ${fx.enabled ? "on" : "off"}`}
+                      title={fx.enabled ? "Bypass effect" : "Enable effect"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSetFxEnabled(activeBus, idx, !fx.enabled);
+                      }}
+                    />
+                  )}
                 </div>
               );
             })}

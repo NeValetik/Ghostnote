@@ -2,8 +2,6 @@ import React from "react";
 
 interface PluginIconProps {
   name: string;
-  /** "vst3" / "vst2" get a tiny format dot in the corner. */
-  format?: string;
   size?: number;
 }
 
@@ -29,7 +27,7 @@ function hueOf(name: string): number {
 }
 
 /** A small tinted tile with the plugin's monogram. Muted so it sits in the dark theme. */
-export const PluginIcon: React.FC<PluginIconProps> = ({ name, format, size = 18 }) => {
+export const PluginIcon: React.FC<PluginIconProps> = ({ name, size = 18 }) => {
   const hue = hueOf(name.toLowerCase());
   return (
     <span
@@ -45,7 +43,6 @@ export const PluginIcon: React.FC<PluginIconProps> = ({ name, format, size = 18 
       }
     >
       {monogram(name)}
-      {format && <span className={`plugin-icon-fmt ${format}`} />}
     </span>
   );
 };

@@ -795,6 +795,16 @@ fn set_bpm(state: State<AppState>, bpm: f32) -> Result<f32, String> {
 }
 
 #[tauri::command]
+fn set_project_name(state: State<AppState>, name: String) -> Result<String, String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    let trimmed = name.trim();
+    if !trimmed.is_empty() {
+        daw.project.name = trimmed.chars().take(80).collect();
+    }
+    Ok(daw.project.name.clone())
+}
+
+#[tauri::command]
 fn set_swing(state: State<AppState>, swing: f32) -> Result<f32, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
     let clamped = swing.clamp(0.0, 0.45);
@@ -2560,6 +2570,7 @@ fn main() {
             set_playing,
             stop_playback,
             set_bpm,
+            set_project_name,
             set_swing,
             set_master_volume,
             set_metronome,

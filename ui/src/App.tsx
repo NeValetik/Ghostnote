@@ -8,6 +8,7 @@ import { PianoRoll } from "./components/PianoRoll";
 import { PlaylistView } from "./components/PlaylistView";
 import { RightBrowser } from "./components/RightBrowser";
 import { TopMenuBar } from "./components/TopMenuBar";
+import { DockWorkspace } from "./components/DockWorkspace";
 import { DEPECHE_EQ_ID } from "./types";
 import type {
   ArrangementClip,
@@ -87,7 +88,7 @@ export const App: React.FC = () => {
   const editors = useEditorTabs(project?.channels ?? NO_CHANNELS, setSelectedChannelId);
   const rightPaneMode = editors.active === "playlist" ? "playlist" : "roll";
   const [showBrowser, setShowBrowser] = useState(true);
-  const [browserSide, setBrowserSide] = useState<"left" | "right">("left");
+  const [layoutResetToken, setLayoutResetToken] = useState(0);
   const [showMixer, setShowMixer] = useState(true);
   const [showDeviceRack, setShowDeviceRack] = useState(false);
   const [editorExpanded, setEditorExpanded] = useState(false);
@@ -96,14 +97,10 @@ export const App: React.FC = () => {
   const [focusedPane, setFocusedPane] = useState<PaneId | null>("rack");
   const paneFocus = useMemo(() => ({ focused: focusedPane, setFocused: setFocusedPane }), [focusedPane]);
   const [qwertyOctave, setQwertyOctave] = useState(3);
-  const [topHeightRatio, setTopHeightRatio] = useState(0.43);
-  const [rackWidthRatio, setRackWidthRatio] = useState(0.39);
 
   const telemetryRef = useRef<Telemetry>(EMPTY_TELEMETRY);
   // Held computer-keyboard notes: midi note -> the channel it started on.
   const heldNotesRef = useRef<Map<number, number>>(new Map());
-  const workspaceRef = useRef<HTMLDivElement>(null);
-  const topRowRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -355,6 +352,13 @@ export const App: React.FC = () => {
     const clamped = Math.max(40, Math.min(260, bpm));
     setProject((p) => (p ? { ...p, bpm: clamped } : p));
     void dawBridge.setBpm(clamped);
+  };
+
+  const handleRenameProject = (name: string) => {
+    const clean = name.trim().slice(0, 80);
+    if (!clean) return;
+    setProject((p) => (p ? { ...p, name: clean } : p));
+    void dawBridge.setProjectName(clean);
   };
 
   const handleSwingChange = (swing: number) => {
@@ -767,40 +771,6 @@ export const App: React.FC = () => {
     });
   };
 
-  const startVerticalResize = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const container = workspaceRef.current;
-    if (!container) return;
-    const rect = container.getBoundingClientRect();
-    const onMove = (ev: PointerEvent) => {
-      const ratio = (ev.clientY - rect.top) / Math.max(120, rect.height);
-      setTopHeightRatio(Math.max(0.28, Math.min(0.74, ratio)));
-    };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  };
-
-  const startHorizontalResize = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const row = topRowRef.current;
-    if (!row) return;
-    const rect = row.getBoundingClientRect();
-    const onMove = (ev: PointerEvent) => {
-      const ratio = (ev.clientX - rect.left) / Math.max(200, rect.width);
-      setRackWidthRatio(Math.max(0.26, Math.min(0.66, ratio)));
-    };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  };
-
   const rackPatternProps = {
     pattern: activePattern,
     patternIndex: project.active_pattern,
@@ -813,15 +783,14 @@ export const App: React.FC = () => {
 
   const statusHint = hintText || (qwertyEnabled ? "Type Z–M / Q–I to play notes · [ ] change octave" : "");
 
-  const browserElement = showBrowser ? (
+  const browserNode = (
     <RightBrowser
       project={project}
       plugins={addablePlugins}
       discoveredVst={discoveredVst}
       sampleTrees={sampleTrees}
       selectedChannelId={selectedChannelId}
-      dockSide={browserSide}
-      onToggleDockSide={() => setBrowserSide((s) => (s === "left" ? "right" : "left"))}
+      dockSide="left"
       onAddChannel={handleAddChannel}
       onAddSampleChannel={handleAddSampleChannel}
       onSelectChannel={selectChannel}
@@ -830,7 +799,137 @@ export const App: React.FC = () => {
       onAddSampleFolder={handleAddSampleFolder}
       onSetHint={setHintText}
     />
-  ) : null;
+  );
+
+  const rackElement = (
+    <ChannelRack
+      channels={project.channels}
+      {...rackPatternProps}
+      plugins={addablePlugins}
+      vstPlugins={discoveredVst}
+      selectedChannelId={selectedChannelId}
+      telemetryRef={telemetryRef}
+      onSelectChannel={selectChannel}
+      onOpenPianoRoll={(id) => {
+        editors.openRoll(id, true);
+        setFocusedPane("roll");
+      }}
+      onPreviewPianoRoll={(id) => {
+        editors.openRoll(id);
+        setFocusedPane("roll");
+      }}
+      onToggleStep={handleToggleStep}
+      onSetChannelMix={handleSetChannelMix}
+      onSetChannelRoute={handleSetChannelRoute}
+      onAddSampleChannel={handleAddSampleChannel}
+      onAddChannel={handleAddChannel}
+      onReplaceChannelSample={handleReplaceChannelSample}
+      onReplaceChannelPlugin={handleReplaceChannelPlugin}
+      onOpenPluginEditor={handleOpenPluginEditor}
+      onRemoveChannel={handleRemoveChannel}
+      onRemoveChannels={handleRemoveChannels}
+      onDuplicateChannels={handleDuplicateChannels}
+      onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
+      onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
+      onSetPatternSteps={handleSetPatternSteps}
+      onAuditionChannel={handleAuditionChannel}
+      onSetHint={setHintText}
+    />
+  );
+
+  const editorElement = (
+    <div className="top-right-pane">
+      <EditorTabStrip
+        tabs={editors.tabs}
+        active={editors.active}
+        channels={project.channels}
+        onActivate={(ed) => {
+          editors.activate(ed);
+          setFocusedPane(ed === "playlist" ? "playlist" : "roll");
+        }}
+        onPin={editors.pin}
+        onClose={editors.close}
+      />
+      {editors.active === "playlist" ? (
+        <PlaylistView
+          project={project}
+          telemetryRef={telemetryRef}
+          isPlayingSong={isPlaying && songMode}
+          onTogglePlaySong={handleTogglePlaySong}
+          isExpanded={editorExpanded}
+          onToggleExpand={() => setEditorExpanded((v) => !v)}
+          onSelectPattern={handleSelectPattern}
+          onSetHint={setHintText}
+          onArrangementChange={handleArrangementChange}
+          onSeek={handleSeek}
+          onDropSample={handleDropSampleOnArrangement}
+          onDropPlugin={handleDropPluginOnArrangement}
+        />
+      ) : (
+        <PianoRoll
+          key={editors.active}
+          channel={project.channels.find((c) => c.id === editors.active)}
+          pattern={activePattern}
+          nextNoteId={project.next_note_id}
+          telemetryRef={telemetryRef}
+          isPlayingPattern={isPlaying && !songMode}
+          onTogglePlayPattern={handleTogglePlayPattern}
+          isExpanded={editorExpanded}
+          onToggleExpand={() => setEditorExpanded((v) => !v)}
+          onUpdateNotes={handleUpdateNotes}
+          onPreviewNoteOn={(id, pitch, vel) =>
+            void dawBridge.previewNoteOn(id, pitch, vel)
+          }
+          onPreviewNoteOff={(id, pitch) => void dawBridge.previewNoteOff(id, pitch)}
+          onSetHint={setHintText}
+          heldNotesRef={heldNotesRef}
+        />
+      )}
+    </div>
+  );
+
+  const mixerElement = (
+    <MixerView
+    channels={project.channels}
+    mixer={project.mixer}
+    masterEffects={project.master_effects ?? []}
+    masterVolume={project.master_volume}
+    selectedChannelId={selectedChannelId}
+    effectPlugins={effectPlugins}
+    vstPlugins={discoveredVst}
+    telemetryRef={telemetryRef}
+    onSelectChannel={selectChannel}
+    onSetInsertMix={handleSetInsertMix}
+    onSetChannelRoute={handleSetChannelRoute}
+    onMasterVolumeChange={handleMasterVolumeChange}
+    onSetFxSlot={handleSetFxSlot}
+    onSetFxEnabled={handleSetFxEnabled}
+    onSetFxParam={handleSetFxParam}
+    onMoveFxSlot={handleMoveFxSlot}
+    onOpenFxEditor={handleOpenFxEditor}
+    onOpenDepecheEq={handleOpenDepecheEq}
+    openEq={openEq}
+    onSetHint={setHintText}
+    />
+  );
+
+  const deviceElement = (
+    <DeviceRack
+    channel={selectedChannel}
+    plugin={selectedPlugin}
+    onSetParam={handleSetChannelParam}
+    onOpenEditor={handleOpenPluginEditor}
+    onSetHint={setHintText}
+    />
+  );
+
+  const dockPanels = {
+    browser: browserNode,
+    rack: rackElement,
+    editor: editorElement,
+    mixer: mixerElement,
+    device: deviceElement,
+  };
 
   return (
     <PaneFocusContext.Provider value={paneFocus}>
@@ -849,6 +948,7 @@ export const App: React.FC = () => {
         onTogglePlay={handleTogglePlay}
         onStop={handleStop}
         onBpmChange={handleBpmChange}
+        onRenameProject={handleRenameProject}
         onMasterVolumeChange={handleMasterVolumeChange}
         onMetronomeToggle={handleMetronomeToggle}
         onClonePattern={handleClonePattern}
@@ -893,215 +993,84 @@ export const App: React.FC = () => {
           }
         }}
         onToggleDeviceRack={() => setShowDeviceRack((v) => !v)}
+        onResetLayout={() => setLayoutResetToken((n) => n + 1)}
         onToggleQwerty={() => setQwertyEnabled((v) => !v)}
       />
 
       <div className="daw-body">
-        {browserSide === "left" && browserElement}
-
-        <main className="daw-workspace" ref={workspaceRef}>
-          <div
-            className="workspace-top-area"
-            style={{
-              flex: showMixer && !editorExpanded ? `0 0 ${(topHeightRatio * 100).toFixed(1)}%` : "1 1 0%",
+        <div className="dock-host" style={{ display: view === "studio" ? "flex" : "none" }}>
+          <DockWorkspace
+            panels={dockPanels}
+            visible={{ browser: showBrowser, mixer: showMixer, device: showDeviceRack }}
+            onVisibleChange={(id, v) => {
+              if (id === "browser") setShowBrowser(v);
+              else if (id === "mixer") setShowMixer(v);
+              else setShowDeviceRack(v);
             }}
-            ref={topRowRef}
-          >
-            {view === "studio" && (
-              <>
-                {!editorExpanded && (
-                  <>
-                    <div
-                      className="top-left-pane"
-                      style={{ flex: `0 0 ${(rackWidthRatio * 100).toFixed(1)}%` }}
-                    >
-                      <ChannelRack
-                        channels={project.channels}
-                        {...rackPatternProps}
-                        plugins={addablePlugins}
-                        vstPlugins={discoveredVst}
-                        selectedChannelId={selectedChannelId}
-                        telemetryRef={telemetryRef}
-                        onSelectChannel={selectChannel}
-                        onOpenPianoRoll={(id) => {
-                          editors.openRoll(id, true);
-                          setFocusedPane("roll");
-                        }}
-                        onPreviewPianoRoll={(id) => {
-                          editors.openRoll(id);
-                          setFocusedPane("roll");
-                        }}
-                        onToggleStep={handleToggleStep}
-                        onSetChannelMix={handleSetChannelMix}
-                        onSetChannelRoute={handleSetChannelRoute}
-                        onAddSampleChannel={handleAddSampleChannel}
-                        onAddChannel={handleAddChannel}
-                        onReplaceChannelSample={handleReplaceChannelSample}
-                        onReplaceChannelPlugin={handleReplaceChannelPlugin}
-                        onOpenPluginEditor={handleOpenPluginEditor}
-                        onRemoveChannel={handleRemoveChannel}
-                        onRemoveChannels={handleRemoveChannels}
-                        onDuplicateChannels={handleDuplicateChannels}
-                        onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
-                        onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
-                        onSetPatternSteps={handleSetPatternSteps}
-                        onAuditionChannel={handleAuditionChannel}
-                        onSetHint={setHintText}
-                      />
-                    </div>
-
-                    <div className="v-split-divider" onPointerDown={startHorizontalResize} />
-                  </>
-                )}
-
-                <div className="top-right-pane">
-                  <EditorTabStrip
-                    tabs={editors.tabs}
-                    active={editors.active}
-                    channels={project.channels}
-                    onActivate={(ed) => {
-                      editors.activate(ed);
-                      setFocusedPane(ed === "playlist" ? "playlist" : "roll");
-                    }}
-                    onPin={editors.pin}
-                    onClose={editors.close}
-                  />
-                  {editors.active === "playlist" ? (
-                    <PlaylistView
-                      project={project}
-                      telemetryRef={telemetryRef}
-                      isPlayingSong={isPlaying && songMode}
-                      onTogglePlaySong={handleTogglePlaySong}
-                      isExpanded={editorExpanded}
-                      onToggleExpand={() => setEditorExpanded((v) => !v)}
-                      onSelectPattern={handleSelectPattern}
-                      onSetHint={setHintText}
-                      onArrangementChange={handleArrangementChange}
-                      onSeek={handleSeek}
-                      onDropSample={handleDropSampleOnArrangement}
-                      onDropPlugin={handleDropPluginOnArrangement}
-                    />
-                  ) : (
-                    <PianoRoll
-                      key={editors.active}
-                      channel={project.channels.find((c) => c.id === editors.active)}
-                      pattern={activePattern}
-                      nextNoteId={project.next_note_id}
-                      telemetryRef={telemetryRef}
-                      isPlayingPattern={isPlaying && !songMode}
-                      onTogglePlayPattern={handleTogglePlayPattern}
-                      isExpanded={editorExpanded}
-                      onToggleExpand={() => setEditorExpanded((v) => !v)}
-                      onUpdateNotes={handleUpdateNotes}
-                      onPreviewNoteOn={(id, pitch, vel) =>
-                        void dawBridge.previewNoteOn(id, pitch, vel)
-                      }
-                      onPreviewNoteOff={(id, pitch) => void dawBridge.previewNoteOff(id, pitch)}
-                      onSetHint={setHintText}
-                      heldNotesRef={heldNotesRef}
-                    />
-                  )}
-                </div>
-              </>
-            )}
-
-            {view === "rack" && (
-              <ChannelRack
-                channels={project.channels}
-                {...rackPatternProps}
-                plugins={addablePlugins}
-                vstPlugins={discoveredVst}
-                selectedChannelId={selectedChannelId}
-                telemetryRef={telemetryRef}
-                onSelectChannel={selectChannel}
-                onOpenPianoRoll={(id) => {
-                  setSelectedChannelId(id);
-                  setView("roll");
-                }}
-                onPreviewPianoRoll={(id) => {
-                  setSelectedChannelId(id);
-                  setView("roll");
-                }}
-                onToggleStep={handleToggleStep}
-                onSetChannelMix={handleSetChannelMix}
-                onSetChannelRoute={handleSetChannelRoute}
-                onAddSampleChannel={handleAddSampleChannel}
-                onAddChannel={handleAddChannel}
-                onReplaceChannelSample={handleReplaceChannelSample}
-                onReplaceChannelPlugin={handleReplaceChannelPlugin}
-                onOpenPluginEditor={handleOpenPluginEditor}
-                onRemoveChannel={handleRemoveChannel}
-                onRemoveChannels={handleRemoveChannels}
-                onDuplicateChannels={handleDuplicateChannels}
-                onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
-                onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
-                onSetPatternSteps={handleSetPatternSteps}
-                onAuditionChannel={handleAuditionChannel}
-                onSetHint={setHintText}
-              />
-            )}
-
-            {view === "roll" && (
-              <PianoRoll
-                channel={selectedChannel}
-                pattern={activePattern}
-                nextNoteId={project.next_note_id}
-                telemetryRef={telemetryRef}
-                isPlayingPattern={isPlaying && !songMode}
-                onTogglePlayPattern={handleTogglePlayPattern}
-                isExpanded={editorExpanded}
-                onToggleExpand={() => setEditorExpanded((v) => !v)}
-                onUpdateNotes={handleUpdateNotes}
-                onPreviewNoteOn={(id, pitch, vel) => void dawBridge.previewNoteOn(id, pitch, vel)}
-                onPreviewNoteOff={(id, pitch) => void dawBridge.previewNoteOff(id, pitch)}
-                onSetHint={setHintText}
-                heldNotesRef={heldNotesRef}
-              />
-            )}
-          </div>
-
-          {showMixer && !editorExpanded && (
-            <>
-              <div className="h-split-divider" onPointerDown={startVerticalResize} />
-              <div className="workspace-mixer-area">
-                <MixerView
-                  channels={project.channels}
-                  mixer={project.mixer}
-                  masterEffects={project.master_effects ?? []}
-                  masterVolume={project.master_volume}
-                  selectedChannelId={selectedChannelId}
-                  effectPlugins={effectPlugins}
-                  vstPlugins={discoveredVst}
-                  telemetryRef={telemetryRef}
-                  onSelectChannel={selectChannel}
-                  onSetInsertMix={handleSetInsertMix}
-                  onSetChannelRoute={handleSetChannelRoute}
-                  onMasterVolumeChange={handleMasterVolumeChange}
-                  onSetFxSlot={handleSetFxSlot}
-                  onSetFxEnabled={handleSetFxEnabled}
-                  onSetFxParam={handleSetFxParam}
-                  onMoveFxSlot={handleMoveFxSlot}
-                  onOpenFxEditor={handleOpenFxEditor}
-                  onOpenDepecheEq={handleOpenDepecheEq}
-                  openEq={openEq}
-                  onSetHint={setHintText}
-                />
-              </div>
-            </>
-          )}
-
-          {showDeviceRack && (
-            <DeviceRack
-              channel={selectedChannel}
-              plugin={selectedPlugin}
-              onSetParam={handleSetChannelParam}
-              onOpenEditor={handleOpenPluginEditor}
+            editorExpanded={editorExpanded}
+            onEditorExpandedChange={setEditorExpanded}
+            resetToken={layoutResetToken}
+          />
+        </div>
+        {view !== "studio" && (
+          <main className="daw-workspace">
+            <div className="workspace-top-area" style={{ flex: "1 1 0%" }}>
+          {view === "rack" && (
+            <ChannelRack
+              channels={project.channels}
+              {...rackPatternProps}
+              plugins={addablePlugins}
+              vstPlugins={discoveredVst}
+              selectedChannelId={selectedChannelId}
+              telemetryRef={telemetryRef}
+              onSelectChannel={selectChannel}
+              onOpenPianoRoll={(id) => {
+                setSelectedChannelId(id);
+                setView("roll");
+              }}
+              onPreviewPianoRoll={(id) => {
+                setSelectedChannelId(id);
+                setView("roll");
+              }}
+              onToggleStep={handleToggleStep}
+              onSetChannelMix={handleSetChannelMix}
+              onSetChannelRoute={handleSetChannelRoute}
+              onAddSampleChannel={handleAddSampleChannel}
+              onAddChannel={handleAddChannel}
+              onReplaceChannelSample={handleReplaceChannelSample}
+              onReplaceChannelPlugin={handleReplaceChannelPlugin}
+              onOpenPluginEditor={handleOpenPluginEditor}
+              onRemoveChannel={handleRemoveChannel}
+              onRemoveChannels={handleRemoveChannels}
+              onDuplicateChannels={handleDuplicateChannels}
+              onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
+              onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
+              onSetPatternSteps={handleSetPatternSteps}
+              onAuditionChannel={handleAuditionChannel}
               onSetHint={setHintText}
             />
           )}
-        </main>
 
-        {browserSide === "right" && browserElement}
+          {view === "roll" && (
+            <PianoRoll
+              channel={selectedChannel}
+              pattern={activePattern}
+              nextNoteId={project.next_note_id}
+              telemetryRef={telemetryRef}
+              isPlayingPattern={isPlaying && !songMode}
+              onTogglePlayPattern={handleTogglePlayPattern}
+              isExpanded={editorExpanded}
+              onToggleExpand={() => setEditorExpanded((v) => !v)}
+              onUpdateNotes={handleUpdateNotes}
+              onPreviewNoteOn={(id, pitch, vel) => void dawBridge.previewNoteOn(id, pitch, vel)}
+              onPreviewNoteOff={(id, pitch) => void dawBridge.previewNoteOff(id, pitch)}
+              onSetHint={setHintText}
+              heldNotesRef={heldNotesRef}
+            />
+          )}
+            </div>
+          </main>
+        )}
       </div>
 
       <footer className="statusbar">

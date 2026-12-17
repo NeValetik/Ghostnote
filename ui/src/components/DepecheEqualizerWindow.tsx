@@ -350,7 +350,7 @@ function biquadMagDb(
 
 /** Crisp inline SVG glyph for each filter type (FL Studio Parametric EQ 2 style). */
 const FilterGlyph: React.FC<{ type: number; color: string }> = ({ type, color }) => {
-  const stroke = type === 0 ? "#5a576b" : color;
+  const stroke = type === 0 ? "#5f5f5f" : color;
   return (
     <svg width="20" height="12" viewBox="0 0 20 12" fill="none" aria-hidden="true">
       {type === 0 && (
@@ -460,7 +460,7 @@ const VerticalGainSlider: React.FC<{
         className="deq-vslider-thumb"
         style={{
           bottom: `calc(${norm * 100}% - 5px)`,
-          borderColor: disabled ? "#4a4858" : color,
+          borderColor: disabled ? "#4e4e4e" : color,
         }}
       />
     </div>
@@ -612,8 +612,8 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
 
           // 1. Background
           const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-          bgGrad.addColorStop(0, "#12101a");
-          bgGrad.addColorStop(1, "#0b0a10");
+          bgGrad.addColorStop(0, "#141414");
+          bgGrad.addColorStop(1, "#0c0c0c");
           ctx.fillStyle = bgGrad;
           ctx.fillRect(0, 0, w, h);
 
@@ -697,7 +697,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
           for (const z of FREQ_ZONES) {
             const x0 = PAD_L + freqToNorm(z.from) * gw;
             const x1 = PAD_L + freqToNorm(z.to) * gw;
-            ctx.fillStyle = "rgba(164, 160, 188, 0.45)";
+            ctx.fillStyle = "rgba(171, 171, 171, 0.45)";
             ctx.fillText(z.label, (x0 + x1) * 0.5, 10);
           }
 
@@ -715,7 +715,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
             ctx.lineTo(Math.round(x) + 0.5, PAD_T + gh);
             ctx.stroke();
 
-            ctx.fillStyle = "rgba(164, 160, 188, 0.58)";
+            ctx.fillStyle = "rgba(171, 171, 171, 0.58)";
             ctx.textAlign = hz === 20 ? "left" : hz === 20000 ? "right" : "center";
             ctx.fillText(hz >= 1000 ? `${hz / 1000}k` : `${hz}`, x, h - 10);
           }
@@ -732,7 +732,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
             ctx.lineTo(PAD_L + gw, Math.round(y) + 0.5);
             ctx.stroke();
 
-            ctx.fillStyle = db === 0 ? "rgba(220, 218, 236, 0.78)" : "rgba(148, 144, 172, 0.52)";
+            ctx.fillStyle = db === 0 ? "rgba(225, 225, 225, 0.78)" : "rgba(155, 155, 155, 0.52)";
             ctx.fillText(db > 0 ? `+${db}` : `${db}`, PAD_L - 6, y);
           }
 
@@ -806,7 +806,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
           }
           ctx.lineTo(PAD_L + gw, zeroY);
           ctx.closePath();
-          ctx.fillStyle = st.enabled ? "rgba(182, 168, 255, 0.11)" : "rgba(120, 120, 136, 0.06)";
+          ctx.fillStyle = st.enabled ? "rgba(182, 168, 255, 0.11)" : "rgba(125, 125, 125, 0.06)";
           ctx.fill();
 
           // Glowing composite stroke
@@ -816,7 +816,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
             if (s === 0) ctx.moveTo(x, totalY[s]);
             else ctx.lineTo(x, totalY[s]);
           }
-          ctx.strokeStyle = st.enabled ? "#ece8ff" : "rgba(155, 152, 172, 0.45)";
+          ctx.strokeStyle = st.enabled ? "#f1f1f1" : "rgba(160, 160, 160, 0.45)";
           ctx.lineWidth = 2.2;
           ctx.shadowColor = st.enabled ? "rgba(154, 140, 236, 0.65)" : "transparent";
           ctx.shadowBlur = st.enabled ? 8 : 0;
@@ -855,7 +855,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
             if (isSelected || isHover) {
               ctx.beginPath();
               ctx.arc(x, y, r + 3.5, 0, Math.PI * 2);
-              ctx.strokeStyle = isOff ? "rgba(160,160,180,0.45)" : `${color}aa`;
+              ctx.strokeStyle = isOff ? "rgba(167,167,167,0.45)" : `${color}aa`;
               ctx.lineWidth = 1.6;
               ctx.stroke();
             }
@@ -863,14 +863,14 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
             // Token disc
             ctx.beginPath();
             ctx.arc(x, y, r, 0, Math.PI * 2);
-            ctx.fillStyle = isOff ? "#262432" : color;
+            ctx.fillStyle = isOff ? "#292929" : color;
             ctx.fill();
-            ctx.strokeStyle = isOff ? "#5e5a72" : "#12101a";
+            ctx.strokeStyle = isOff ? "#636363" : "#141414";
             ctx.lineWidth = 1.6;
             ctx.stroke();
 
             // Band number
-            ctx.fillStyle = isOff ? "#8b87a0" : "#0e0c14";
+            ctx.fillStyle = isOff ? "#919191" : "#0f0f0f";
             ctx.font = "700 10px 'Inter', system-ui, sans-serif";
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
@@ -893,7 +893,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
             const tx = clamp(bx - tw * 0.5, PAD_L + 4, PAD_L + gw - tw - 4);
             const ty = by > PAD_T + 34 ? by - 32 : by + 18;
 
-            ctx.fillStyle = "rgba(18, 16, 28, 0.94)";
+            ctx.fillStyle = "rgba(21, 21, 21, 0.94)";
             ctx.strokeStyle = BAND_COLORS[focusIdx];
             ctx.lineWidth = 1;
             ctx.beginPath();
@@ -901,7 +901,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
             ctx.fill();
             ctx.stroke();
 
-            ctx.fillStyle = "#f2f0ff";
+            ctx.fillStyle = "#f6f6f6";
             ctx.textAlign = "left";
             ctx.textBaseline = "middle";
             ctx.fillText(label, tx + 7, ty + th * 0.5 + 0.5);
@@ -1208,8 +1208,8 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
                 <div
                   className="deq-band-badge"
                   style={{
-                    background: isOff ? "#2a2736" : color,
-                    color: isOff ? "#7e7a94" : "#0e0c14",
+                    background: isOff ? "#2d2d2d" : color,
+                    color: isOff ? "#848484" : "#0f0f0f",
                   }}
                 >
                   {i + 1}
@@ -1278,7 +1278,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
                     max={1}
                     defaultValue={freqToNorm(DEFAULT_FREQS[i])}
                     size={22}
-                    accent={isOff ? "#6a667c" : color}
+                    accent={isOff ? "#6f6f6f" : color}
                     onChange={(norm) => setBandParam(i, 0, Math.round(normToFreq(norm) * 10) / 10)}
                     onHint={(h) => onSetHint(h || `Band ${i + 1} Freq: ${formatFreq(b.freq)} Hz`)}
                   />
@@ -1293,7 +1293,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
                     max={1}
                     defaultValue={Math.log(DEFAULT_QS[i] / 0.2) / Math.log(12 / 0.2)}
                     size={20}
-                    accent={isOff ? "#6a667c" : color}
+                    accent={isOff ? "#6f6f6f" : color}
                     onChange={(norm) => {
                       const nextQ = 0.2 * Math.pow(12 / 0.2, clamp(norm, 0, 1));
                       setBandParam(i, 2, Math.round(nextQ * 100) / 100);

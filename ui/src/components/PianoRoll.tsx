@@ -400,7 +400,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const [cr, cg, cb] = channel?.color ?? [154, 140, 236];
         const noteFill = "#9a8cec";
 
-        ctx.fillStyle = "#1a1a20";
+        ctx.fillStyle = "#1c1c1c";
         ctx.fillRect(0, 0, cw, ch);
 
         const firstVisStep = Math.max(0, Math.floor(xToStep(KEY_WIDTH, stepW)));
@@ -415,9 +415,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         for (let pitch = MIN_PITCH; pitch <= MAX_PITCH; pitch++) {
           const y = pitchToY(pitch);
           if (y + ROW_H < GRID_TOP || y > GRID_TOP + gridH) continue;
-          ctx.fillStyle = hoverPitch === pitch ? "#2a283d" : isBlackKey(pitch) ? "#1c1c22" : "#222229";
+          ctx.fillStyle = hoverPitch === pitch ? "#303030" : isBlackKey(pitch) ? "#1e1e1e" : "#242424";
           ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
-          ctx.fillStyle = pitch % 12 === 0 ? "#3a3a45" : "#17171c";
+          ctx.fillStyle = pitch % 12 === 0 ? "#3e3e3e" : "#191919";
           ctx.fillRect(KEY_WIDTH, y + ROW_H - 1, gridW, 1);
           const g = glow.get(pitch);
           if (g) {
@@ -461,7 +461,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           }
           const x = stepToX(stepPos, stepW);
           if (x < KEY_WIDTH - 1 || x > gridRight) continue;
-          ctx.fillStyle = isBar ? "#4a4a56" : isBeat ? "#363640" : isStep ? "#2a2a32" : "#24242b";
+          ctx.fillStyle = isBar ? "#4e4e4e" : isBeat ? "#393939" : isStep ? "#2d2d2d" : "#262626";
           ctx.fillRect(Math.round(x), GRID_TOP, 1, gridH);
         }
 
@@ -486,12 +486,12 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           ctx.roundRect(x, y, w, h, 3);
           ctx.fill();
           ctx.globalAlpha = 1;
-          ctx.strokeStyle = isSel ? "#ececf1" : "rgba(0,0,0,0.35)";
+          ctx.strokeStyle = isSel ? "#eeeeee" : "rgba(0,0,0,0.35)";
           ctx.lineWidth = 1;
           ctx.stroke();
 
           if (w >= 26) {
-            ctx.fillStyle = "rgba(13,13,16,0.8)";
+            ctx.fillStyle = "rgba(14,14,14,0.8)";
             ctx.font = "500 9.5px Inter, system-ui, sans-serif";
             ctx.fillText(midiLabel(n.pitch), x + 5, y + h - 3.5);
           }
@@ -527,7 +527,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           if (y + ROW_H < GRID_TOP || y > GRID_TOP + gridH) continue;
           const black = isBlackKey(pitch);
           const hov = hoverPitch === pitch;
-          ctx.fillStyle = black ? (hov ? "#433d5e" : "#202026") : hov ? "#565078" : "#3a3a43";
+          ctx.fillStyle = black ? (hov ? "#4a4a4a" : "#222222") : hov ? "#5f5f5f" : "#3d3d3d";
           ctx.fillRect(0, y, KEY_WIDTH - 1, ROW_H - 1);
           const g = glow.get(pitch);
           if (g) {
@@ -536,13 +536,13 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             ctx.fillRect(0, y, KEY_WIDTH - 1, ROW_H - 1);
             ctx.fillStyle = `rgba(255,255,255,${0.5 * g})`;
             ctx.fillRect(KEY_WIDTH - 3, y, 2, ROW_H - 1);
-            ctx.fillStyle = `rgba(18,16,28,${g})`;
+            ctx.fillStyle = `rgba(21,21,21,${g})`;
             ctx.font = "600 9.5px Inter, system-ui, sans-serif";
             ctx.fillText(midiLabel(pitch), 6, y + ROW_H - 4);
             continue;
           }
           if (pitch % 12 === 0) {
-            ctx.fillStyle = "#a4a4b0";
+            ctx.fillStyle = "#a8a8a8";
             ctx.font = "500 9.5px Inter, system-ui, sans-serif";
             ctx.fillText(midiLabel(pitch), 6, y + ROW_H - 4);
           }
@@ -559,13 +559,13 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const sbHover = scrollHoverRef.current;
 
         // Top-left header cap above the piano keys
-        ctx.fillStyle = "#1c1e26";
+        ctx.fillStyle = "#202020";
         ctx.fillRect(0, 0, KEY_WIDTH - 1, GRID_TOP - 1);
         ctx.fillStyle = "rgba(255,255,255,0.1)";
         ctx.fillRect(KEY_WIDTH - 1, 0, 1, GRID_TOP);
 
         // Recessed horizontal scrollbar track
-        ctx.fillStyle = "#181a21";
+        ctx.fillStyle = "#1c1c1c";
         ctx.fillRect(KEY_WIDTH, 0, cw - KEY_WIDTH, HSCROLL_H);
         ctx.fillStyle = "rgba(0,0,0,0.35)";
         ctx.fillRect(sb.trackX, 1, sb.trackW, HSCROLL_H - 2);
@@ -575,13 +575,13 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const thumbHovered = sbHover === "thumb" || sbHover === "thumb-left" || sbHover === "thumb-right";
         const tx = Math.round(sb.thumbX) + 1;
         const tw = Math.max(18, Math.round(sb.thumbW) - 2);
-        ctx.fillStyle = thumbActive ? "#67628b" : thumbHovered ? "#5c6070" : "#4b4f5d";
+        ctx.fillStyle = thumbActive ? "#67628b" : thumbHovered ? "#646464" : "#525252";
         ctx.fillRect(tx, 2, tw, HSCROLL_H - 4);
         ctx.strokeStyle = thumbActive
           ? "#b8aef5"
           : thumbHovered
-            ? "#878ca0"
-            : "#6d7284";
+            ? "#919191"
+            : "#767676";
         ctx.lineWidth = 1;
         ctx.strokeRect(tx + 0.5, 2.5, tw - 1, HSCROLL_H - 5);
 
@@ -595,13 +595,13 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           hovered: boolean,
           kind: "left" | "right" | "fit" | "up" | "down"
         ) => {
-          ctx.fillStyle = active ? "#565178" : hovered ? "#3c404f" : "#2c2f3a";
+          ctx.fillStyle = active ? "#606060" : hovered ? "#444444" : "#323232";
           ctx.fillRect(bx + 1, by + 1, bw - 2, bh - 2);
-          ctx.strokeStyle = active ? "#b8aef5" : hovered ? "#6e7386" : "#4a4e5e";
+          ctx.strokeStyle = active ? "#b8aef5" : hovered ? "#787878" : "#525252";
           ctx.lineWidth = 1;
           ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
-          ctx.strokeStyle = active || hovered ? "#f0f1f8" : "#c4c8d6";
-          ctx.fillStyle = active || hovered ? "#f0f1f8" : "#c4c8d6";
+          ctx.strokeStyle = active || hovered ? "#f3f3f3" : "#cbcbcb";
+          ctx.fillStyle = active || hovered ? "#f3f3f3" : "#cbcbcb";
           const cx = bx + bw / 2;
           const cy = by + bh / 2;
           ctx.lineWidth = 1.5;
@@ -659,7 +659,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         ctx.fillRect(KEY_WIDTH, HSCROLL_H - 1, cw - KEY_WIDTH, 1);
 
         // 4. Bar ruler (directly below the scrollbar)
-        ctx.fillStyle = "#1a1a20";
+        ctx.fillStyle = "#1c1c1c";
         ctx.fillRect(KEY_WIDTH, RULER_TOP, gridW, RULER_H);
         ctx.fillStyle = "rgba(255,255,255,0.08)";
         ctx.fillRect(0, GRID_TOP - 1, gridRight, 1);
@@ -676,7 +676,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           if (x < KEY_WIDTH - 32 || x > gridRight) continue;
           const bar = Math.floor(s / 16) + 1;
           const beat = Math.floor((s % 16) / 4) + 1;
-          ctx.fillStyle = s % 16 === 0 ? "#c0c2ce" : "#6b6d7b";
+          ctx.fillStyle = s % 16 === 0 ? "#c5c5c5" : "#717171";
           ctx.fillText(s % 16 === 0 ? `${bar}` : `${bar}.${beat}`, x + 4, RULER_TOP + 15);
         }
         ctx.fillStyle = noteFill;
@@ -688,7 +688,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         // 5. Right FL-style vertical scrollbar (^ [ thumb ] v) directly under [▪]
         const vm = getVScrollMetrics(cw, gridH);
         const velTop = GRID_TOP + gridH;
-        ctx.fillStyle = "#181a21";
+        ctx.fillStyle = "#1c1c1c";
         ctx.fillRect(vm.vx, RULER_TOP, VSCROLL_W, velTop - RULER_TOP);
         ctx.fillStyle = "rgba(0,0,0,0.35)";
         ctx.fillRect(vm.vx + 1, vm.trackY, VSCROLL_W - 2, vm.trackH);
@@ -699,9 +699,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const vThumbHover = sbHover === "vthumb";
         const vty = Math.round(vm.thumbY) + 1;
         const vth = Math.max(18, Math.round(vm.thumbH) - 2);
-        ctx.fillStyle = vThumbActive ? "#67628b" : vThumbHover ? "#5c6070" : "#4b4f5d";
+        ctx.fillStyle = vThumbActive ? "#67628b" : vThumbHover ? "#646464" : "#525252";
         ctx.fillRect(vm.vx + 2, vty, VSCROLL_W - 4, vth);
-        ctx.strokeStyle = vThumbActive ? "#b8aef5" : vThumbHover ? "#878ca0" : "#6d7284";
+        ctx.strokeStyle = vThumbActive ? "#b8aef5" : vThumbHover ? "#919191" : "#767676";
         ctx.lineWidth = 1;
         ctx.strokeRect(vm.vx + 2.5, vty + 0.5, VSCROLL_W - 5, vth - 1);
 
@@ -725,11 +725,11 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         );
 
         // 6. Velocity lane
-        ctx.fillStyle = "#16161b";
+        ctx.fillStyle = "#181818";
         ctx.fillRect(0, velTop, cw, VEL_LANE_H);
         ctx.fillStyle = "rgba(255,255,255,0.08)";
         ctx.fillRect(0, velTop, cw, 1);
-        ctx.fillStyle = "#686874";
+        ctx.fillStyle = "#6c6c6c";
         ctx.font = "500 9.5px Inter, system-ui, sans-serif";
         ctx.fillText("VEL", 16, velTop + 30);
         ctx.save();

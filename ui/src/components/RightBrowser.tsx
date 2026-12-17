@@ -29,7 +29,7 @@ interface RightBrowserProps {
   sampleTrees: BrowserNode[];
   selectedChannelId: number;
   dockSide: "left" | "right";
-  onToggleDockSide: () => void;
+  onToggleDockSide?: () => void;
   onAddChannel: (pluginId: string, customName?: string) => void;
   onAddSampleChannel: (path: string, name?: string) => void;
   onSelectChannel: (id: number) => void;
@@ -271,13 +271,15 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
         <button className="icon-btn sm" onClick={onRescanPlugins} title="Rescan plugins">
           <RefreshCw size={12} />
         </button>
-        <button
-          className="icon-btn sm"
-          onClick={onToggleDockSide}
-          title={`Move to the ${dockSide === "left" ? "right" : "left"}`}
-        >
-          <ArrowLeftRight size={12} />
-        </button>
+        {onToggleDockSide && (
+          <button
+            className="icon-btn sm"
+            onClick={onToggleDockSide}
+            title={`Move to the ${dockSide === "left" ? "right" : "left"}`}
+          >
+            <ArrowLeftRight size={12} />
+          </button>
+        )}
       </div>
 
       <div className="browser-tabs">
@@ -340,7 +342,6 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
                       }}
                       onDoubleClick={() => onAddChannel(plug.id)}
                     >
-                      <span className="item-marker plugin" />
                       <span className="item-label">{plug.name}</span>
                       <span className="item-meta">
                         {plug.format === "builtin" ? "" : plug.format.toUpperCase()}
@@ -388,7 +389,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
                         }
                         onDoubleClick={() => onAddChannel(vst.id, vst.name)}
                       >
-                        <PluginIcon name={vst.name} format={vst.format} size={16} />
+                        <PluginIcon name={vst.name} size={16} />
                         <span className="item-label">{vst.name}</span>
                         <span className="item-meta">{vst.format.toUpperCase()}</span>
                       </div>

@@ -76,7 +76,7 @@ export function drawPeaks(
   }
 
   if (playedX >= 0) {
-    ctx.fillStyle = "rgba(226,226,232,0.7)";
+    ctx.fillStyle = "rgba(228,228,228,0.7)";
     ctx.fillRect(Math.floor(playedX), 2, 1, h - 4);
   }
 }

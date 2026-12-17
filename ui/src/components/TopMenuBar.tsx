@@ -17,6 +17,38 @@ import type { ExportFormat, PluginDescriptor, Project, Telemetry, WorkspaceView 
 import { Knob } from "./Knob";
 import { WindowControls } from "./WindowControls";
 
+/** Project title: looks like a text field at rest, edits in place on click. Enter saves, Esc cancels. */
+const ProjectNameField: React.FC<{ name: string; onRename: (name: string) => void }> = ({ name, onRename }) => {
+  const [draft, setDraft] = useState(name);
+  useEffect(() => setDraft(name), [name]);
+  const commit = () => {
+    const clean = draft.trim();
+    if (clean && clean !== name) onRename(clean);
+    else setDraft(name);
+  };
+  return (
+    <input
+      className="tb-project"
+      value={draft}
+      maxLength={80}
+      spellCheck={false}
+      title="Rename project"
+      aria-label="Project name"
+      onChange={(e) => setDraft(e.target.value)}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        else if (e.key === "Escape") {
+          setDraft(name);
+          e.currentTarget.blur();
+        }
+        e.stopPropagation();
+      }}
+    />
+  );
+};
+
 interface TopMenuBarProps {
   project: Project;
   plugins: PluginDescriptor[];
@@ -31,6 +63,7 @@ interface TopMenuBarProps {
   onTogglePlay: () => void;
   onStop: () => void;
   onBpmChange: (bpm: number) => void;
+  onRenameProject: (name: string) => void;
   onMasterVolumeChange: (vol: number) => void;
   onMetronomeToggle: () => void;
   onClonePattern: () => void;
@@ -53,6 +86,7 @@ interface TopMenuBarProps {
   onToggleBrowser: () => void;
   onToggleMixer: () => void;
   onToggleDeviceRack: () => void;
+  onResetLayout: () => void;
   onToggleQwerty: () => void;
 }
 
@@ -75,6 +109,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onTogglePlay,
   onStop,
   onBpmChange,
+  onRenameProject,
   onMasterVolumeChange,
   onMetronomeToggle,
   onClonePattern,
@@ -94,6 +129,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onToggleBrowser,
   onToggleMixer,
   onToggleDeviceRack,
+  onResetLayout,
   onToggleQwerty,
 }) => {
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
@@ -184,7 +220,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
 
         const drawBar = (x: number, level: number) => {
           const barH = h - 10;
-          ctx.fillStyle = "#2c2c34";
+          ctx.fillStyle = "#2f2f2f";
           ctx.beginPath();
           ctx.roundRect(x, 5, 3, barH, 1.5);
           ctx.fill();
@@ -294,6 +330,9 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               <span>Synth controls</span>
               <span className={`menu-check ${showDeviceRack ? "on" : ""}`} />
             </button>
+            <button onClick={run(onResetLayout)}>
+              <span>Reset window layout</span>
+            </button>
             <div className="menu-sep" />
             <button onClick={run(onToggleQwerty)}>
               <span>Computer keyboard</span>
@@ -324,9 +363,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
     <header className="topbar" ref={menuRef} data-tauri-drag-region>
       <div className="tb-left" data-tauri-drag-region>
         <img src="/logo.png" alt="" className="tb-logo" draggable={false} data-tauri-drag-region />
-        <span className="tb-project" title={project.name} data-tauri-drag-region>
-          {project.name}
-        </span>
+        <ProjectNameField name={project.name} onRename={onRenameProject} />
         <nav className="tb-menus">
           {menus.map(([id, label]) => (
             <div className="tb-menu-item" key={id}>

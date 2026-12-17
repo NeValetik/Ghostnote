@@ -16,7 +16,7 @@ interface KnobProps {
 }
 
 /** Neutral arc color for secondary knobs (pan, swing). */
-export const KNOB_NEUTRAL = "#8a8a96";
+export const KNOB_NEUTRAL = "#8e8e8e";
 
 /**
  * Minimal rotary: thin arc track, soft disc, pointer. Hover states are CSS-driven.

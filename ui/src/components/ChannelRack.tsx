@@ -523,6 +523,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                   max={1.25}
                   defaultValue={0.82}
                   size={20}
+                  accent={KNOB_NEUTRAL}
                   onChange={(vol) => onSetChannelMix(ch.id, vol, ch.pan, ch.muted, ch.solo)}
                   onHint={(h) => onSetHint(h || `${ch.name} volume`)}
                 />
