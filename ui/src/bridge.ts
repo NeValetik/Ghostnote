@@ -1288,13 +1288,18 @@ function makeRockMockProject(): Project {
 
 /** Songs the browser demo can switch between (File > Demo songs). */
 export const DEMO_SONGS = [
-  { id: "midnight", title: "Midnight Ghost", meta: "melodic house · 124 BPM" },
   { id: "rock", title: "Haunted Highway", meta: "rock · 140 BPM" },
+  { id: "midnight", title: "Midnight Ghost", meta: "melodic house · 124 BPM" },
 ] as const;
 export type DemoSongId = (typeof DEMO_SONGS)[number]["id"];
 
-// VITE_DEMO_SONG=rock opens the demo on the rock song instead (used for the shareable page).
-let mockProject = import.meta.env.VITE_DEMO_SONG === "rock" ? makeRockMockProject() : makeStarterMockProject();
+/** The demo opens on the rock song; VITE_DEMO_SONG=midnight starts on the house track instead. */
+function makeDemoProject(id?: DemoSongId): Project {
+  const which = id ?? (import.meta.env.VITE_DEMO_SONG === "midnight" ? "midnight" : "rock");
+  return which === "rock" ? makeRockMockProject() : makeStarterMockProject();
+}
+
+let mockProject = makeDemoProject();
 let mockPlaying = false;
 let mockSongMode = false;
 /** Song length in steps: the end of the last audible clip. */
@@ -2007,7 +2012,7 @@ export const dawBridge = {
 
   /** Browser demo only: swap in one of the bundled songs. */
   async loadDemoSong(id: DemoSongId): Promise<Project> {
-    mockProject = id === "rock" ? makeRockMockProject() : makeStarterMockProject();
+    mockProject = makeDemoProject(id);
     mockPlaying = false;
     mockPlayhead = 0;
     mockLastStep = -1;
@@ -2016,7 +2021,7 @@ export const dawBridge = {
 
   async loadStarterProject(): Promise<Project> {
     if (isTauri) return invoke<Project>("load_starter_project");
-    mockProject = makeStarterMockProject();
+    mockProject = makeDemoProject();
     return structuredClone(mockProject);
   },
 
