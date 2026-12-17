@@ -66,8 +66,8 @@ On Linux, install the Tauri system dependencies first (see the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)).
 
 ```bash
-git clone https://github.com/TimurCravtov/DepecheStudio.git ghostnote
-cd ghostnote/ui
+git clone https://github.com/TimurCravtov/Ghostnote.git
+cd Ghostnote/ui
 npm install
 npm run tauri:dev
 ```
