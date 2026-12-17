@@ -4,7 +4,7 @@
 import { rmSync, mkdirSync, writeFileSync, cpSync, existsSync, readdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { ROOT, SITE_DIR, SITE_URL, BASE, abs } from "./src/config.mjs";
-import { home, downloads, about, docPages, notFound } from "./src/pages.mjs";
+import { home, downloads, about, terms, privacy, docPages, notFound } from "./src/pages.mjs";
 import { DOCS, docUrl } from "./src/docs.mjs";
 
 const DIST = resolve(SITE_DIR, "dist");
@@ -24,6 +24,8 @@ const pages = [
   { path: "/", html: home({}) },
   { path: "/downloads/", html: downloads() },
   { path: "/about/", html: about() },
+  { path: "/terms/", html: terms() },
+  { path: "/privacy/", html: privacy() },
   ...docs,
 ];
 for (const p of pages) write(routeFile(p.path), p.html);
@@ -46,7 +48,7 @@ cpSync(resolve(ROOT, "ui/public/og.png"), resolve(DIST, "og.png"));
 
 // --- crawler files ---------------------------------------------------
 const lastmod = new Date().toISOString().slice(0, 10);
-const urls = ["/", "/preview/", "/downloads/", "/about/", ...DOCS.map((d) => docUrl(d.slug))];
+const urls = ["/", "/preview/", "/downloads/", "/about/", "/terms/", "/privacy/", ...DOCS.map((d) => docUrl(d.slug))];
 write(
   "sitemap.xml",
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls

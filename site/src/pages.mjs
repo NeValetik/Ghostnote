@@ -224,14 +224,14 @@ export function downloads() {
     </article>`,
     ).join("")}
   </div>
-  <p class="notice" role="note">${icons.info}<span><strong>Installers are not code-signed yet.</strong> Windows SmartScreen and macOS Gatekeeper may warn the first time you launch Ghostnote. On Linux, make an AppImage executable with <code>chmod +x</code> before running it.</span></p>
+  <p class="notice" role="note">${icons.info}<span><strong>Installers are not code-signed yet.</strong> Windows SmartScreen and macOS Gatekeeper may warn the first time you launch Ghostnote. On Linux, make an AppImage executable with <code>chmod +x</code> before running it. Ghostnote needs <a href="https://git-scm.com/downloads" rel="noopener">Git</a> 2.23 or newer installed; the app tells you if it is missing.</span></p>
 </section>
 
 <section class="sec wrap" id="source">
   <header class="sec-head left">
     <p class="eyebrow">Prefer to build it?</p>
     <h2>Build from source</h2>
-    <p>You need <a href="https://rustup.rs" rel="noopener">Rust</a> (stable) and <a href="https://nodejs.org" rel="noopener">Node.js</a> 18 or newer. On Linux, install the <a href="https://v2.tauri.app/start/prerequisites/" rel="noopener">Tauri system dependencies</a> first.</p>
+    <p>You need <a href="https://rustup.rs" rel="noopener">Rust</a> (stable), <a href="https://nodejs.org" rel="noopener">Node.js</a> 18 or newer and <a href="https://git-scm.com/downloads" rel="noopener">Git</a> 2.23 or newer. On Linux, install the <a href="https://v2.tauri.app/start/prerequisites/" rel="noopener">Tauri system dependencies</a> first.</p>
   </header>
   <div class="code"><div class="code-head"><span>bash</span><button type="button" class="copy" data-copy aria-label="Copy code">${icons.copy}<span>Copy</span></button></div><pre><code>git clone ${REPO_URL}.git
 cd Ghostnote/ui
@@ -275,7 +275,7 @@ export function about() {
     </ul>
 
     <h2 id="status">Status</h2>
-    <p>Ghostnote is at <strong>v${VERSION}, an early preview</strong>. The core workflow works, but expect rough edges and breaking changes to project files and APIs. The Git-native project format and the in-app Source Control window are designs and mock-ups for now; see <a href="${href("/docs/git-native/")}">Git-native projects</a> for what is real and what is planned.</p>
+    <p>Ghostnote is at <strong>v${VERSION}, an early preview</strong>. The core workflow works, but expect rough edges and breaking changes to project files and APIs. Projects are saved as Git-friendly folders and the in-app Source Control window runs the real <code>git</code>; the plugin registry, song-variation view and smart merge are still planned. See <a href="${href("/docs/git-native/")}">Git-native projects</a> for what is real and what is planned.</p>
 
     <h2 id="built-with">Built with</h2>
     <div class="table-wrap"><table>
@@ -376,4 +376,120 @@ export function notFound() {
   </div>
 </section>`;
   return page({ title: "Page not found", path: "/404.html", body, noindex: true });
+}
+
+/* ------------------------------------------------------------------ */
+/* Terms and privacy                                                  */
+/* ------------------------------------------------------------------ */
+
+const LEGAL_UPDATED = "17 December 2026";
+
+const legalPage = ({ title, path, lede, body, description }) =>
+  page({
+    title,
+    path,
+    description,
+    body: `
+<section class="page-head wrap">
+  ${breadcrumbs([{ label: "Home", href: href("/") }, { label: title }])}
+  <h1>${esc(title)}</h1>
+  <p class="lede">${lede}</p>
+  <p class="release-line"><span class="chip static">Last updated ${LEGAL_UPDATED}</span></p>
+</section>
+
+<section class="wrap prose-wrap">
+  <div class="prose">
+${body}
+  </div>
+</section>`,
+  });
+
+export function terms() {
+  const body = `
+    <h2 id="scope">1. What these terms cover</h2>
+    <p>These terms apply to this website and to the Ghostnote software, including the desktop app, the browser demo and the installers published on <a href="${REPO_URL}/releases" rel="noopener">GitHub Releases</a>. By using them you agree to these terms. If you do not agree, please do not use them.</p>
+
+    <h2 id="license">2. The software is open source</h2>
+    <p>Ghostnote is licensed under <a href="${REPO_URL}/blob/main/LICENSE-MIT" rel="noopener">MIT</a> or <a href="${REPO_URL}/blob/main/LICENSE-APACHE" rel="noopener">Apache-2.0</a>, at your option. Those licenses, not these terms, decide what you may do with the source code and the builds. Nothing here takes away a right the license gives you.</p>
+    <p>This site's text and the project documentation are part of the same repository and carry the same license unless a file says otherwise.</p>
+
+    <h2 id="preview">3. Early preview, no warranty</h2>
+    <p>Ghostnote is at <strong>v${VERSION}, an early preview</strong>. Expect bugs and breaking changes, including changes to the project folder format. The software and this website are provided <strong>"as is", without warranty of any kind</strong>, as set out in the license. <strong>Keep backups of your music.</strong> A project folder is just files, and putting it under Git (which Ghostnote helps with) is a good start, but you are responsible for your own copies.</p>
+
+    <h2 id="liability">4. Limitation of liability</h2>
+    <p>To the fullest extent the law allows, the authors and contributors are not liable for any loss or damage arising from the use of, or the inability to use, Ghostnote or this site. That includes lost or corrupted projects, loud or unexpected audio, hardware or hearing damage from playback levels, and problems caused by third-party plugins. Some places do not allow these limits, and then they apply only as far as the law permits.</p>
+
+    <h2 id="content">5. Your music and your files</h2>
+    <p>What you make with Ghostnote is yours. Projects, samples and exports stay on your computer; the project does not upload them anywhere (see the <a href="${href("/privacy/")}">privacy policy</a>). You are responsible for having the rights to the samples, recordings and plugins you use and for how you share or release your work.</p>
+
+    <h2 id="third-party">6. Third-party software and services</h2>
+    <ul>
+      <li><strong>Plugins.</strong> VST2, VST3 and other plugins you load, and the open-source plugins that <code>npm run fetch-plugins</code> can download, come from other people and have their own licenses and terms. Ghostnote does not change them.</li>
+      <li><strong>Git.</strong> The desktop app needs Git, which is separate software with its own license. Ghostnote only opens its official download page when you ask.</li>
+      <li><strong>GitHub.</strong> This site is hosted on GitHub Pages, and the source code, releases and issues live on GitHub. Your use of GitHub is governed by GitHub's own terms and privacy statement.</li>
+      <li><strong>Links.</strong> We are not responsible for the content of sites we link to.</li>
+    </ul>
+
+    <h2 id="conduct">7. Community spaces</h2>
+    <p>Issues, pull requests and discussions follow the <a href="${REPO_URL}/blob/main/CODE_OF_CONDUCT.md" rel="noopener">Code of Conduct</a>. Contributions are licensed under the same MIT or Apache-2.0 terms as the project, unless you say otherwise when you submit them.</p>
+
+    <h2 id="changes">8. Changes</h2>
+    <p>We may update these terms as the project changes. The date at the top shows the last update, and every earlier version is kept in the <a href="${REPO_URL}/commits/main/site/src/pages.mjs" rel="noopener">repository history</a>. Continuing to use Ghostnote after a change means you accept the new terms.</p>
+
+    <h2 id="contact">9. Contact</h2>
+    <p>Questions about these terms: <a href="${REPO_URL}/issues/new/choose" rel="noopener">open an issue on GitHub</a>.</p>`;
+  return legalPage({
+    title: "Terms of Use",
+    path: "/terms/",
+    lede: "Plain-language terms for using the Ghostnote website and software.",
+    description: "Terms of use for the Ghostnote website and software: open-source license, no warranty, your music, third-party plugins.",
+    body,
+  });
+}
+
+export function privacy() {
+  const body = `
+    <h2 id="short">The short version</h2>
+    <p>Ghostnote has <strong>no accounts, no analytics, no advertising and no cookies</strong>. The desktop app and the browser demo do not send your music, your projects or information about you to the Ghostnote project. The sections below say exactly what does leave your computer, and when.</p>
+
+    <h2 id="app">1. The desktop app</h2>
+    <ul>
+      <li><strong>Everything stays local.</strong> Projects, samples and exports are written to folders you choose. The app contains no telemetry and no crash reporting, and does not check for updates by itself.</li>
+      <li><strong>Git runs on your computer.</strong> Source Control runs the <code>git</code> installed on your machine inside your project folder. History stays in that folder unless <em>you</em> push it somewhere. Commits carry the name and email from your Git configuration; if you publish a repository, that information is public. Ghostnote never asks for or stores your Git credentials.</li>
+      <li><strong>Links open in your browser.</strong> When you press <em>Download Git</em>, Ghostnote opens an official page (git-scm.com, git-lfs.com or this project's GitHub pages) in your default browser. That site then sees your visit under its own policy.</li>
+      <li><strong>Plugins.</strong> Plugins you load are third-party code that runs on your computer and may have their own data practices. Ghostnote does not control them.</li>
+    </ul>
+
+    <h2 id="storage">2. What is stored in your browser</h2>
+    <p>The desktop app and the live demo remember a few interface settings in your browser's local storage on your own device: your window layout, your chosen audio output device name and your last export settings. They are never sent anywhere and you can delete them at any time by clearing the site data for this page. This website uses no cookies.</p>
+
+    <h2 id="demo">3. The live demo</h2>
+    <p>The <a href="${href("/preview/")}">live demo</a> runs entirely in your browser with simulated project data. Sound is generated locally with the Web Audio API. Nothing you do in it is uploaded.</p>
+
+    <h2 id="site">4. This website</h2>
+    <ul>
+      <li><strong>Hosting.</strong> The site is a static site on GitHub Pages. GitHub, as the host, receives your IP address and request details when you load a page and may log them under <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener">its privacy statement</a>. We do not receive that data.</li>
+      <li><strong>Fonts and scripts</strong> are served from this site. No analytics, tracking pixels or third-party widgets are loaded.</li>
+      <li><strong>Downloads page.</strong> To show the latest installers, your browser asks the GitHub API (<code>api.github.com</code>) for this project's latest release. GitHub sees that request like any other visit. The download links themselves go to GitHub Releases.</li>
+      <li><strong>Search.</strong> The docs search runs in your browser against an index served from this site.</li>
+    </ul>
+
+    <h2 id="data">5. Personal data we hold</h2>
+    <p>None. The project does not operate a database, a mailing list or a user account system. If you write to us on GitHub (issues, pull requests, discussions), what you post there is public and handled by GitHub under its own terms.</p>
+
+    <h2 id="children">6. Children</h2>
+    <p>The site and software are not directed at children and do not knowingly collect any information from anyone.</p>
+
+    <h2 id="changes">7. Changes</h2>
+    <p>If Ghostnote ever adds something that sends data off your computer (for example update checks or a plugin registry), this page will be updated first and the feature will be described here. Earlier versions are kept in the <a href="${REPO_URL}/commits/main/site/src/pages.mjs" rel="noopener">repository history</a>.</p>
+
+    <h2 id="contact">8. Contact</h2>
+    <p>Questions about privacy: <a href="${REPO_URL}/issues/new/choose" rel="noopener">open an issue on GitHub</a>. See also the <a href="${href("/terms/")}">terms of use</a>.</p>`;
+  return legalPage({
+    title: "Privacy Policy",
+    path: "/privacy/",
+    lede: "What Ghostnote and this website do, and do not do, with your data.",
+    description: "Privacy policy for Ghostnote: no accounts, no analytics, no cookies, and your music stays on your computer.",
+    body,
+  });
 }

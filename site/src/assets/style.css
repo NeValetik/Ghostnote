@@ -272,6 +272,7 @@ ul.check li::before{content:"";position:absolute;left:4px;top:.55em;width:10px;h
 .site-footer li a:hover{color:var(--text)}
 .foot-bottom{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:48px;padding-top:22px;padding-bottom:30px;border-top:1px solid var(--line);font-size:13.5px;color:var(--muted)}
 .foot-bottom a{color:var(--muted)}
+.foot-legal{display:inline-flex;gap:18px;flex-wrap:wrap}
 
 /* ---------- search palette ---------- */
 .palette[hidden]{display:none}

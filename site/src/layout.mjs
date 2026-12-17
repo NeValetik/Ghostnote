@@ -114,7 +114,7 @@ ${body}
   </div>
   <div class="wrap"><div class="foot-bottom">
     <span>© ${new Date().getFullYear()} Ghostnote contributors · MIT or Apache-2.0 · v${VERSION}</span>
-    <a href="${href("/about/")}#license">License</a>
+    <span class="foot-legal"><a href="${href("/terms/")}">Terms</a><a href="${href("/privacy/")}">Privacy</a><a href="${href("/about/")}#license">License</a></span>
   </div></div>
 </footer>
 
