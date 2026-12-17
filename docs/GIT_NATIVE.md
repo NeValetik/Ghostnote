@@ -18,6 +18,7 @@ A song is source code that happens to make noise. It should be possible to:
 
 ```text
 my-song/
+├─ my-song.gnote         # launcher: double-click opens the project; holds no music
 ├─ ghostnote.toml        # manifest: name, format version, tempo, plugin requirements
 ├─ ghostnote.lock        # resolved plugins: exact version, source, SHA-256
 ├─ channels/             # one small file per channel (instrument, mixer routing, plugin state)
@@ -80,6 +81,18 @@ source = "https://github.com/example/fm-bell"
 | VST2 | the 4-character unique ID plus vendor, plus a readable alias |
 
 IDs are what get saved in channels and mixer slots, so a project never contains a path on your disk.
+
+### The `.gnote` file
+
+A folder cannot be opened with a double-click, so every project also holds `<folder name>.gnote`, a
+few comment lines and `format = 1`. The installed app registers the `.gnote` type (a file
+association on Windows and Linux, a declared document type on macOS), and opening the file opens the
+folder it sits in. If Ghostnote is already running, the running window takes the project. The file is
+created when a project is saved, and for an older project the first time it is opened. It is never
+replaced, so a renamed launcher stays as it is, and it belongs in Git like the rest.
+
+The project itself is still `ghostnote.toml` and the files beside it; the launcher only points at the
+folder. That keeps hand-editing and merging exactly as described below.
 
 ## The lock file
 

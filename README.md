@@ -128,6 +128,7 @@ it is missing, shows a dialog with the download page and an install command for 
 
 ```text
 my-song/
+├─ my-song.gnote      # double-click to open the project in Ghostnote (holds no music)
 ├─ ghostnote.toml     # manifest: name, tempo, rack order, plugin requirements
 ├─ ghostnote.lock     # plugins the project uses
 ├─ channels/  patterns/  arrangement.json  mixer.json   # small files, stable field order
@@ -137,6 +138,10 @@ my-song/
 └─ .ghostnote/        # local cache, never committed
 ```
 
+- **Double-click to open.** Every project holds a small `<folder name>.gnote` file, and the
+  installed app registers the `.gnote` type, so opening that file opens the project. Projects saved
+  before this get one the next time you open them in the app. **File → Open project…** picks a
+  `.gnote` file too, and `ghostnote info my-song/my-song.gnote` works on the command line.
 - **Save as project folder** (**File** menu, `Ctrl`+`S`): writes only the files that changed, so a
   small edit is a small Git diff. **Open project folder** loads one back; **Open .dsp file** still
   works for old projects.
