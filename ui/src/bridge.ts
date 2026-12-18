@@ -2233,6 +2233,10 @@ export const dawBridge = {
     mockProject = makeStarterMockProject();
     mockProject.name = "New Project";
     mockProject.patterns.forEach((p) => p.tracks.forEach((t) => { t.steps.forEach((s) => (s.active = false)); t.notes = []; }));
+    // An empty project, as in the desktop app: one pattern, nothing on the playlist.
+    mockProject.patterns = mockProject.patterns.slice(0, 1);
+    mockProject.active_pattern = 0;
+    mockProject.arrangement = [];
     return structuredClone(mockProject);
   },
 

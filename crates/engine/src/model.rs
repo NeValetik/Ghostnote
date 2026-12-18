@@ -356,6 +356,30 @@ fn default_arrangement() -> Vec<ArrangementClip> {
 }
 
 impl Project {
+    /// An empty project: no channels, one empty pattern and nothing on the playlist.
+    /// This is what the app opens with and what File > New gives you.
+    pub fn blank() -> Self {
+        let mut project = Self {
+            name: "Untitled Beat".into(),
+            bpm: 120.0,
+            swing: 0.0,
+            master_volume: 0.85,
+            metronome: false,
+            channels: Vec::new(),
+            patterns: vec![Pattern::new("Pattern 1", 16, &[])],
+            active_pattern: 0,
+            next_channel_id: 1,
+            next_note_id: 1,
+            mixer: Vec::new(),
+            master_effects: vec![None; FX_SLOTS],
+            arrangement: Vec::new(),
+            muted_tracks: Vec::new(),
+            automation: Vec::new(),
+        };
+        project.normalize();
+        project
+    }
+
     /// Creates a starter project with a classic 4-on-the-floor / synth-pop groove
     /// so the user can press Space and hear sound immediately.
     pub fn starter() -> Self {
@@ -639,6 +663,17 @@ mod tests {
         assert_eq!(parsed.patterns.len(), proj.patterns.len());
         assert_eq!(parsed.bpm, proj.bpm);
         assert_eq!(parsed.mixer.len(), MIXER_INSERTS);
+    }
+
+    #[test]
+    fn blank_project_is_empty_but_complete() {
+        let p = Project::blank();
+        assert!(p.channels.is_empty() && p.arrangement.is_empty());
+        assert_eq!(p.patterns.len(), 1);
+        assert!(p.patterns[0].tracks.is_empty());
+        assert_eq!(p.mixer.len(), MIXER_INSERTS);
+        let back = Project::from_json(&p.to_json().unwrap()).unwrap();
+        assert_eq!(back.patterns.len(), 1);
     }
 
     #[test]

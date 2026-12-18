@@ -32,21 +32,6 @@ fn install_project(state: &AppState, daw: &mut DawState, project: Project) {
     update_channel_ids(state, &daw.project);
 }
 
-/// A project with the starter's sounds but no notes.
-fn blank_project(name: &str) -> Project {
-    let mut proj = Project::starter();
-    proj.name = name.into();
-    for pat in &mut proj.patterns {
-        for track in &mut pat.tracks {
-            for cell in &mut track.steps {
-                cell.active = false;
-            }
-            track.notes.clear();
-        }
-    }
-    proj
-}
-
 /* ================================================================== DTOs */
 
 #[derive(Debug, Clone, Serialize)]
@@ -160,7 +145,8 @@ fn adopt(state: &AppState, daw: &mut DawState, doc: Document, project: Project, 
 #[tauri::command]
 pub fn project_new_dialog(state: State<AppState>) -> Result<Option<OpenedProjectDto>, String> {
     let Some(path) = pick_destination("New Ghostnote project", "My Song") else { return Ok(None) };
-    let mut project = blank_project(&file_stem(&path));
+    let folders = state.daw.lock().map_err(err)?.sample_folders.clone();
+    let mut project = crate::fresh_project(&file_stem(&path), &folders);
     let (doc, report) = Document::create(&path, &mut project, "New project").map_err(err)?;
     let mut daw = state.daw.lock().map_err(err)?;
     Ok(Some(adopt(&state, &mut daw, doc, project, report.warnings)))

@@ -255,7 +255,8 @@ impl DawState {
         let _ = std::fs::create_dir_all(&plugins_dir);
         let _ = registry.scan_directory(&plugins_dir);
 
-        let project = Project::starter();
+        let sample_folders = default_sample_folders();
+        let project = fresh_project("Untitled Beat", &sample_folders);
         let engine = EngineBridge::start(
             project.active_pattern().clone(),
             project.bpm,
@@ -263,7 +264,6 @@ impl DawState {
         );
 
         let vst_files = scan_vst_files(&plugins_dir);
-        let sample_folders = default_sample_folders();
 
         let mut state = Self {
             project,
@@ -2491,16 +2491,7 @@ fn preview_note_off(state: State<AppState>, channel_id: u32, note: u8) -> Result
 #[tauri::command]
 fn new_project(state: State<AppState>) -> Result<Project, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
-    let mut proj = Project::starter();
-    proj.name = "New Project".into();
-    for pat in &mut proj.patterns {
-        for track in &mut pat.tracks {
-            for cell in &mut track.steps {
-                cell.active = false;
-            }
-            track.notes.clear();
-        }
-    }
+    let proj = fresh_project("New Project", &daw.sample_folders);
     daw.project = proj;
     daw.document = None;
     daw.engine.send(EngineCommand::Stop);
@@ -2518,7 +2509,7 @@ fn new_project(state: State<AppState>) -> Result<Project, String> {
 #[tauri::command]
 fn load_starter_project(state: State<AppState>) -> Result<Project, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
-    daw.project = Project::starter();
+    daw.project = fresh_project("Untitled Beat", &daw.sample_folders);
     daw.document = None;
     daw.engine.send(EngineCommand::Stop);
     daw.engine.send(EngineCommand::SetBpm(daw.project.bpm));
@@ -2645,6 +2636,74 @@ fn collect_packs_from_root(packs_root: &Path, dirs: &mut Vec<PathBuf>) {
             push_unique_dir(dirs, sub);
         }
     }
+}
+
+/// The sounds a new project starts with, all from the bundled "DStudio Default" pack:
+/// channel name, folder in the pack, file name.
+const STARTER_SOUNDS: [(&str, &str, &str); 7] = [
+    ("Kick", "Kicks", "DS Kick 01 - 808 Punch.wav"),
+    ("Snare", "Snares", "DS Snare 01 - 808 Snap.wav"),
+    ("Hi-Hat", "Hi-Hats", "DS Hat 01 - 808 Closed.wav"),
+    ("Open Hat", "Hi-Hats", "DS Hat 02 - 808 Open.wav"),
+    ("Clap", "Claps", "DS Clap 01 - 808 Classic.wav"),
+    ("808", "808s", "DS 808 01 - Clean Sub C.wav"),
+    ("Cowbell", "Percs", "DS Perc 01 - 808 Cowbell.wav"),
+];
+
+/// An empty project (no notes, nothing on the playlist) whose channels already hold a few
+/// sounds from the main pack, so there is something to click straight away. If the pack is not
+/// installed it falls back to the built-in drum instruments.
+fn fresh_project(name: &str, sample_folders: &[PathBuf]) -> Project {
+    let mut project = Project::blank();
+    project.name = name.into();
+    let pack = sample_folders.iter().find(|d| {
+        d.file_name()
+            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("DStudio Default"))
+    });
+    let sampler_params: Vec<(u32, f32)> = plugins_builtin::sampler_params()
+        .iter()
+        .map(|p| (p.id, p.default_value))
+        .collect();
+    let mut channels = Vec::new();
+    if let Some(pack) = pack {
+        for (name, folder, file) in STARTER_SOUNDS {
+            let path = pack.join(folder).join(file);
+            if !path.is_file() {
+                continue;
+            }
+            let id = project.alloc_channel_id();
+            channels.push(Channel {
+                id,
+                name: name.into(),
+                plugin_id: SAMPLER_ID.into(),
+                color: CHANNEL_PALETTE[(id as usize) % CHANNEL_PALETTE.len()],
+                volume: 0.82,
+                pan: 0.0,
+                muted: false,
+                solo: false,
+                param_values: sampler_params.clone(),
+                mixer_track: None,
+                sample_path: Some(path.to_string_lossy().into_owned()),
+                plugin_path: None,
+            });
+        }
+    }
+    if channels.is_empty() {
+        // No pack on disk: the first four built-in sounds, as ready-made channels.
+        for ch in Project::starter().channels.into_iter().take(4) {
+            let id = project.alloc_channel_id();
+            channels.push(Channel { id, ..ch });
+        }
+    }
+    for ch in channels {
+        let id = ch.id;
+        let mixer_track = project.free_mixer_track();
+        project.channels.push(Channel { mixer_track, ..ch });
+        for pat in &mut project.patterns {
+            pat.ensure_track(id);
+        }
+    }
+    project
 }
 
 fn default_sample_folders() -> Vec<PathBuf> {
@@ -2964,4 +3023,50 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
         });
+}
+
+#[cfg(test)]
+mod fresh_project_tests {
+    use super::*;
+
+    fn bundled_packs() -> Vec<PathBuf> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+        let mut dirs = Vec::new();
+        collect_packs_from_root(&root, &mut dirs);
+        dirs
+    }
+
+    #[test]
+    fn a_new_project_is_empty_and_holds_sounds_from_the_main_pack() {
+        let folders = bundled_packs();
+        assert!(!folders.is_empty(), "the workspace has packs/DStudio Default");
+        let p = fresh_project("Test", &folders);
+        assert_eq!(p.name, "Test");
+        let names: Vec<_> = p.channels.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Kick", "Snare", "Hi-Hat", "Open Hat", "Clap", "808", "Cowbell"]);
+        for ch in &p.channels {
+            assert_eq!(ch.plugin_id, SAMPLER_ID);
+            let path = ch.sample_path.as_deref().expect("a sample");
+            assert!(Path::new(path).is_file(), "{path} exists");
+            assert!(ch.mixer_track.is_some());
+        }
+        // Routed to different mixer tracks, no notes anywhere, nothing on the playlist.
+        let mut routes: Vec<_> = p.channels.iter().map(|c| c.mixer_track).collect();
+        routes.dedup();
+        assert_eq!(routes.len(), p.channels.len());
+        assert_eq!(p.patterns.len(), 1);
+        assert_eq!(p.patterns[0].tracks.len(), p.channels.len());
+        assert!(p.patterns[0].tracks.iter().all(|t| t.steps.iter().all(|s| !s.active) && t.notes.is_empty()));
+        assert!(p.arrangement.is_empty());
+    }
+
+    #[test]
+    fn without_the_pack_it_falls_back_to_the_built_in_drums() {
+        let p = fresh_project("Test", &[]);
+        let ids: Vec<_> = p.channels.iter().map(|c| c.plugin_id.as_str()).collect();
+        assert_eq!(ids, ["org.depeche.kick", "org.depeche.snare", "org.depeche.hihat", "org.depeche.clap"]);
+        assert!(p.arrangement.is_empty());
+        let json = p.to_json().unwrap();
+        assert_eq!(Project::from_json(&json).unwrap().channels.len(), 4);
+    }
 }
