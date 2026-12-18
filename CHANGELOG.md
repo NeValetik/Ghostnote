@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.0.2]
+
 ### Added
 
 - Sounds on the composition show their waveform.
@@ -22,6 +24,7 @@
 - A sound dropped onto the composition stayed silent until you switched to SONG by hand.
 - Starting playback from the middle of a sound, or pausing and resuming, was silent.
 - Sounds longer than a minute were cut off after 60 seconds.
+- The macOS Intel installer failed to build, so releases had no download for Intel Macs.
 
 ## [0.0.1]
 

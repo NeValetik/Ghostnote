@@ -1,6 +1,6 @@
 # Contributing to Ghostnote
 
-Thanks for wanting to help! Ghostnote is an early preview (`0.0.1`), so bug reports, ideas and pull
+Thanks for wanting to help! Ghostnote is an early preview (`0.0.2`), so bug reports, ideas and pull
 requests are all very welcome. Please read our [Code of Conduct](CODE_OF_CONDUCT.md) first; it
 applies to every space around the project.
 
