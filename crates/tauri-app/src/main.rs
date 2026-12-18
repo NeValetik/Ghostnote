@@ -715,7 +715,7 @@ impl DawState {
                 // Created by dropping an audio file on the rack, not from the instrument list.
                 id: SAMPLER_ID.into(),
                 name: "Sampler".into(),
-                vendor: "Depeche".into(),
+                vendor: "Ghostnote".into(),
                 version: env!("CARGO_PKG_VERSION").into(),
                 category: "Instrument".into(),
                 format: "builtin".into(),
@@ -2609,7 +2609,7 @@ fn push_unique_dir(dirs: &mut Vec<PathBuf>, candidate: PathBuf) {
         if existing == &canon {
             return true;
         }
-        // Avoid duplicate bundled packs (e.g. workspace `packs/DStudio Default` vs `target/debug/packs/DStudio Default`).
+        // Avoid duplicate bundled packs (e.g. workspace `packs/Ghostnote Pack` vs `target/debug/packs/Ghostnote Pack`).
         existing
             .file_name()
             .map(|s| s.to_string_lossy().to_ascii_lowercase())
@@ -2638,7 +2638,7 @@ fn collect_packs_from_root(packs_root: &Path, dirs: &mut Vec<PathBuf>) {
     }
 }
 
-/// The sounds a new project starts with, all from the bundled "DStudio Default" pack:
+/// The sounds a new project starts with, all from the bundled "Ghostnote Pack" pack:
 /// channel name, folder in the pack, file name.
 const STARTER_SOUNDS: [(&str, &str, &str); 7] = [
     ("Kick", "Kicks", "DS Kick 01 - 808 Punch.wav"),
@@ -2658,7 +2658,7 @@ fn fresh_project(name: &str, sample_folders: &[PathBuf]) -> Project {
     project.name = name.into();
     let pack = sample_folders.iter().find(|d| {
         d.file_name()
-            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("DStudio Default"))
+            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("Ghostnote Pack"))
     });
     let sampler_params: Vec<(u32, f32)> = plugins_builtin::sampler_params()
         .iter()
@@ -2708,7 +2708,7 @@ fn fresh_project(name: &str, sample_folders: &[PathBuf]) -> Project {
 
 fn default_sample_folders() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    // 1. Bundled/workspace `packs/` directory (each subfolder is a Pack, e.g. `DStudio Default`).
+    // 1. Bundled/workspace `packs/` directory (each subfolder is a Pack, e.g. `Ghostnote Pack`).
     if let Ok(cwd) = std::env::current_dir() {
         for rel in ["packs", "../../packs"] {
             collect_packs_from_root(&cwd.join(rel), &mut dirs);
@@ -3039,7 +3039,7 @@ mod fresh_project_tests {
     #[test]
     fn a_new_project_is_empty_and_holds_sounds_from_the_main_pack() {
         let folders = bundled_packs();
-        assert!(!folders.is_empty(), "the workspace has packs/DStudio Default");
+        assert!(!folders.is_empty(), "the workspace has packs/Ghostnote Pack");
         let p = fresh_project("Test", &folders);
         assert_eq!(p.name, "Test");
         let names: Vec<_> = p.channels.iter().map(|c| c.name.as_str()).collect();
