@@ -1,4 +1,4 @@
-//! VST2 and VST3 plugin hosting for Depeche Studio.
+//! VST2 and VST3 plugin hosting for Ghostnote.
 //!
 //! Loaded plugins implement [`dspf_host::PluginInstance`], so the engine treats them like any
 //! other instrument: DSPF note events in, stereo audio out, parameters as normalized `0..=1`.

@@ -132,7 +132,7 @@ impl<const WAVE: u8> DspfPlugin for WaveSynth<WAVE> {
         PluginMetadata {
             id: id.into(),
             name: name.into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "0.1.0".into(),
             category: DspfCategory::Instrument,
         }

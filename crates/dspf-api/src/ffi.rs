@@ -1,4 +1,4 @@
-//! Stable C-ABI definitions for the Depeche Studio Plugin Format (DSPF).
+//! Stable C-ABI definitions for the Ghostnote Plugin Format (DSPF).
 //!
 //! External plugins compiled as dynamic libraries (`.dll`, `.so`, `.dylib`) must export:
 //! ```c

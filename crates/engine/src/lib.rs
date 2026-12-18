@@ -1,4 +1,4 @@
-//! Audio engine, sequencer, and project model for Depeche Studio.
+//! Audio engine, sequencer, and project model for Ghostnote.
 
 pub mod audio;
 pub mod loudness;

@@ -1,4 +1,4 @@
-//! Depeche Studio Plugin Format (DSPF) API & SDK.
+//! Ghostnote Plugin Format (DSPF) API & SDK.
 //!
 //! Provides both the raw C-ABI (`ffi`) for cross-language dynamic plugins and a
 //! safe Rust SDK (`sdk` + `export_dspf_plugin!`) for building instruments and effects.

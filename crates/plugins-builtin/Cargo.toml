@@ -3,7 +3,7 @@ name = "plugins-builtin"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Built-in DSPF instruments for Depeche Studio"
+description = "Built-in DSPF instruments for Ghostnote"
 
 [dependencies]
 dspf-api.workspace = true

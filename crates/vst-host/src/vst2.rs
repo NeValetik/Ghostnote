@@ -181,8 +181,8 @@ unsafe extern "C" fn host_callback(
         AM_GET_BLOCK_SIZE => MAX_BLOCK as isize,
         // 2 = realtime (audio thread), which is where processing happens.
         AM_GET_CURRENT_PROCESS_LEVEL => 2,
-        AM_GET_VENDOR_STRING => write_c_str(ptr, "Depeche"),
-        AM_GET_PRODUCT_STRING => write_c_str(ptr, "Depeche Studio"),
+        AM_GET_VENDOR_STRING => write_c_str(ptr, "Ghostnote"),
+        AM_GET_PRODUCT_STRING => write_c_str(ptr, "Ghostnote"),
         AM_GET_VENDOR_VERSION => 1,
         AM_CAN_DO => {
             if ptr.is_null() {

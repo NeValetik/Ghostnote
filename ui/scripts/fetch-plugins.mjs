@@ -74,7 +74,7 @@ const notice = [
   "# Third-party plugins",
   "",
   "Installed by `npm run fetch-plugins` from each project's official release. These are separate",
-  "programs under their own licenses; Depeche Studio only loads them. Source code is available at",
+  "programs under their own licenses; Ghostnote only loads them. Source code is available at",
   "the links below.",
   "",
   "| Plugin | Format | Version | License | Source |",

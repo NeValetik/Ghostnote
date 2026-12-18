@@ -3,6 +3,6 @@ name = "dspf-api"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Depeche Studio Plugin Format (DSPF) C-ABI specification and safe Rust SDK"
+description = "Ghostnote Plugin Format (DSPF) C-ABI specification and safe Rust SDK"
 
 [dependencies]

@@ -179,7 +179,7 @@ impl DspfPlugin for Eq3Fx {
         PluginMetadata {
             id: "org.depeche.fx.eq3".into(),
             name: "3-Band EQ".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "1.0.0".into(),
             category: DspfCategory::Effect,
         }
@@ -281,7 +281,7 @@ impl DspfPlugin for CompressorFx {
         PluginMetadata {
             id: "org.depeche.fx.compressor".into(),
             name: "Compressor".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "1.0.0".into(),
             category: DspfCategory::Effect,
         }
@@ -464,7 +464,7 @@ impl DspfPlugin for ReverbFx {
         PluginMetadata {
             id: "org.depeche.fx.reverb".into(),
             name: "Studio Reverb".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "1.0.0".into(),
             category: DspfCategory::Effect,
         }
@@ -583,7 +583,7 @@ impl DspfPlugin for DelayFx {
         PluginMetadata {
             id: "org.depeche.fx.delay".into(),
             name: "Stereo Delay".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "1.0.0".into(),
             category: DspfCategory::Effect,
         }
@@ -694,7 +694,7 @@ impl DspfPlugin for SaturatorFx {
         PluginMetadata {
             id: "org.depeche.fx.saturator".into(),
             name: "Warm Saturator".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "1.0.0".into(),
             category: DspfCategory::Effect,
         }
@@ -793,7 +793,7 @@ impl DspfPlugin for ChorusFx {
         PluginMetadata {
             id: "org.depeche.fx.chorus".into(),
             name: "Stereo Chorus".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "1.0.0".into(),
             category: DspfCategory::Effect,
         }
@@ -901,7 +901,7 @@ impl DspfPlugin for LimiterFx {
         PluginMetadata {
             id: "org.depeche.fx.limiter".into(),
             name: "Master Limiter".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "1.0.0".into(),
             category: DspfCategory::Effect,
         }
@@ -997,7 +997,7 @@ impl DspfPlugin for MasterToneFx {
         PluginMetadata {
             id: "org.depeche.fx.master_tone".into(),
             name: "Master Tone & Width".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "1.0.0".into(),
             category: DspfCategory::Effect,
         }

@@ -1,4 +1,4 @@
-//! Built-in DSPF instrument catalog for Depeche Studio.
+//! Built-in DSPF instrument catalog for Ghostnote.
 
 pub mod drums;
 pub mod effects;
@@ -18,7 +18,7 @@ pub use wave_synth::{SAW, SINE, SQUARE, TRIANGLE, WaveSynth};
 
 use dspf_host::PluginRegistry;
 
-/// Register all built-in Depeche Studio instruments and effects into a `PluginRegistry`.
+/// Register all built-in Ghostnote instruments and effects into a `PluginRegistry`.
 pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register_builtin::<KickSynth>();
     registry.register_builtin::<SnareSynth>();

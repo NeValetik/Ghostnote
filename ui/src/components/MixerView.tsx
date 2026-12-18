@@ -730,7 +730,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
                 >
                   {isDepecheEq ? (
                     <>
-                      <Sliders size={11} /> Open Depeche Equalizer
+                      <Sliders size={11} /> Open Ghostnote Equalizer
                     </>
                   ) : isVst ? (
                     <>

@@ -696,7 +696,7 @@ const MOCK_PLUGINS: PluginDescriptor[] = [
   },
   {
     id: DEPECHE_EQ_ID,
-    name: "Depeche Equalizer",
+    name: "Ghostnote Equalizer",
     vendor: "Ghostnote",
     version: "1.0.0",
     category: "Effect",

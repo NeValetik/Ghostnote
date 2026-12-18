@@ -129,7 +129,7 @@ impl IHostApplicationTrait for HostApplication {
         if name.is_null() {
             return kInvalidArgument;
         }
-        let text: Vec<u16> = "Depeche Studio".encode_utf16().collect();
+        let text: Vec<u16> = "Ghostnote".encode_utf16().collect();
         let dst = unsafe { &mut *name };
         dst.fill(0);
         dst[..text.len()].copy_from_slice(&text);

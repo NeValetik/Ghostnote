@@ -60,7 +60,7 @@ export interface Channel {
 
 /** Plugin id of the built-in sampler that plays dropped audio files. */
 export const SAMPLER_ID = "org.depeche.sampler";
-/** Plugin id of the FL-style 7-band Depeche Equalizer. */
+/** Plugin id of the FL-style 7-band Ghostnote Equalizer. */
 export const DEPECHE_EQ_ID = "org.depeche.fx.depeche_eq";
 
 export const FX_SLOTS = 8;

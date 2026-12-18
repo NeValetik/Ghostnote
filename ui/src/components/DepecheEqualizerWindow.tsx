@@ -555,7 +555,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
     if (preset.mainLevel !== undefined) {
       onSetParam(bus, slot, PARAM_MAIN_LEVEL, preset.mainLevel);
     }
-    onSetHint(`Depeche Equalizer · Preset: ${preset.name}`);
+    onSetHint(`Ghostnote Equalizer · Preset: ${preset.name}`);
   };
 
   // Keep latest bands/state in refs for smooth 60 FPS canvas animation
@@ -1085,7 +1085,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
       <div className="deq-titlebar" onPointerDown={handleWindowDrag}>
         <div className="deq-brand">
           <span className="deq-logo-dot" />
-          <span className="deq-title">DEPECHE EQUALIZER</span>
+          <span className="deq-title">GHOSTNOTE EQUALIZER</span>
           <span className="deq-bus-pill">
             {busLabel} · Slot {slot + 1}
           </span>
@@ -1140,7 +1140,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
           <button
             className={`deq-hdr-btn deq-power ${fx.enabled ? "on" : "off"}`}
             onClick={() => onSetEnabled(bus, slot, !fx.enabled)}
-            title={fx.enabled ? "Bypass Depeche Equalizer" : "Enable Depeche Equalizer"}
+            title={fx.enabled ? "Bypass Ghostnote Equalizer" : "Enable Ghostnote Equalizer"}
           >
             <Power size={11} />
           </button>

@@ -2,7 +2,7 @@
 //!
 //! Build with:
 //!   cargo build --release -p dspf-fm-bell
-//! Then copy the resulting `.dll` / `.so` / `.dylib` into Depeche Studio's `plugins/` folder.
+//! Then copy the resulting `.dll` / `.so` / `.dylib` into Ghostnote's `plugins/` folder.
 
 use std::f32::consts::TAU;
 

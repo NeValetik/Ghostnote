@@ -145,7 +145,7 @@ impl DspfPlugin for SubSynth {
         PluginMetadata {
             id: "org.depeche.sub-synth".into(),
             name: "SubSynth".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "0.1.0".into(),
             category: DspfCategory::Instrument,
         }

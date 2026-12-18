@@ -60,7 +60,7 @@ impl DspfPlugin for KickSynth {
         PluginMetadata {
             id: "org.depeche.kick".into(),
             name: "Analog Kick".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "0.1.0".into(),
             category: DspfCategory::Instrument,
         }
@@ -207,7 +207,7 @@ impl DspfPlugin for SnareSynth {
         PluginMetadata {
             id: "org.depeche.snare".into(),
             name: "Crisp Snare".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "0.1.0".into(),
             category: DspfCategory::Instrument,
         }
@@ -351,7 +351,7 @@ impl DspfPlugin for HiHatSynth {
         PluginMetadata {
             id: "org.depeche.hihat".into(),
             name: "Metal Hi-Hat".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "0.1.0".into(),
             category: DspfCategory::Instrument,
         }
@@ -500,7 +500,7 @@ impl DspfPlugin for ClapSynth {
         PluginMetadata {
             id: "org.depeche.clap".into(),
             name: "Studio Clap".into(),
-            vendor: "Depeche Studio".into(),
+            vendor: "Ghostnote".into(),
             version: "0.1.0".into(),
             category: DspfCategory::Instrument,
         }

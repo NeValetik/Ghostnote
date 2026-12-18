@@ -1,4 +1,4 @@
-//! **Depeche Equalizer** — 7-band parametric equalizer inspired by FL Studio Parametric EQ 2.
+//! **Ghostnote Equalizer** — 7-band parametric equalizer inspired by FL Studio Parametric EQ 2.
 //!
 //! Features:
 //! - 7 independent stereo bands (Low Shelf, Peaking ×5, High Shelf by default)
@@ -357,8 +357,8 @@ impl DspfPlugin for DepecheEqualizer {
     fn metadata() -> PluginMetadata {
         PluginMetadata {
             id: DEPECHE_EQ_ID.into(),
-            name: "Depeche Equalizer".into(),
-            vendor: "Depeche Studio".into(),
+            name: "Ghostnote Equalizer".into(),
+            vendor: "Ghostnote".into(),
             version: "1.0.0".into(),
             category: DspfCategory::Effect,
         }

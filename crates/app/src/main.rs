@@ -1,4 +1,4 @@
-//! Depeche Studio — Cross-platform Rust DAW combining Ableton Live's flat docked
+//! Ghostnote — Cross-platform Rust DAW combining Ableton Live's flat docked
 //! architecture (Browser + Device Chain + Transport) with FL Studio's rapid
 //! Channel Rack & Piano Roll workflow.
 
@@ -24,7 +24,7 @@ fn main() -> eframe::Result {
     env_logger::init();
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Depeche Studio")
+        .with_title("Ghostnote")
         .with_inner_size([1400.0, 880.0])
         .with_min_inner_size([1040.0, 660.0]);
 
@@ -38,7 +38,7 @@ fn main() -> eframe::Result {
     };
 
     eframe::run_native(
-        "Depeche Studio",
+        "Ghostnote",
         native_options,
         Box::new(|cc| {
             theme::apply_studio_theme(&cc.egui_ctx);
@@ -525,7 +525,7 @@ impl DepecheApp {
                         );
                     }
                     ui.label(
-                        egui::RichText::new("DEPECHE")
+                        egui::RichText::new("GHOSTNOTE")
                             .monospace()
                             .size(12.5)
                             .strong()
