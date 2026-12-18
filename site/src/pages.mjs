@@ -1,4 +1,4 @@
-import { REPO, REPO_URL, VERSION, TAGLINE, DESCRIPTION, href, abs, esc } from "./config.mjs";
+import { REPO, REPO_URL, SPONSOR_URL, VERSION, TAGLINE, DESCRIPTION, href, abs, esc } from "./config.mjs";
 import { icons } from "./icons.mjs";
 import { page, breadcrumbs } from "./layout.mjs";
 import { DOCS, DOC_GROUPS, docUrl, renderDoc, editUrl } from "./docs.mjs";
@@ -294,6 +294,9 @@ export function about() {
       <li><a href="${href("/docs/contributing/")}">Read the contributing guide</a></li>
       <li><a href="${REPO_URL}/blob/main/CODE_OF_CONDUCT.md" rel="noopener">Code of conduct</a></li>
     </ul>
+
+    <h2 id="support">Support</h2>
+    <p>Ghostnote is free, with no ads and no account. If it is useful to you, you can support its development by <a href="${SPONSOR_URL}" rel="noopener">sponsoring it on GitHub</a>. Starring the repository and telling a friend help too.</p>
 
     <h2 id="license">License</h2>
     <p>Ghostnote is dual-licensed under <a href="${REPO_URL}/blob/main/LICENSE-MIT" rel="noopener">MIT</a> or <a href="${REPO_URL}/blob/main/LICENSE-APACHE" rel="noopener">Apache-2.0</a>, at your option. Unless you say otherwise, contributions are licensed the same way.</p>

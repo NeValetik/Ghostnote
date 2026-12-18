@@ -1,4 +1,4 @@
-import { BASE, VERSION, REPO_URL, TAGLINE, DESCRIPTION, abs, href, esc } from "./config.mjs";
+import { BASE, VERSION, REPO_URL, SPONSOR_URL, TAGLINE, DESCRIPTION, abs, href, esc } from "./config.mjs";
 import { icons } from "./icons.mjs";
 
 const NAV = [
@@ -109,6 +109,7 @@ ${body}
         <li><a href="${REPO_URL}/issues/new/choose" rel="noopener">Report an issue</a></li>
         <li><a href="${href("/docs/contributing/")}">Contributing</a></li>
         <li><a href="${REPO_URL}/blob/main/CODE_OF_CONDUCT.md" rel="noopener">Code of conduct</a></li>
+        <li><a href="${SPONSOR_URL}" rel="noopener">Sponsor</a></li>
       </ul>
     </div>
   </div>

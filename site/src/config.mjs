@@ -7,6 +7,7 @@ export const ROOT = resolve(SITE_DIR, "..");
 
 export const REPO = "TimurCravtov/Ghostnote";
 export const REPO_URL = `https://github.com/${REPO}`;
+export const SPONSOR_URL = "https://github.com/sponsors/TimurCravtov";
 export const SITE_URL = (process.env.SITE_URL ?? "https://timurcravtov.github.io/Ghostnote/").replace(/\/?$/, "/");
 export const BASE = process.env.SITE_BASE ?? new URL(SITE_URL).pathname;
 export const VERSION = JSON.parse(readFileSync(resolve(ROOT, "ui/package.json"), "utf8")).version;
