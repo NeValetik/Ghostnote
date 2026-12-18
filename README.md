@@ -12,9 +12,10 @@
 [![plugins](https://img.shields.io/badge/plugins-VST3%20%C2%B7%20VST2%20%C2%B7%20DSPF-9b78fc?style=flat-square)](#plugin-compatibility)
 [![built with](https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Tauri%20%C2%B7%20React-2d2d2d?style=flat-square)](#architecture)
 [![license](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2d2d2d?style=flat-square)](#license)
+[![sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-9b78fc?style=flat-square)](https://github.com/sponsors/TimurCravtov)
 
 Try the [live demo](https://timurcravtov.github.io/Ghostnote/preview/) in your browser · no install, simulated backend, sound via WebAudio
-<br>[Website](https://timurcravtov.github.io/Ghostnote/) · [Downloads](https://timurcravtov.github.io/Ghostnote/downloads/) · [Docs](https://timurcravtov.github.io/Ghostnote/docs/)
+<br>[Website](https://timurcravtov.github.io/Ghostnote/) · [Downloads](https://timurcravtov.github.io/Ghostnote/downloads/) · [Docs](https://timurcravtov.github.io/Ghostnote/docs/) · [Sponsor](https://github.com/sponsors/TimurCravtov)
 
 </div>
 
@@ -240,6 +241,12 @@ mkdir -p plugins && cp target/release/libdspf_fm_bell.so plugins/   # .dll on Wi
 ```
 
 Then rescan plugins in the browser window and add **FM Bell** to the rack.
+
+## Support
+
+Ghostnote is free, with no ads and no account. If it is useful to you, you can support its development by
+[sponsoring it on GitHub](https://github.com/sponsors/TimurCravtov). Starring the repository and telling a
+friend help too.
 
 ## Contributing
 
