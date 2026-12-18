@@ -97,6 +97,7 @@ jobs:
             os: macos-latest
             args: "--target x86_64-apple-darwin"
             rust_targets: x86_64-apple-darwin
+            clang_rt: true
           - name: Windows x64
             os: windows-latest
             args: ""
@@ -128,6 +129,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.name }}
+
+      # The LAME encoder asks the CPU about AVX2 with __builtin_cpu_supports(), which compiles
+      # to a call into clang's compiler-rt (___cpu_model). Rust links with -nodefaultlibs, so on
+      # x86_64 macOS (cross-built on the arm64 runner) that runtime is missing and the link
+      # fails with "Undefined symbols: ___cpu_model". Hand the linker the runtime explicitly.
+      - name: Link clang's runtime (macOS Intel)
+        if: matrix.clang_rt
+        run: |
+          rt="$(clang --print-file-name=libclang_rt.osx.a)"
+          if [ ! -f "$rt" ]; then echo "::error::libclang_rt.osx.a not found (got: $rt)"; exit 1; fi
+          echo "Using $rt"
+          echo "CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS=-C link-arg=$rt" >> "$GITHUB_ENV"
 
       - name: Install UI dependencies
         working-directory: ui
