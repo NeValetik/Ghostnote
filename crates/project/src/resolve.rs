@@ -113,6 +113,55 @@ pub fn plan(dir: &Path, installed: &dyn Fn(&str) -> bool, platform: &str) -> Res
     Ok(out)
 }
 
+/// Every plugin in the bundled registry, one entry each, for a window where the user picks free
+/// plugins to install. Same shape as [`plan`], so the interface can show both the same way.
+pub fn catalog(installed: &dyn Fn(&str) -> bool, platform: &str) -> Vec<PluginNeed> {
+    let known = registry::bundled();
+    let mut seen: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for p in &known {
+        let id = p.id();
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id.clone());
+        let here = registry::find(&known, &id, platform);
+        let shown = here.unwrap_or(p);
+        let status = if installed(&id) {
+            Status::Installed
+        } else if here.is_some() {
+            Status::Downloadable
+        } else {
+            Status::Manual
+        };
+        let note = if status == Status::Manual {
+            Some(format!("No download for {platform} yet (available for {}). Install it yourself.", registry::platforms_of(&known, &id).join(", ")))
+        } else {
+            let parts: Vec<&str> = [shown.kind.as_str(), shown.license.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+            (!parts.is_empty()).then(|| parts.join(" · "))
+        };
+        out.push(PluginNeed {
+            id,
+            name: shown.name.clone(),
+            kind: Some(shown.format.clone()),
+            status,
+            origin: "registry".into(),
+            version: Some(shown.version.clone()),
+            link: (!shown.source.is_empty()).then(|| shown.source.clone()),
+            note,
+        });
+    }
+    out
+}
+
+/// The registry's download for a plugin id on this platform, without any project.
+pub fn registry_download(id: &str, platform: &str) -> Option<Download> {
+    match find_download(id, None, &registry::bundled(), platform) {
+        Found::Download(d) => Some(d),
+        _ => None,
+    }
+}
+
 /// The download for one plugin id, or `None` when it is not downloadable.
 pub fn download_for(dir: &Path, id: &str, platform: &str) -> Result<Option<Download>> {
     let lock = read_lockfile(dir).unwrap_or_default();
@@ -218,6 +267,45 @@ fn file_name_of_url(url: &str) -> Option<String> {
     let path = url.split(['?', '#']).next()?;
     let name = path.rsplit('/').next()?;
     (!name.is_empty()).then(|| name.to_owned())
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    #[test]
+    fn every_registry_plugin_is_listed_once_and_marked() {
+        let list = catalog(&|id| id == "ext.vst3.dexed", "win32-x64");
+        let ids: Vec<_> = list.iter().map(|n| n.id.as_str()).collect();
+        let mut unique = ids.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(ids.len(), unique.len(), "one row per plugin");
+        assert!(ids.len() >= 10);
+        assert_eq!(list.iter().find(|n| n.id == "ext.vst3.dexed").unwrap().status, Status::Installed);
+        let surge = list.iter().find(|n| n.id == "ext.vst3.surge-xt").unwrap();
+        assert_eq!(surge.status, Status::Downloadable);
+        assert!(surge.note.as_deref().unwrap().contains("GPL-3.0"));
+        assert_eq!(surge.origin, "registry");
+    }
+
+    #[test]
+    fn a_system_without_builds_gets_manual_rows_that_say_where_it_exists() {
+        let list = catalog(&|_| false, "linux-x64");
+        assert!(!list.is_empty());
+        assert!(list.iter().all(|n| n.status == Status::Manual));
+        assert!(list[0].note.as_deref().unwrap().contains("win32-x64"));
+    }
+
+    #[test]
+    fn a_registry_download_is_pinned_and_needs_no_project() {
+        let d = registry_download("ext.vst3.dexed", "win32-x64").expect("dexed");
+        assert_eq!(d.sha256.len(), 64);
+        assert!(d.url.starts_with("https://"));
+        assert_eq!(d.install_name, "Dexed.vst3");
+        assert!(registry_download("ext.vst3.dexed", "linux-x64").is_none());
+        assert!(registry_download("ext.vst3.nonexistent", "win32-x64").is_none());
+    }
 }
 
 #[cfg(test)]

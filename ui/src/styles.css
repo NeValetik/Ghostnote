@@ -5803,3 +5803,23 @@ textarea:focus-visible {
   font-size: 11px;
   overflow-wrap: anywhere;
 }
+
+.browser-getplugins {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: calc(100% - 16px);
+  margin: 6px 8px 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-2, #383838);
+  border-radius: 6px;
+  background: var(--bg-3, #1d1d1d);
+  color: var(--text-hi, #eee);
+  font: 500 11.5px var(--font, inherit);
+  cursor: pointer;
+}
+.browser-getplugins:hover {
+  border-color: #9486e8;
+  background: #26233a;
+}

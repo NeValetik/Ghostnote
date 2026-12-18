@@ -405,6 +405,14 @@ pub fn project_plugin_needs(state: State<AppState>) -> Result<Vec<gp_resolve::Pl
     gp_resolve::plan(&dir, &|id| plugin_available(&daw, id), &gp_registry::current_platform()).map_err(err)
 }
 
+/// Every free plugin Ghostnote can download, with what this computer already has marked as
+/// installed. Feeds the "Get free plugins" window.
+#[tauri::command]
+pub fn plugin_catalog(state: State<AppState>) -> Result<Vec<gp_resolve::PluginNeed>, String> {
+    let daw = state.daw.lock().map_err(err)?;
+    Ok(gp_resolve::catalog(&|id| plugin_available(&daw, id), &gp_registry::current_platform()))
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PluginProgressDto {
     id: String,
@@ -426,24 +434,40 @@ pub struct PluginInstallResultDto {
 /// `rescan_plugins` and `project_resync_plugins`, which must run on the main thread.
 #[tauri::command]
 pub async fn project_install_plugins(app: AppHandle, ids: Vec<String>) -> Result<Vec<PluginInstallResultDto>, String> {
+    run_install(app, ids, true).await
+}
+
+/// Same download for the "Get free plugins" window: plugins come from the bundled registry, no
+/// project needed.
+#[tauri::command]
+pub async fn plugin_catalog_install(app: AppHandle, ids: Vec<String>) -> Result<Vec<PluginInstallResultDto>, String> {
+    run_install(app, ids, false).await
+}
+
+async fn run_install(app: AppHandle, ids: Vec<String>, from_project: bool) -> Result<Vec<PluginInstallResultDto>, String> {
     if INSTALLING.swap(true, Ordering::SeqCst) {
         return Err("Plugins are already being downloaded.".into());
     }
-    let result = tauri::async_runtime::spawn_blocking(move || install_plugins_blocking(&app, &ids)).await;
+    let result = tauri::async_runtime::spawn_blocking(move || install_plugins_blocking(&app, &ids, from_project)).await;
     INSTALLING.store(false, Ordering::SeqCst);
     result.map_err(err)?
 }
 
-fn install_plugins_blocking(app: &AppHandle, ids: &[String]) -> Result<Vec<PluginInstallResultDto>, String> {
+fn install_plugins_blocking(app: &AppHandle, ids: &[String], from_project: bool) -> Result<Vec<PluginInstallResultDto>, String> {
     let (dir, plugins_dir) = {
         let state = app.state::<AppState>();
         let daw = state.daw.lock().map_err(err)?;
-        (daw.document.as_ref().ok_or(NO_FILE)?.work_dir().to_path_buf(), daw.plugins_dir.clone())
+        let dir = if from_project { Some(daw.document.as_ref().ok_or(NO_FILE)?.work_dir().to_path_buf()) } else { None };
+        (dir, daw.plugins_dir.clone())
     };
     let platform = gp_registry::current_platform();
     let mut results = Vec::new();
     for id in ids {
-        let outcome = match gp_resolve::download_for(&dir, id, &platform) {
+        let found = match &dir {
+            Some(dir) => gp_resolve::download_for(dir, id, &platform),
+            None => Ok(gp_resolve::registry_download(id, &platform)),
+        };
+        let outcome = match found {
             Ok(Some(d)) => {
                 let name = d.name.clone();
                 let events = app.clone();

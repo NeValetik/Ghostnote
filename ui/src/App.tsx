@@ -367,6 +367,9 @@ export const App: React.FC = () => {
       if (missing.length > 0) setPluginNeeds(needs);
       else if (announceWhenNone) setHintText("Every plugin this project uses is installed");
     }, reportError);
+  // The "Get free plugins" window: every plugin Ghostnote can download.
+  const [pluginCatalog, setPluginCatalog] = useState<PluginNeed[] | null>(null);
+  const openPluginCatalog = () => void vcsApi.pluginCatalog().then(setPluginCatalog, reportError);
   const handlePluginsInstalled = async () => {
     const res = await dawBridge.rescanPlugins();
     setPlugins(res.plugins);
@@ -967,6 +970,7 @@ export const App: React.FC = () => {
       onSelectPattern={handleSelectPattern}
       onRescanPlugins={handleRescanPlugins}
       onAddSampleFolder={handleAddSampleFolder}
+      onGetPlugins={isTauri ? openPluginCatalog : undefined}
       onSetHint={setHintText}
     />
   );
@@ -1124,6 +1128,17 @@ export const App: React.FC = () => {
       {saveVersionFor && <SaveVersionDialog file={saveVersionFor} onSaved={setHintText} onClose={closeSaveVersion} />}
       {pluginNeeds && (
         <MissingPluginsDialog needs={pluginNeeds} onInstalled={handlePluginsInstalled} onClose={() => setPluginNeeds(null)} />
+      )}
+      {pluginCatalog && (
+        <MissingPluginsDialog
+          catalog
+          needs={pluginCatalog}
+          onInstalled={async () => {
+            await handlePluginsInstalled();
+            setPluginCatalog(await vcsApi.pluginCatalog());
+          }}
+          onClose={() => setPluginCatalog(null)}
+        />
       )}
       <TopMenuBar
         project={project}

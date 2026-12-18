@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, Copy, Download, X } from "lucide-react";
+import { AlertTriangle, Check, Copy, Download, Package, X } from "lucide-react";
 import { vcsApi, type PluginInstallResult, type PluginNeed, type PluginProgress } from "../vcs/vcsApi";
 
 interface Props {
   needs: PluginNeed[];
+  /** The "Get free plugins" window: lists every free plugin (installed ones too), not just what a project lacks. */
+  catalog?: boolean;
   /** Called after downloads finished, so the app can rescan plugins and hand them to the engine. */
   onInstalled: () => Promise<void>;
   onClose: () => void;
@@ -17,8 +19,8 @@ const mb = (n: number) => `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`;
  * install yourself. The project keeps working either way: channels stay in place and start
  * playing as soon as their plugin is there.
  */
-export const MissingPluginsDialog: React.FC<Props> = ({ needs, onInstalled, onClose }) => {
-  const missing = useMemo(() => needs.filter((n) => n.status !== "installed"), [needs]);
+export const MissingPluginsDialog: React.FC<Props> = ({ needs, catalog = false, onInstalled, onClose }) => {
+  const missing = useMemo(() => (catalog ? needs : needs.filter((n) => n.status !== "installed")), [needs, catalog]);
   const downloadable = missing.filter((n) => n.status === "downloadable");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Record<string, PluginProgress>>({});
@@ -44,7 +46,7 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, onInstalled, onCl
     };
   }, [busy]);
 
-  const remaining = missing.filter((n) => !results[n.id]?.ok);
+  const remaining = missing.filter((n) => n.status !== "installed" && !results[n.id]?.ok);
   const pending = downloadable.filter((n) => !results[n.id]?.ok);
   const done = downloadable.length > 0 && pending.length === 0;
 
@@ -52,7 +54,8 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, onInstalled, onCl
     setBusy(true);
     setError(null);
     try {
-      const out = await vcsApi.installPlugins(pending.map((n) => n.id));
+      const ids = pending.map((n) => n.id);
+      const out = await (catalog ? vcsApi.installCatalogPlugins(ids) : vcsApi.installPlugins(ids));
       setResults((cur) => ({ ...cur, ...Object.fromEntries(out.map((r) => [r.id, r])) }));
       if (out.some((r) => r.ok)) await onInstalled();
     } catch (e) {
@@ -74,7 +77,7 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, onInstalled, onCl
 
   const statusOf = (n: PluginNeed): { text: string; tone: "ok" | "bad" | "dim" } => {
     const r = results[n.id];
-    if (r?.ok) return { text: "Installed", tone: "ok" };
+    if (n.status === "installed" || r?.ok) return { text: "Installed", tone: "ok" };
     if (r && !r.ok) return { text: "Failed", tone: "bad" };
     const p = progress[n.id];
     if (busy && p) return { text: p.total ? `${Math.round((p.downloaded / p.total) * 100)}%` : mb(p.downloaded), tone: "dim" };
@@ -95,16 +98,20 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, onInstalled, onCl
 
         <div className="gitreq-main">
           <span className="gitreq-ico" aria-hidden="true">
-            <AlertTriangle size={26} strokeWidth={1.75} />
+            {catalog ? <Package size={26} strokeWidth={1.75} /> : <AlertTriangle size={26} strokeWidth={1.75} />}
           </span>
           <div className="gitreq-content">
             <h2 id="plugreq-title" className="gitreq-title">
-              {remaining.length === 0
-                ? "All plugins are installed"
-                : `This project needs ${remaining.length === 1 ? "a plugin" : `${remaining.length} plugins`} you do not have`}
+              {catalog
+                ? "Free open-source plugins"
+                : remaining.length === 0
+                  ? "All plugins are installed"
+                  : `This project needs ${remaining.length === 1 ? "a plugin" : `${remaining.length} plugins`} you do not have`}
             </h2>
             <p className="gitreq-text">
-              Channels that use them stay in the project and play as soon as the plugin is there.
+              {catalog
+                ? "Synths and effects with open licenses, downloaded from each project's own release page."
+                : "Channels that use them stay in the project and play as soon as the plugin is there."}
               {downloadable.length > 0 && " Downloads are checked against a pinned checksum before anything is installed."}
             </p>
 
@@ -145,10 +152,14 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, onInstalled, onCl
 
         <div className="gitreq-foot">
           <span className="gitreq-hint">
-            {downloadable.length === 0 ? "Nothing here can be downloaded automatically." : "Plugins are saved in Ghostnote's plugins folder."}
+            {downloadable.length === 0
+              ? catalog && remaining.length === 0
+                ? "Everything available is installed."
+                : "Nothing here can be downloaded automatically."
+              : "Plugins are saved in Ghostnote's plugins folder."}
           </span>
           <button className="gitreq-btn" onClick={onClose} disabled={busy}>
-            {done ? "Close" : "Not Now"}
+            {done || catalog ? "Close" : "Not Now"}
           </button>
           {pending.length > 0 && (
             <button className="gitreq-btn default" onClick={download} disabled={busy} autoFocus>

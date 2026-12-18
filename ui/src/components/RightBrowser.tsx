@@ -9,6 +9,7 @@ import {
   Play,
   ChevronRight,
   ArrowLeftRight,
+  Download,
 } from "lucide-react";
 import {
   auditionLocalSample,
@@ -36,6 +37,8 @@ interface RightBrowserProps {
   onSelectPattern: (idx: number) => void;
   onRescanPlugins: () => void;
   onAddSampleFolder: () => void;
+  /** Opens the window that downloads free open-source plugins. Desktop app only. */
+  onGetPlugins?: () => void;
   onSetHint: (text: string) => void;
 }
 
@@ -64,6 +67,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
   onSelectPattern,
   onRescanPlugins,
   onAddSampleFolder,
+  onGetPlugins,
   onSetHint,
 }) => {
   const pane = usePaneFocus("browser");
@@ -375,7 +379,13 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
                 <div className="browser-section-body">
                   {filteredVst.length === 0 ? (
                     <div className="browser-empty">
-                      No VST plugins found. Run <code>npm run fetch-plugins</code> in <code>ui/</code> for free synths.
+                      {onGetPlugins ? (
+                        "No VST plugins found yet."
+                      ) : (
+                        <>
+                          No VST plugins found. Run <code>npm run fetch-plugins</code> in <code>ui/</code> for free synths.
+                        </>
+                      )}
                     </div>
                   ) : (
                     filteredVst.map((vst) => (
@@ -394,6 +404,11 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
                         <span className="item-meta">{vst.format.toUpperCase()}</span>
                       </div>
                     ))
+                  )}
+                  {onGetPlugins && (
+                    <button type="button" className="browser-getplugins" onClick={onGetPlugins}>
+                      <Download size={13} /> Get free plugins…
+                    </button>
                   )}
                 </div>
               )}

@@ -2935,6 +2935,8 @@ fn main() {
             document::project_pending_open,
             document::project_plugin_needs,
             document::project_install_plugins,
+            document::plugin_catalog,
+            document::plugin_catalog_install,
             document::project_resync_plugins,
             document::vcs_state,
             document::vcs_stage,

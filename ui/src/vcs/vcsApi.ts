@@ -83,6 +83,9 @@ export const vcsApi = {
   pluginNeeds: () => invoke<PluginNeed[]>("project_plugin_needs"),
   installPlugins: (ids: string[]) => invoke<PluginInstallResult[]>("project_install_plugins", { ids }),
   resyncPlugins: () => invoke<void>("project_resync_plugins"),
+  /** Every free plugin Ghostnote can download, with what is already installed marked. */
+  pluginCatalog: () => invoke<PluginNeed[]>("plugin_catalog"),
+  installCatalogPlugins: (ids: string[]) => invoke<PluginInstallResult[]>("plugin_catalog_install", { ids }),
   onPluginProgress: (fn: (p: PluginProgress) => void): Promise<UnlistenFn> =>
     listen<PluginProgress>("plugin-install-progress", (e) => fn(e.payload)),
 
