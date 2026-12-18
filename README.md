@@ -110,7 +110,8 @@ effects and the open **DSPF** format.
 - **Parameters.** Up to 256 parameters per plugin are exposed for automation-style control from the UI.
 - **Discovery.** Plugins are found in `plugins/vst3`, `plugins/vst2` and the system plugin folders.
   Use the rescan button in the browser panel after installing one.
-- **Ready-made plugins.** `npm run fetch-plugins` downloads open-source ones: Dexed, Surge XT,
+- **Ready-made plugins.** The **Get free plugins** button in the Browser (or `npm run fetch-plugins`)
+  downloads open-source ones: Dexed, Surge XT,
   Surge XT Effects, Monique, JC303, String Machine, Airwindows Consolidated and the Dragonfly
   reverbs. Those downloads are Windows x64 builds, and the binaries are never committed.
 - **Missing plugins.** Opening a project that uses plugins you do not have shows a list: open-source

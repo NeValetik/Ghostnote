@@ -5,6 +5,12 @@
 ### Added
 
 - Help > About has a link to sponsor Ghostnote on GitHub.
+- A "Get free plugins" button in the Browser downloads the open-source VST plugins Ghostnote knows about, checked against a pinned checksum.
+
+### Changed
+
+- A new project is empty, with seven sounds from the Ghostnote Pack ready in the channel rack.
+- The bundled sample pack is now called Ghostnote Pack, and the built-in plugins carry the Ghostnote name.
 
 ## [0.0.2]
 
