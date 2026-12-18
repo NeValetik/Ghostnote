@@ -28,7 +28,7 @@
 }
 
 .about-body {
-  height: 320px;
+  height: 356px;
   overflow-y: auto;
   padding: 16px 20px;
   color: var(--text-sub);
@@ -41,7 +41,7 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding-top: 24px;
+  padding-top: 12px;
   text-align: center;
 }
 
@@ -76,9 +76,24 @@
   cursor: pointer;
 }
 
-.about-links a:hover {
+.about-links a:hover,
+.about-sponsor a:hover {
   color: #c3b9ff;
   text-decoration: underline;
+}
+
+.about-hero .about-sponsor {
+  margin-top: 10px;
+  font-size: 11px;
+}
+
+.about-sponsor a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #a99df0;
+  text-decoration: none;
+  cursor: pointer;
 }
 
 .about-version {

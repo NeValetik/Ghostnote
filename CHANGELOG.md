@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Help > About has a link to sponsor Ghostnote on GitHub.
+
 ## [0.0.2]
 
 ### Added

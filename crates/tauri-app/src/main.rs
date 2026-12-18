@@ -744,9 +744,10 @@ fn update_channel_ids(state: &AppState, project: &Project) {
 /// Opens one of the About window's links in the default browser. Nothing else can be opened.
 #[tauri::command]
 fn open_link(link: String) -> Result<(), String> {
-    const ALLOWED: [&str; 2] = [
+    const ALLOWED: [&str; 3] = [
         "https://timurcravtov.github.io/Ghostnote/",
         "https://github.com/TimurCravtov/Ghostnote",
+        "https://github.com/sponsors/TimurCravtov",
     ];
     if !ALLOWED.contains(&link.as_str()) {
         return Err("That link is not one the app opens".into());

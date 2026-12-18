@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { Heart, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "../bridge";
 import changelog from "../../../CHANGELOG.md?raw";
@@ -13,8 +13,9 @@ const OPEN_EVENT = "ghostnote:about";
 type Tab = "about" | "news";
 
 const LINKS = ["https://timurcravtov.github.io/Ghostnote/", "https://github.com/TimurCravtov/Ghostnote"];
+const SPONSOR = "https://github.com/sponsors/TimurCravtov";
 
-const ExternalLink: React.FC<{ href: string }> = ({ href }) => {
+const ExternalLink: React.FC<{ href: string; label?: React.ReactNode }> = ({ href, label }) => {
   const [copied, setCopied] = useState(false);
   const open = (e: React.MouseEvent) => {
     // The desktop webview doesn't open links itself. If the app can't either, leave it on the clipboard.
@@ -26,7 +27,7 @@ const ExternalLink: React.FC<{ href: string }> = ({ href }) => {
   };
   return (
     <a href={href} target="_blank" rel="noreferrer" onClick={open}>
-      {copied ? "Link copied" : href.replace(/^https:\/\//, "").replace(/\/$/, "")}
+      {copied ? "Link copied" : (label ?? href.replace(/^https:\/\//, "").replace(/\/$/, ""))}
     </a>
   );
 };
@@ -144,6 +145,16 @@ export const AboutDialog: React.FC = () => {
                     {LINKS.map((href) => (
                       <ExternalLink key={href} href={href} />
                     ))}
+                  </p>
+                  <p className="about-sponsor">
+                    <ExternalLink
+                      href={SPONSOR}
+                      label={
+                        <>
+                          <Heart size={13} aria-hidden="true" /> Sponsor on GitHub
+                        </>
+                      }
+                    />
                   </p>
                 </div>
               ) : (
