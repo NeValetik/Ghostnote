@@ -1,4 +1,4 @@
-import { BASE, VERSION, REPO_URL, SPONSOR_URL, TAGLINE, DESCRIPTION, abs, href, esc } from "./config.mjs";
+import { BASE, VERSION, REPO, REPO_URL, SPONSOR_URL, TAGLINE, DESCRIPTION, abs, href, esc } from "./config.mjs";
 import { icons } from "./icons.mjs";
 
 const NAV = [
@@ -56,7 +56,7 @@ ${noindex ? '<meta name="robots" content="noindex">' : ""}
 <script>document.documentElement.classList.add("js")</script>
 ${jsonld ? `<script type="application/ld+json">${jsonld}</script>` : ""}
 </head>
-<body class="${bodyClass}" data-base="${BASE}">
+<body class="${bodyClass}" data-base="${BASE}" data-repo="${REPO}">
 <a class="skip" href="#main">Skip to content</a>
 <header class="site-header">
   <div class="wrap bar">
@@ -118,6 +118,17 @@ ${body}
     <span class="foot-legal"><a href="${href("/terms/")}">Terms</a><a href="${href("/privacy/")}">Privacy</a><a href="${href("/about/")}#license">License</a></span>
   </div></div>
 </footer>
+
+<div class="dlpop" id="dl-pop" role="dialog" aria-modal="true" aria-labelledby="dl-pop-title" hidden>
+  <div class="dlpop-box">
+    <header class="dlpop-head">
+      <h2 id="dl-pop-title">Download Ghostnote</h2>
+      <span class="chip static" id="dl-pop-ver" hidden></span>
+      <button type="button" class="icon-btn" data-dl-close aria-label="Close">${icons.close}</button>
+    </header>
+    <div class="dlpop-body" id="dl-pop-body" aria-live="polite"></div>
+  </div>
+</div>
 
 <div class="palette" id="palette" role="dialog" aria-modal="true" aria-label="Search the docs" hidden>
   <div class="palette-box">

@@ -356,3 +356,27 @@ ul.check li::before{content:"";position:absolute;left:4px;top:.55em;width:10px;h
   .window-bar span{display:none}
   .prose{font-size:16px}
 }
+
+/* ---------- download pop-up ---------- */
+.dlpop[hidden]{display:none}
+.dlpop{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.6);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.dlpop-box{width:100%;max-width:520px;max-height:92vh;overflow:auto;border:1px solid var(--line-2);border-radius:16px;background:var(--surface);box-shadow:0 40px 100px -20px #000}
+.dlpop-head{display:flex;align-items:center;gap:12px;padding:18px 18px 0 24px}
+.dlpop-head h2{flex:1;margin:0;font-size:20px;letter-spacing:-.02em}
+.dlpop-head .chip{margin:0}
+.dlpop-body{display:flex;flex-direction:column;gap:14px;padding:18px 24px 24px}
+.dlpop-body p{margin:0}
+.dlpop-det{color:var(--muted);font-size:14px}
+.dlpop-det strong{color:var(--text)}
+.dlpop-main{width:100%;justify-content:space-between;height:60px}
+.dlpop-main span{flex:1;text-align:left}
+.dlpop-main em,.dlpop-list em{font-style:normal;font-weight:500;opacity:.75}
+.dlpop-main small,.dlpop-list small{font-weight:500;opacity:.7;font-size:13px}
+.dlpop-started{padding:10px 14px;border:1px solid var(--accent-line);border-radius:10px;background:var(--accent-dim);color:var(--text-2);font-size:14px}
+.dlpop-hint{color:var(--text-2);font-size:14px;line-height:1.55}
+.dlpop-label{margin-top:4px;color:var(--muted);font:600 12px/1.4 var(--font);letter-spacing:.08em;text-transform:uppercase}
+.dlpop-sub{color:var(--muted);font-size:13px;line-height:1.5}
+.dlpop-list{display:flex;flex-direction:column;gap:8px}
+.dlpop-list .btn{width:100%;justify-content:space-between;height:42px}
+.dlpop-foot{display:flex;justify-content:space-between;gap:12px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}
+@media (prefers-reduced-motion:no-preference){.dlpop-box{animation:dlpop-in .18s ease-out}@keyframes dlpop-in{from{opacity:0;transform:translateY(8px) scale(.98)}}}

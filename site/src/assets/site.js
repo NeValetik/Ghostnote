@@ -174,52 +174,192 @@
     else if (e.key === "/" && pal.hidden && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) (e.preventDefault(), openPal());
   });
 
-  /* ---- downloads: highlight this OS and list the latest release's files ---- */
-  const grid = $("#dl-grid");
-  if (grid) {
-    const ua = navigator.userAgentData?.platform || navigator.platform || "";
+  /* ---- downloads: the latest release, for the Downloads page and the Download pop-up ---- */
+  const REPO = document.body.dataset.repo;
+  const OS_NAME = { windows: "Windows", mac: "macOS", linux: "Linux" };
+  const OS_HINT = {
+    windows: "Run the installer. If Windows SmartScreen warns, choose More info, then Run anyway: the installers are not code-signed yet.",
+    mac: "Open the .dmg and drag Ghostnote to Applications. The first time, right-click it and choose Open: the app is not signed by Apple yet.",
+    linux: "Make an AppImage executable (chmod +x) and run it, or install the .deb or .rpm with your package manager.",
+  };
+
+  /** Which system this is, from the browser alone (nothing is sent anywhere). */
+  const detect = () => {
     const full = navigator.userAgent;
-    const os = /android|iphone|ipad/i.test(full) ? null : /win/i.test(ua + full) ? "windows" : /mac/i.test(ua + full) ? "mac" : /linux|x11|cros/i.test(ua + full) ? "linux" : null;
-    if (os) $(`.dl[data-os="${os}"]`)?.classList.add("rec");
+    const ua = navigator.userAgentData?.platform || navigator.platform || "";
+    const touch = navigator.maxTouchPoints > 1;
+    if (/android|iphone|ipad|ipod/i.test(full) || (/mac/i.test(ua) && touch)) return { os: null, mobile: true };
+    const os = /win/i.test(ua + full) ? "windows" : /mac/i.test(ua + full) ? "mac" : /linux|x11|cros/i.test(ua + full) ? "linux" : null;
+    const pkg = /ubuntu|debian|mint|pop!_os/i.test(full) ? "deb" : /fedora|red hat|suse/i.test(full) ? "rpm" : "appimage";
+    return { os, pkg, mobile: false };
+  };
+  const me = detect();
 
-    const classify = (name) => {
-      const n = name.toLowerCase();
-      if (n.startsWith("linuxdeploy")) return null; // Tauri build tools, not installers
-      if (/\.(msi)$/.test(n)) return ["windows", "Windows installer (.msi)", 2];
-      if (/(setup)?\.exe$/.test(n)) return ["windows", "Windows installer (.exe)", 1];
-      if (/\.dmg$/.test(n)) return ["mac", /aarch64|arm64/.test(n) ? "Apple Silicon (.dmg)" : /x64|x86_64|intel/.test(n) ? "Intel (.dmg)" : "Disk image (.dmg)", /aarch64|arm64/.test(n) ? 1 : 2];
-      if (/\.appimage$/.test(n)) return ["linux", "AppImage", 1];
-      if (/\.deb$/.test(n)) return ["linux", "Debian / Ubuntu (.deb)", 2];
-      if (/\.rpm$/.test(n)) return ["linux", "Fedora / RHEL (.rpm)", 3];
-      return null;
-    };
-    const size = (b) => (b > 1e6 ? (b / 1e6).toFixed(0) + " MB" : Math.round(b / 1e3) + " KB");
-    const repo = $("#release-line").dataset.repo;
+  const classify = (name) => {
+    const n = name.toLowerCase();
+    if (n.startsWith("linuxdeploy")) return null; // Tauri build tools, not installers
+    if (/\.msi$/.test(n)) return { os: "windows", key: "msi", label: "Windows installer (.msi)", rank: 2 };
+    if (/\.exe$/.test(n)) return { os: "windows", key: "exe", label: "Windows installer (.exe)", rank: 1 };
+    if (/\.dmg$/.test(n)) {
+      const arm = /aarch64|arm64/.test(n);
+      const intel = /x64|x86_64|intel/.test(n);
+      return { os: "mac", key: arm ? "arm" : "intel", label: arm ? "Apple Silicon (.dmg)" : intel ? "Intel (.dmg)" : "Disk image (.dmg)", rank: arm ? 1 : 2 };
+    }
+    if (/\.appimage$/.test(n)) return { os: "linux", key: "appimage", label: "AppImage", rank: 1 };
+    if (/\.deb$/.test(n)) return { os: "linux", key: "deb", label: "Debian / Ubuntu (.deb)", rank: 2 };
+    if (/\.rpm$/.test(n)) return { os: "linux", key: "rpm", label: "Fedora / RHEL (.rpm)", rank: 3 };
+    return null;
+  };
+  const size = (b) => (b > 1e6 ? (b / 1e6).toFixed(0) + " MB" : Math.round(b / 1e3) + " KB");
 
-    fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } })
+  /** The latest release with its installers sorted out, asked for once. Resolves to null if none is published. */
+  let releaseAsked;
+  const latestRelease = () =>
+    (releaseAsked ??= fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } })
       .then((r) => (r.status === 404 ? null : r.ok ? r.json() : Promise.reject(r.status)))
       .then((rel) => {
-        if (!rel) {
+        if (!rel) return null;
+        const files = (rel.assets || []).map((a) => ({ a, c: classify(a.name) })).filter((x) => x.c);
+        files.sort((x, y) => x.c.rank - y.c.rank);
+        return { rel, files };
+      })
+      .catch((e) => {
+        releaseAsked = undefined; // let a later click try again
+        throw e;
+      }));
+
+  /* The Downloads page: mark this system and list each system's files. */
+  const grid = $("#dl-grid");
+  if (grid) {
+    if (me.os) $(`.dl[data-os="${me.os}"]`)?.classList.add("rec");
+    latestRelease()
+      .then((got) => {
+        if (!got) {
           $$("[data-status]").forEach((s) => (s.textContent = "No release has been published yet. Build from source below, or watch the repository on GitHub."));
           return;
         }
-        const files = (rel.assets || []).map((a) => ({ a, c: classify(a.name) })).filter((x) => x.c);
+        const { rel, files } = got;
         ["windows", "mac", "linux"].forEach((id) => {
           const card = $(`.dl[data-os="${id}"]`);
-          const mine = files.filter((x) => x.c[0] === id).sort((x, y) => x.c[2] - y.c[2]);
+          const mine = files.filter((x) => x.c.os === id);
           if (!mine.length) {
-            $("[data-status]", card).textContent = `Latest release ${rel.tag_name} has no ${id === "mac" ? "macOS" : id[0].toUpperCase() + id.slice(1)} files attached.`;
+            $("[data-status]", card).textContent = `Latest release ${rel.tag_name} has no ${OS_NAME[id]} files attached.`;
             return;
           }
           $("[data-assets]", card).innerHTML = mine
-            .map(({ a, c }, i) => `<a class="btn ${i === 0 ? "btn-primary" : "btn-ghost"}" href="${a.browser_download_url}" rel="noopener"><span>${c[1]}</span><small>${size(a.size)}</small></a>`)
+            .map(({ a, c }, i) => `<a class="btn ${i === 0 ? "btn-primary" : "btn-ghost"}" href="${a.browser_download_url}" rel="noopener"><span>${c.label}</span><small>${size(a.size)}</small></a>`)
             .join("");
           $("[data-status]", card).textContent = `Version ${rel.tag_name.replace(/^v/, "")}`;
         });
+        const chip = $("#release-line .chip");
+        if (chip) chip.textContent = `${rel.tag_name} · early preview`;
         const link = $("#release-link");
         link.href = rel.html_url;
         link.firstChild.textContent = `Release notes for ${rel.tag_name} `;
       })
       .catch(() => {});
+  }
+
+  /* The Download pop-up: the right installer for this computer, from the latest release. */
+  const pop = $("#dl-pop");
+  const popBody = $("#dl-pop-body");
+  const popVer = $("#dl-pop-ver");
+  const triggers = $$("[data-dl-open]");
+  if (pop && triggers.length) {
+    // The buttons say what they will download, which needs nothing but this browser.
+    if (me.os) $$("[data-dl-label]").forEach((l) => (l.textContent = `Download for ${OS_NAME[me.os]}`));
+
+    // Which Mac this is: only Chromium says. Anything else gets Apple Silicon first, and Intel one line below.
+    const macArm = async () => {
+      try {
+        const h = await navigator.userAgentData?.getHighEntropyValues?.(["architecture"]);
+        return h?.architecture ? h.architecture === "arm" : null;
+      } catch {
+        return null;
+      }
+    };
+    const choose = async (files, os) => {
+      const mine = files.filter((x) => x.c.os === os);
+      if (!mine.length) return { main: null, rest: [] };
+      let want = mine[0];
+      if (os === "mac") {
+        const arm = await macArm();
+        if (arm === false) want = mine.find((x) => x.c.key === "intel") || want;
+      } else if (os === "linux") {
+        want = mine.find((x) => x.c.key === me.pkg) || want;
+      }
+      return { main: want, rest: mine.filter((x) => x !== want) };
+    };
+    const fileLink = ({ a, c }, cls = "btn-ghost") =>
+      `<a class="btn ${cls}" href="${a.browser_download_url}" rel="noopener" data-dl-file><span>${c.label}</span><small>${size(a.size)}</small></a>`;
+    const say = (html) => (popBody.innerHTML = html);
+    const fallback = `<a class="btn btn-ghost" href="${BASE}downloads/">All downloads</a>`;
+
+    const render = async ({ rel, files }) => {
+      const tag = rel.tag_name;
+      popVer.textContent = tag;
+      popVer.hidden = false;
+      const others = ["windows", "mac", "linux"].filter((id) => id !== me.os);
+      const picks = await Promise.all(others.map((id) => choose(files, id).then((p) => ({ id, ...p }))));
+      let html = "";
+      if (me.os) {
+        const { main, rest } = await choose(files, me.os);
+        if (main) {
+          html += `<p class="dlpop-det">Detected <strong>${OS_NAME[me.os]}</strong></p>
+          <a class="btn btn-primary btn-lg dlpop-main" href="${main.a.browser_download_url}" rel="noopener" data-dl-file data-dl-main><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v12M7 11l5 5 5-5M4.5 20h15"/></svg> <span>Download for ${OS_NAME[me.os]} <em>${main.c.label}</em></span><small>${size(main.a.size)}</small></a>
+          <p class="dlpop-started" id="dl-started" hidden>Downloading ${tag}. If nothing happens, <a href="${main.a.browser_download_url}" rel="noopener">use this link</a>.</p>
+          <p class="dlpop-hint">${OS_HINT[me.os]}</p>`;
+          if (rest.length) html += `<p class="dlpop-label">Also for ${OS_NAME[me.os]}</p><div class="dlpop-list">${rest.map((f) => fileLink(f)).join("")}</div>${me.os === "mac" ? `<p class="dlpop-sub">Not sure which Mac you have? Open the Apple menu, then About This Mac. Chips named M1 to M4 are Apple Silicon.</p>` : ""}`;
+        } else html += `<p class="dlpop-hint">${tag} has no ${OS_NAME[me.os]} files attached yet.</p>`;
+      } else {
+        html += `<p class="dlpop-hint">${me.mobile ? "Ghostnote is a desktop app. Open this page on your computer to download it, or try it right here in the browser." : "Pick your system below."}</p>
+        <a class="btn btn-primary" href="${BASE}preview/">Try the live demo</a>`;
+      }
+      const shown = picks.filter((p) => p.main);
+      if (shown.length) html += `<p class="dlpop-label">${me.os ? "Other systems" : "Downloads"}</p><div class="dlpop-list">${shown.map((p) => `<a class="btn btn-ghost" href="${p.main.a.browser_download_url}" rel="noopener" data-dl-file><span>${OS_NAME[p.id]} <em>${p.main.c.label.replace(/^Windows installer /, "")}</em></span><small>${size(p.main.a.size)}</small></a>`).join("")}</div>`;
+      html += `<p class="dlpop-foot"><a href="${rel.html_url}" rel="noopener">Release notes for ${tag}</a><a href="${BASE}downloads/">All downloads</a></p>`;
+      say(html);
+      $("[data-dl-main]", popBody)?.focus();
+    };
+
+    let lastFocus = null;
+    const open = () => {
+      lastFocus = document.activeElement;
+      pop.hidden = false;
+      document.body.style.overflow = "hidden";
+      popVer.hidden = true;
+      say(`<p class="dlpop-hint">Looking up the latest version…</p>`);
+      $("[data-dl-close]", pop).focus();
+      latestRelease()
+        .then((got) => (got ? render(got) : say(`<p class="dlpop-hint">No release has been published yet. You can build Ghostnote from source, or try it in your browser.</p><div class="dlpop-list"><a class="btn btn-ghost" href="${BASE}downloads/#source">Build from source</a><a class="btn btn-ghost" href="${BASE}preview/">Live demo</a></div>`)))
+        .catch(() => say(`<p class="dlpop-hint">Could not reach GitHub to look up the latest version. The Downloads page links to the releases directly.</p><div class="dlpop-list">${fallback}</div>`));
+    };
+    const close = () => {
+      pop.hidden = true;
+      document.body.style.overflow = "";
+      lastFocus?.focus?.();
+    };
+    triggers.forEach((t) =>
+      t.addEventListener("click", (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // let "open in a new tab" work
+        e.preventDefault();
+        open();
+      }),
+    );
+    pop.addEventListener("click", (e) => {
+      if (e.target === pop || e.target.closest("[data-dl-close]")) return close();
+      if (e.target.closest("[data-dl-main]")) $("#dl-started")?.removeAttribute("hidden");
+    });
+    document.addEventListener("keydown", (e) => {
+      if (pop.hidden) return;
+      if (e.key === "Escape") return close();
+      if (e.key !== "Tab") return;
+      const f = $$("a[href], button", pop).filter((x) => !x.hidden && x.offsetParent !== null);
+      if (!f.length) return;
+      const first = f[0];
+      const last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) (e.preventDefault(), last.focus());
+      else if (!e.shiftKey && document.activeElement === last) (e.preventDefault(), first.focus());
+    });
   }
 })();

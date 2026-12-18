@@ -42,7 +42,7 @@ export function home({ version = VERSION }) {
     <p class="lede reveal">Sketch a beat in the step sequencer, write melodies in the piano roll, arrange a song and mix it, in a fast desktop app with an open plugin format. Or try it right now in your browser.</p>
     <div class="cta-row reveal">
       <a class="btn btn-primary btn-lg" href="${href("/preview/")}">${icons.play}<span>Try it in your browser</span></a>
-      <a class="btn btn-ghost btn-lg" href="${href("/downloads/")}">${icons.download}<span>Download</span></a>
+      <a class="btn btn-ghost btn-lg" href="${href("/downloads/")}" data-dl-open>${icons.download}<span data-dl-label>Download</span></a>
     </div>
     <p class="fineprint reveal">Free and open source · Windows, macOS and Linux · MIT or Apache-2.0</p>
 
@@ -167,7 +167,7 @@ half-time-idea
     <p>Open the demo, press <kbd>Space</kbd> and start moving things around. Like it? Grab the app, or build it from source.</p>
     <div class="cta-row center">
       <a class="btn btn-primary btn-lg" href="${href("/preview/")}">${icons.play}<span>Try it in your browser</span></a>
-      <a class="btn btn-ghost btn-lg" href="${href("/downloads/")}">${icons.download}<span>Get the app</span></a>
+      <a class="btn btn-ghost btn-lg" href="${href("/downloads/")}" data-dl-open>${icons.download}<span>Get the app</span></a>
       <a class="btn btn-ghost btn-lg" href="${REPO_URL}" rel="noopener">${icons.github}<span>Star on GitHub</span></a>
     </div>
   </div>
@@ -469,7 +469,7 @@ export function privacy() {
     <ul>
       <li><strong>Hosting.</strong> The site is a static site on GitHub Pages. GitHub, as the host, receives your IP address and request details when you load a page and may log them under <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener">its privacy statement</a>. We do not receive that data.</li>
       <li><strong>Fonts and scripts</strong> are served from this site. No analytics, tracking pixels or third-party widgets are loaded.</li>
-      <li><strong>Downloads page.</strong> To show the latest installers, your browser asks the GitHub API (<code>api.github.com</code>) for this project's latest release. GitHub sees that request like any other visit. The download links themselves go to GitHub Releases.</li>
+      <li><strong>Downloads page and the Download pop-up.</strong> To show the latest installers, your browser asks the GitHub API (<code>api.github.com</code>) for this project's latest release, on the Downloads page and when you press a Download button, not when you merely open another page. GitHub sees that request like any other visit. The download links themselves go to GitHub Releases.</li>
       <li><strong>Search.</strong> The docs search runs in your browser against an index served from this site.</li>
     </ul>
 
