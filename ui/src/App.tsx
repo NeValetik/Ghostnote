@@ -20,6 +20,7 @@ import { SaveVersionDialog } from "./components/SaveVersionDialog";
 import { AboutDialog } from "./components/AboutDialog";
 import { GitBranch } from "lucide-react";
 import { DEPECHE_EQ_ID } from "./types";
+import { EffectWindow } from "./components/EffectWindow";
 import type {
   ArrangementClip,
   AutomationClip,
@@ -113,6 +114,37 @@ export const App: React.FC = () => {
   const vcs = useVcs();
   const [editorExpanded, setEditorExpanded] = useState(false);
   const [openEq, setOpenEq] = useState<{ bus: number; slot: number } | null>(null);
+  // Built-in effects open in their own floating windows. `pluginId` is what the slot held when
+  // the window opened: if the slot changes or empties, the window closes.
+  const [fxWindows, setFxWindows] = useState<{ bus: number; slot: number; pluginId: string }[]>([]);
+  const fxWindowSeen = useRef(new Set<string>());
+  // One effect window at a time: opening another replaces it (the equalizer's window counts too).
+  const openFxWindow = (bus: number, slot: number, pluginId: string) => {
+    setOpenEq(null);
+    setFxWindows([{ bus, slot, pluginId }]);
+  };
+  const closeFxWindow = (bus: number, slot: number) =>
+    setFxWindows((cur) => cur.filter((w) => !(w.bus === bus && w.slot === slot)));
+  const effectInSlot = (bus: number, slot: number) =>
+    (bus === 0 ? project?.master_effects : project?.mixer[bus - 1]?.effects)?.[slot] ?? null;
+  // A window closes when its effect is removed or swapped. A slot still empty is not that: the
+  // effect may be on its way in (the window opens as the plugin is picked).
+  useEffect(() => {
+    if (!project || fxWindows.length === 0) return;
+    const gone = fxWindows.filter((w) => {
+      const key = `${w.bus}:${w.slot}:${w.pluginId}`;
+      const fx = effectInSlot(w.bus, w.slot);
+      if (fx?.plugin_id === w.pluginId) {
+        fxWindowSeen.current.add(key);
+        return false;
+      }
+      return fx !== null || fxWindowSeen.current.has(key);
+    });
+    if (gone.length === 0) return;
+    gone.forEach((w) => fxWindowSeen.current.delete(`${w.bus}:${w.slot}:${w.pluginId}`));
+    setFxWindows((cur) => cur.filter((w) => !gone.includes(w)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, fxWindows]);
   const [qwertyEnabled, setQwertyEnabled] = useState(true);
   const [focusedPane, setFocusedPane] = useState<PaneId | null>("rack");
   const paneFocus = useMemo(() => ({ focused: focusedPane, setFocused: setFocusedPane }), [focusedPane]);
@@ -770,6 +802,7 @@ export const App: React.FC = () => {
   };
 
   const handleOpenDepecheEq = (bus: number, slot: number) => {
+    setFxWindows([]);
     setOpenEq((cur) => (cur && cur.bus === bus && cur.slot === slot ? null : { bus, slot }));
   };
 
@@ -1094,6 +1127,9 @@ export const App: React.FC = () => {
     onMoveFxSlot={handleMoveFxSlot}
     onOpenFxEditor={handleOpenFxEditor}
     onOpenDepecheEq={handleOpenDepecheEq}
+    fxWindows={fxWindows}
+    onOpenFxWindow={openFxWindow}
+    onCloseFxWindow={closeFxWindow}
     openEq={openEq}
     onSetHint={setHintText}
     />
@@ -1420,6 +1456,35 @@ export const App: React.FC = () => {
           />
         );
       })()}
+      {fxWindows.map((w, i) => {
+        const fx = effectInSlot(w.bus, w.slot);
+        const desc = fx ? effectPlugins.find((p) => p.id === fx.plugin_id) : undefined;
+        if (!fx || !desc || fx.plugin_id !== w.pluginId) return null;
+        const fed = w.bus === 0 ? [] : project.channels.filter((c) => c.mixer_track === w.bus);
+        const busLabel =
+          w.bus === 0
+            ? "Master"
+            : fed.length === 0
+              ? `Insert ${w.bus}`
+              : fed.length === 1
+                ? `${fed[0].name} (Ins ${w.bus})`
+                : `${fed[0].name} +${fed.length - 1} (Ins ${w.bus})`;
+        return (
+          <EffectWindow
+            key={`${w.bus}:${w.slot}`}
+            bus={w.bus}
+            slot={w.slot}
+            index={i}
+            busLabel={busLabel}
+            fx={fx}
+            desc={desc}
+            onSetParam={handleSetFxParam}
+            onSetEnabled={handleSetFxEnabled}
+            onClose={() => closeFxWindow(w.bus, w.slot)}
+            onSetHint={setHintText}
+          />
+        );
+      })}
     </div>
     </AutomationMenuProvider>
     </PaneFocusContext.Provider>

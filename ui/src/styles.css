@@ -5904,3 +5904,99 @@ textarea:focus-visible {
   padding: 0 9px;
   gap: 5px;
 }
+
+/* Built-in effects in their own floating windows (see EffectWindow.tsx). */
+.fxwin {
+  position: fixed;
+  width: 380px;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, #1e1e1e 0%, #161616 100%);
+  border: 1px solid rgba(164, 150, 240, 0.34);
+  border-radius: 10px;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.72),
+    0 4px 16px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  user-select: none;
+}
+
+.fxwin.bypassed .fxwin-body {
+  opacity: 0.45;
+}
+
+.fxwin-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px 10px 0 0;
+  background: rgba(255, 255, 255, 0.03);
+  cursor: grab;
+}
+
+.fxwin-titlebar:active {
+  cursor: grabbing;
+}
+
+.fxwin-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: #9a8cec;
+  box-shadow: 0 0 8px rgba(154, 140, 236, 0.7);
+}
+
+.fxwin-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-hi);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fxwin-pill {
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-sub);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.fxwin-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-sub);
+  cursor: default;
+}
+
+.fxwin-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-hi);
+}
+
+.fxwin-body {
+  padding: 12px 14px 14px;
+}
+
+.fxwin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 12px 6px;
+  justify-items: center;
+}

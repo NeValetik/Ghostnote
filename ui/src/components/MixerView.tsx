@@ -27,6 +27,10 @@ interface MixerViewProps {
   onMoveFxSlot: (bus: number, from: number, to: number) => void;
   onOpenFxEditor: (bus: number, slot: number) => void;
   onOpenDepecheEq: (bus: number, slot: number) => void;
+  /** Built-in effects open in their own window; these are the windows that are open now. */
+  fxWindows: { bus: number; slot: number }[];
+  onOpenFxWindow: (bus: number, slot: number, pluginId: string) => void;
+  onCloseFxWindow: (bus: number, slot: number) => void;
   openEq: { bus: number; slot: number } | null;
   onSetHint: (text: string) => void;
 }
@@ -221,6 +225,9 @@ export const MixerView: React.FC<MixerViewProps> = ({
   onMoveFxSlot,
   onOpenFxEditor,
   onOpenDepecheEq,
+  fxWindows,
+  onOpenFxWindow,
+  onCloseFxWindow,
   openEq,
   onSetHint,
 }) => {
@@ -231,7 +238,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; track: number } | null>(null);
   const [fxPicker, setFxPicker] = useState<{ x: number; y: number; bus: number; slot: number } | null>(null);
   const [fxCtx, setFxCtx] = useState<{ x: number; y: number; bus: number; slot: number } | null>(null);
-  const [editingSlot, setEditingSlot] = useState<{ bus: number; slot: number } | null>(null);
+  const isFxOpen = (bus: number, slot: number) => fxWindows.some((w) => w.bus === bus && w.slot === slot);
   const [dropSlotIdx, setDropSlotIdx] = useState<number | null>(null);
   const [draggingSlotIdx, setDraggingSlotIdx] = useState<number | null>(null);
 
@@ -360,37 +367,21 @@ export const MixerView: React.FC<MixerViewProps> = ({
         if (!Number.isFinite(targetSlot) || targetSlot < 0 || targetSlot >= FX_SLOTS) return;
         if (targetSlot === payload.slot) return;
         onMoveFxSlot(activeBus, payload.slot, targetSlot);
-        setEditingSlot((cur) => {
-          if (!cur || cur.bus !== activeBus) return cur;
-          if (cur.slot === payload.slot) return { bus: activeBus, slot: targetSlot };
-          if (cur.slot === targetSlot) return { bus: activeBus, slot: payload.slot };
-          return cur;
-        });
+        // The slots swap contents, so close their windows rather than show the wrong effect.
+        onCloseFxWindow(activeBus, payload.slot);
+        onCloseFxWindow(activeBus, targetSlot);
         return;
       }
       if (payload.kind !== "plugin") return;
       const targetSlot = el ? Number(el.dataset.fxSlot) : activeSlots.findIndex((s) => s === null);
       if (targetSlot < 0 || targetSlot >= FX_SLOTS) return;
       onSetFxSlot(activeBus, targetSlot, payload.pluginId, payload.name);
-      if (payload.pluginId === DEPECHE_EQ_ID) {
-        setEditingSlot(null);
-      } else if (!payload.pluginId.startsWith("ext.")) {
-        setEditingSlot({ bus: activeBus, slot: targetSlot });
+      if (payload.pluginId !== DEPECHE_EQ_ID && !payload.pluginId.startsWith("ext.")) {
+        onOpenFxWindow(activeBus, targetSlot, payload.pluginId);
       }
     },
   });
 
-  // Currently inspected built-in FX slot (for inline parameter knobs).
-  const inspectedFx =
-    editingSlot && editingSlot.bus === activeBus ? activeSlots[editingSlot.slot] : null;
-  const inspectedDesc = useMemo(() => {
-    if (!inspectedFx) return null;
-    return (
-      effectPlugins.find((p) => p.id === inspectedFx.plugin_id) ??
-      vstPlugins.find((p) => p.id === inspectedFx.plugin_id) ??
-      null
-    );
-  }, [inspectedFx, effectPlugins, vstPlugins]);
 
   const openPickerAt = (e: React.MouseEvent, slot: number) => {
     e.stopPropagation();
@@ -491,7 +482,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
               const isVst = !!fx && fx.plugin_id.startsWith("ext.");
               const isDepecheEq = !!fx && fx.plugin_id === DEPECHE_EQ_ID;
               const isEditing =
-                (editingSlot?.bus === activeBus && editingSlot?.slot === idx && !!fx) ||
+                (isFxOpen(activeBus, idx) && !!fx) ||
                 (isDepecheEq && openEq?.bus === activeBus && openEq?.slot === idx);
               return (
                 <div
@@ -504,14 +495,12 @@ export const MixerView: React.FC<MixerViewProps> = ({
                     if (!fx) {
                       openPickerAt(e, idx);
                     } else if (isDepecheEq) {
-                      setEditingSlot(null);
                       onOpenDepecheEq(activeBus, idx);
                     } else if (isVst) {
                       onOpenFxEditor(activeBus, idx);
                     } else {
-                      setEditingSlot((cur) =>
-                        cur?.bus === activeBus && cur.slot === idx ? null : { bus: activeBus, slot: idx }
-                      );
+                      if (isFxOpen(activeBus, idx)) onCloseFxWindow(activeBus, idx);
+                      else onOpenFxWindow(activeBus, idx, fx.plugin_id);
                     }
                   }}
                   onContextMenu={(e) => {
@@ -535,7 +524,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
                         ? `${fx.name} — click to open 7-band graphical EQ · right-click for options`
                         : isVst
                           ? `${fx.name} — click to open VST window · right-click for options`
-                          : `${fx.name} — click to tweak parameters · right-click for options`
+                          : `${fx.name} — click to open its window · right-click for options`
                       : `Slot ${idx + 1} — click to add effect (or drag from Browser)`
                   }
                 >
@@ -566,7 +555,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
                           className="fx-mini-btn"
                           title="Remove effect"
                           onClick={() => {
-                            if (isEditing) setEditingSlot(null);
+                            if (isEditing) onCloseFxWindow(activeBus, idx);
                             onSetFxSlot(activeBus, idx, null);
                           }}
                         >
@@ -590,56 +579,11 @@ export const MixerView: React.FC<MixerViewProps> = ({
             })}
           </div>
 
-          {inspectedFx && inspectedDesc && editingSlot ? (
-            <div className="fx-param-panel">
-              <div className="fx-param-head">
-                <span className="fx-param-title">
-                  <Sliders size={10} /> {inspectedFx.name}
-                </span>
-                <button
-                  className="fx-mini-btn"
-                  title="Close parameters"
-                  onClick={() => setEditingSlot(null)}
-                >
-                  <X size={11} />
-                </button>
-              </div>
-              <div className="fx-param-grid">
-                {inspectedDesc.params.map((p) => {
-                  const curVal =
-                    inspectedFx.param_values.find(([id]) => id === p.id)?.[1] ?? p.default_value;
-                  return (
-                    <div className="fx-param-cell" key={p.id}>
-                      <Knob
-                        value={curVal}
-                        min={p.min}
-                        max={p.max}
-                        defaultValue={p.default_value}
-                        size={22}
-                        automation={{ kind: "fx_param", bus: editingSlot.bus, slot: editingSlot.slot, param: p.id }}
-                        bipolar={p.min < 0 && p.max > 0}
-                        onChange={(v) => onSetFxParam(editingSlot.bus, editingSlot.slot, p.id, v)}
-                        onHint={(h) =>
-                          onSetHint(h || `${inspectedFx.name} · ${p.name}: ${curVal.toFixed(1)} ${p.unit}`)
-                        }
-                      />
-                      <span className="fx-param-name">{p.name}</span>
-                      <span className="fx-param-val">
-                        {Math.abs(curVal) >= 100 ? Math.round(curVal) : curVal.toFixed(1)}
-                        {p.unit}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : (
-            <div className="fx-footer-hint">
-              {activeBus === 0
-                ? "Click a slot to stack mastering FX · chain runs 1 → 8"
-                : "Click a slot to stack channel FX · chain runs 1 → 8"}
-            </div>
-          )}
+          <div className="fx-footer-hint">
+            {activeBus === 0
+              ? "Click a slot to stack mastering FX · chain runs 1 → 8"
+              : "Click a slot to stack channel FX · chain runs 1 → 8"}
+          </div>
 
           <div className="fx-out">Out 1–2</div>
         </div>
@@ -658,8 +602,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
               key={p.id}
               onClick={() => {
                 onSetFxSlot(fxPicker.bus, fxPicker.slot, p.id, p.name);
-                if (p.id === DEPECHE_EQ_ID) setEditingSlot(null);
-                else setEditingSlot({ bus: fxPicker.bus, slot: fxPicker.slot });
+                if (p.id !== DEPECHE_EQ_ID) onOpenFxWindow(fxPicker.bus, fxPicker.slot, p.id);
                 setFxPicker(null);
               }}
             >
@@ -675,7 +618,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
               key={p.id}
               onClick={() => {
                 onSetFxSlot(fxPicker.bus, fxPicker.slot, p.id, p.name);
-                setEditingSlot({ bus: fxPicker.bus, slot: fxPicker.slot });
+                onOpenFxWindow(fxPicker.bus, fxPicker.slot, p.id);
                 setFxPicker(null);
               }}
             >
@@ -693,7 +636,6 @@ export const MixerView: React.FC<MixerViewProps> = ({
                   key={p.id}
                   onClick={() => {
                     onSetFxSlot(fxPicker.bus, fxPicker.slot, p.id, p.name);
-                    setEditingSlot(null);
                     setFxPicker(null);
                   }}
                 >
@@ -725,7 +667,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
                   onClick={() => {
                     if (isDepecheEq) onOpenDepecheEq(fxCtx.bus, fxCtx.slot);
                     else if (isVst) onOpenFxEditor(fxCtx.bus, fxCtx.slot);
-                    else setEditingSlot({ bus: fxCtx.bus, slot: fxCtx.slot });
+                    else onOpenFxWindow(fxCtx.bus, fxCtx.slot, fx.plugin_id);
                     setFxCtx(null);
                   }}
                 >
@@ -741,7 +683,8 @@ export const MixerView: React.FC<MixerViewProps> = ({
                     </>
                   ) : (
                     <>
-                      <Sliders size={11} /> Edit parameters
+                      <Sliders size={12} />
+                      <span>Open effect window</span>
                     </>
                   )}
                 </button>
@@ -782,9 +725,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
                 )}
                 <button
                   onClick={() => {
-                    if (editingSlot?.bus === fxCtx.bus && editingSlot?.slot === fxCtx.slot) {
-                      setEditingSlot(null);
-                    }
+                    onCloseFxWindow(fxCtx.bus, fxCtx.slot);
                     onSetFxSlot(fxCtx.bus, fxCtx.slot, null);
                     setFxCtx(null);
                   }}
