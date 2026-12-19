@@ -984,6 +984,7 @@ export const App: React.FC = () => {
       {...rackPatternProps}
       plugins={addablePlugins}
       vstPlugins={discoveredVst}
+      onGetPlugins={isTauri ? openPluginCatalog : undefined}
       selectedChannelId={selectedChannelId}
       telemetryRef={telemetryRef}
       onSelectChannel={selectChannel}
@@ -1163,6 +1164,7 @@ export const App: React.FC = () => {
         onClonePattern={handleClonePattern}
         onClearPattern={handleClearPattern}
         onAddChannel={handleAddChannel}
+        onGetPlugins={isTauri ? openPluginCatalog : undefined}
         onNewProject={() =>
           void dawBridge.newProject().then((proj) => {
             setProject(proj);
@@ -1283,6 +1285,7 @@ export const App: React.FC = () => {
               {...rackPatternProps}
               plugins={addablePlugins}
               vstPlugins={discoveredVst}
+              onGetPlugins={isTauri ? openPluginCatalog : undefined}
               selectedChannelId={selectedChannelId}
               telemetryRef={telemetryRef}
               onSelectChannel={selectChannel}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Plus, Music, ChevronLeft, ChevronRight, Copy } from "lucide-react";
+import { Plus, Music, ChevronLeft, ChevronRight, Copy, Download } from "lucide-react";
 import { MIXER_INSERTS, patternLoopSteps } from "../types";
 import type { Channel, Pattern, PluginDescriptor, Telemetry } from "../types";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
@@ -17,6 +17,8 @@ interface ChannelRackProps {
   plugins: PluginDescriptor[];
   /** Installed VST plugins, for their names and icons on VST channels. */
   vstPlugins: PluginDescriptor[];
+  /** Opens the "Get free plugins" window (desktop app only). */
+  onGetPlugins?: () => void;
   selectedChannelId: number;
   telemetryRef: React.MutableRefObject<Telemetry>;
   onSelectChannel: (id: number) => void;
@@ -214,6 +216,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onAddSampleChannel,
   onReplaceChannelSample,
   onReplaceChannelPlugin,
+  onGetPlugins,
   onRemoveChannel,
   onRemoveChannels,
   onDuplicateChannels,
@@ -697,6 +700,20 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                 <span className="menu-meta">{p.format === "builtin" ? "" : p.format.toUpperCase()}</span>
               </button>
             ))}
+            {onGetPlugins && (
+              <>
+                <div className="menu-sep" />
+                <button
+                  onClick={() => {
+                    setAddOpen(false);
+                    onGetPlugins();
+                  }}
+                >
+                  <span>Get free plugins…</span>
+                  <Download size={12} />
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>

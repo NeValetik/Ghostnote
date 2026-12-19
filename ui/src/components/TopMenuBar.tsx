@@ -78,6 +78,8 @@ interface TopMenuBarProps {
   onClonePattern: () => void;
   onClearPattern: () => void;
   onAddChannel: (pluginId: string) => void;
+  /** Opens the "Get free plugins" window (desktop app only). */
+  onGetPlugins?: () => void;
   onNewProject: () => void;
   onLoadStarter: () => void;
   /** Browser demo only: load one of the bundled demo songs. */
@@ -144,6 +146,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onClonePattern,
   onClearPattern,
   onAddChannel,
+  onGetPlugins,
   onNewProject,
   onLoadStarter,
   onLoadDemo,
@@ -396,6 +399,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               </button>
             ))}
             <div className="menu-sep" />
+            {onGetPlugins && <button onClick={run(onGetPlugins)}>Get free plugins…</button>}
             <button onClick={run(onRescanPlugins)}>Rescan plugins</button>
           </>
         );
