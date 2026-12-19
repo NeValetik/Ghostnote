@@ -111,9 +111,9 @@ effects and the open **DSPF** format.
 - **Discovery.** Plugins are found in `plugins/vst3`, `plugins/vst2` and the system plugin folders.
   Use the rescan button in the browser panel after installing one.
 - **Ready-made plugins.** The **Get free plugins** button in the Browser (or `npm run fetch-plugins`)
-  downloads open-source ones: Dexed, Surge XT,
-  Surge XT Effects, Monique, JC303, String Machine, Airwindows Consolidated and the Dragonfly
-  reverbs. Those downloads are Windows x64 builds, and the binaries are never committed.
+  downloads open-source ones, one at a time or all at once. The full list, with licenses and links to
+  each project, is under [Open-source plugins](#open-source-plugins) below. Those downloads are
+  Windows x64 builds, and the binaries are never committed.
 - **Missing plugins.** Opening a project that uses plugins you do not have shows a list: open-source
   ones download with one click (checked against a pinned SHA-256 before anything is unpacked), the
   rest say what to install yourself. Channels stay in place until the plugin is found.
@@ -121,6 +121,32 @@ effects and the open **DSPF** format.
   hosting code also covers macOS and Linux, but there you work through the plugin's parameters.
 - **Not supported yet:** AU, CLAP and AAX. The [browser demo](https://timurcravtov.github.io/Ghostnote/preview/)
   has no plugin hosting.
+
+### Open-source plugins
+
+These are separate programs made by other people, under their own licenses. Ghostnote does not
+include or change them: it downloads each one from the project's own release page, checks it
+against a pinned SHA-256, and loads it like any other VST. The list lives in
+[`plugins/default-plugins.json`](plugins/default-plugins.json).
+
+| Plugin | What it is | Format | License |
+| --- | --- | --- | --- |
+| [Dexed](https://github.com/asb2m10/dexed) | FM synth (DX7-style) | VST3 | GPL-3.0 |
+| [Surge XT](https://github.com/surge-synthesizer/surge) | Hybrid / wavetable synth | VST3 | GPL-3.0 |
+| [Monique](https://github.com/surge-synthesizer/monique-monosynth) | Analog-style mono synth | VST3 | GPL-3.0 OR MIT |
+| [JC303](https://github.com/midilab/jc303) | TB-303 style acid bass | VST3 | GPL-3.0 |
+| [String Machine](https://github.com/jpcima/string-machine) | String ensemble synth | VST2 | BSL-1.0 |
+| [Surge XT Effects](https://github.com/surge-synthesizer/surge) | Multi-FX rack (EQ, reverb, delay, distortion, compressor) | VST3 | GPL-3.0 |
+| [Airwindows Consolidated](https://github.com/baconpaul/airwin2rack) | Mixing & mastering suite (300+ FX: Mastering, ClipOnly2, Pressure, ToTape, EQ) | VST3 | MIT |
+| [Dragonfly Hall Reverb](https://github.com/michaelwillis/dragonfly-reverb) | Concert hall reverb effect | VST3 | GPL-3.0 |
+| [Dragonfly Plate Reverb](https://github.com/michaelwillis/dragonfly-reverb) | Studio plate reverb effect | VST3 | GPL-3.0 |
+| [Dragonfly Room Reverb](https://github.com/michaelwillis/dragonfly-reverb) | Drum & acoustic room reverb effect | VST3 | GPL-3.0 |
+| [AIDA-X](https://github.com/AidaDSP/AIDA-X) | Guitar amp & pedal modeler (neural models) | VST3 | GPL-3.0 |
+| [Fire](https://github.com/jerryuhoo/Fire) | Guitar distortion & saturation (multiband) | VST3 | AGPL-3.0 |
+| [Wolf Shaper](https://github.com/wolf-plugins/wolf-shaper) | Waveshaper distortion (drive for guitar and bass) | VST3 | GPL-3.0 |
+| [Kars](https://github.com/DISTRHO/DPF-Plugins) | Plucked-string synth (Karplus-Strong, guitar-like) | VST3 | ISC |
+
+Guitar: AIDA-X and Fire are effects, so load them in a mixer slot; Kars is an instrument.
 
 ## Version control, built in
 
