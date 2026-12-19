@@ -392,8 +392,10 @@ use tauri::{AppHandle, Emitter, Manager};
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
 /// True when this machine can already load the plugin: it is built in, a DSPF plugin, or a scanned VST.
+/// The sampler is built in but is not in the registry, so it is named here.
 fn plugin_available(daw: &DawState, id: &str) -> bool {
-    daw.registry.list().iter().any(|p| p.metadata.id == id) || daw.vst_files.iter().any(|f| super::vst_id(f) == id)
+    id == plugins_builtin::SAMPLER_ID
+        || daw.registry.list().iter().any(|p| p.metadata.id == id) || daw.vst_files.iter().any(|f| super::vst_id(f) == id)
 }
 
 /// The plugins the open project asks for that this machine lacks, and how to get each.
