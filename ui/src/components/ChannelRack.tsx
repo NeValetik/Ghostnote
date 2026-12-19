@@ -736,6 +736,41 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                   <button onClick={ctxRun(() => onOpenPluginEditor(id))}>Open plugin window</button>
                 )}
                 <button onClick={ctxRun(() => onOpenPianoRoll(id))}>Piano roll</button>
+                {onReplaceChannelPlugin && (vstPlugins.length > 0 || onGetPlugins) && (
+                  <div className="ctx-sub">
+                    <button className="ctx-sub-trigger">
+                      <span>Replace with</span>
+                      <ChevronRight size={12} />
+                    </button>
+                    {/* Opens beside the menu; flips left / up when there is no room. */}
+                    <div
+                      className={`context-menu ctx-sub-menu ${
+                        ctxMenu.x > window.innerWidth - 480 ? "flip-x" : ""
+                      } ${ctxMenu.y > window.innerHeight * 0.55 ? "flip-y" : ""}`}
+                    >
+                      {vstPlugins.length === 0 && <div className="ctx-sub-empty">No plugins installed yet</div>}
+                      {vstPlugins.map((p) => (
+                        <button
+                          key={p.id}
+                          className={p.id === ch?.plugin_id ? "active" : ""}
+                          onClick={ctxRun(() => onReplaceChannelPlugin(id, p.id, p.name))}
+                        >
+                          <span>{p.name}</span>
+                          <span className="menu-meta">{p.format.toUpperCase()}</span>
+                        </button>
+                      ))}
+                      {onGetPlugins && (
+                        <>
+                          {vstPlugins.length > 0 && <div className="menu-sep" />}
+                          <button onClick={ctxRun(onGetPlugins)}>
+                            <span>Get free plugins…</span>
+                            <Download size={12} />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
                 <div className="menu-sep" />
                 <button onClick={ctxRun(() => copyChannels(group))}>
                   <span>{many ? `Copy ${plural(group.length)}` : "Copy"}</span>
