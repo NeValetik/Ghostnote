@@ -120,6 +120,54 @@
       "extract": "dragonfly-reverb-3.2.10/DragonflyRoomReverb.vst3",
       "license": "GPL-3.0",
       "source": "https://github.com/michaelwillis/dragonfly-reverb"
+    },
+    {
+      "name": "AIDA-X",
+      "kind": "Guitar amp & pedal modeler (neural models)",
+      "format": "vst3",
+      "platform": "win32-x64",
+      "version": "1.1.0",
+      "url": "https://github.com/AidaDSP/AIDA-X/releases/download/1.1.0/AIDA-X-1.1.0-win64.zip",
+      "sha256": "648612e80a598b17778374e42c54fdddd4199a844f7b290ad38f6b3256551425",
+      "extract": "AIDA-X-1.1.0/AIDA-X.vst3",
+      "license": "GPL-3.0",
+      "source": "https://github.com/AidaDSP/AIDA-X"
+    },
+    {
+      "name": "Fire",
+      "kind": "Guitar distortion & saturation (multiband)",
+      "format": "vst3",
+      "platform": "win32-x64",
+      "version": "2.1.1",
+      "url": "https://github.com/jerryuhoo/Fire/releases/download/v2.1.1/Fire-2.1.1-Windows.zip",
+      "sha256": "9f5570c77c00232016320eee0dd8974c842bf8c04d47d80f402f6677aad22453",
+      "extract": "VST3/Fire.vst3",
+      "license": "AGPL-3.0",
+      "source": "https://github.com/jerryuhoo/Fire"
+    },
+    {
+      "name": "Wolf Shaper",
+      "kind": "Waveshaper distortion (drive for guitar and bass)",
+      "format": "vst3",
+      "platform": "win32-x64",
+      "version": "1.0.2",
+      "url": "https://github.com/wolf-plugins/wolf-shaper/releases/download/v1.0.2/wolf-shaper-v1.0.2%2B20230515144200-windows-x64.zip",
+      "sha256": "42a703a5f71b19855d9213d57f2261d2182c73c73d39730775188df3e4c47da9",
+      "extract": "bin/wolf-shaper.vst3",
+      "license": "GPL-3.0",
+      "source": "https://github.com/wolf-plugins/wolf-shaper"
+    },
+    {
+      "name": "Kars",
+      "kind": "Plucked-string synth (Karplus-Strong, guitar-like)",
+      "format": "vst3",
+      "platform": "win32-x64",
+      "version": "1.7",
+      "url": "https://github.com/DISTRHO/DPF-Plugins/releases/download/v1.7/DPF-Plugins-v1.7-win64.zip",
+      "sha256": "fdc609e0936e9c999395b9ddd98a9a72739cb672d8838ab71849469aee50ad98",
+      "extract": "DPF-Plugins-v1.7/Kars.vst3",
+      "license": "ISC",
+      "source": "https://github.com/DISTRHO/DPF-Plugins"
     }
   ]
 }
