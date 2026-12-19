@@ -8,6 +8,7 @@ import {
   Scissors,
   MousePointer2,
   Magnet,
+  Music2,
   AlignStartVertical,
   Trash2,
   ZoomIn,
@@ -80,6 +81,38 @@ const pluralNotes = (n: number) => `${n} note${n === 1 ? "" : "s"}`;
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const isBlackKey = (midi: number) => [1, 3, 6, 8, 10].includes(midi % 12);
 const midiLabel = (midi: number) => `${NOTE_NAMES[midi % 12]}${Math.floor(midi / 12) - 1}`;
+
+/** Scales the roll can highlight: semitone offsets from the root. */
+const SCALES: { id: string; label: string; steps: number[] }[] = [
+  { id: "off", label: "No scale", steps: [] },
+  { id: "major", label: "Major", steps: [0, 2, 4, 5, 7, 9, 11] },
+  { id: "minor", label: "Minor (natural)", steps: [0, 2, 3, 5, 7, 8, 10] },
+  { id: "harmonic-minor", label: "Harmonic minor", steps: [0, 2, 3, 5, 7, 8, 11] },
+  { id: "melodic-minor", label: "Melodic minor", steps: [0, 2, 3, 5, 7, 9, 11] },
+  { id: "dorian", label: "Dorian", steps: [0, 2, 3, 5, 7, 9, 10] },
+  { id: "phrygian", label: "Phrygian", steps: [0, 1, 3, 5, 7, 8, 10] },
+  { id: "lydian", label: "Lydian", steps: [0, 2, 4, 6, 7, 9, 11] },
+  { id: "mixolydian", label: "Mixolydian", steps: [0, 2, 4, 5, 7, 9, 10] },
+  { id: "locrian", label: "Locrian", steps: [0, 1, 3, 5, 6, 8, 10] },
+  { id: "major-pentatonic", label: "Major pentatonic", steps: [0, 2, 4, 7, 9] },
+  { id: "minor-pentatonic", label: "Minor pentatonic", steps: [0, 3, 5, 7, 10] },
+  { id: "blues", label: "Blues", steps: [0, 3, 5, 6, 7, 10] },
+  { id: "whole-tone", label: "Whole tone", steps: [0, 2, 4, 6, 8, 10] },
+];
+
+const SCALE_KEY = "ghostnote.roll.scale";
+
+const loadScale = (): { root: number; id: string } => {
+  try {
+    const v = JSON.parse(localStorage.getItem(SCALE_KEY) ?? "null");
+    if (v && Number.isInteger(v.root) && v.root >= 0 && v.root < 12 && SCALES.some((sc) => sc.id === v.id)) {
+      return { root: v.root, id: v.id };
+    }
+  } catch {
+    /* no saved scale */
+  }
+  return { root: 0, id: "off" };
+};
 
 const SNAP_OPTIONS: { label: string; steps: number }[] = [
   { label: "1/4", steps: 4 },
@@ -162,6 +195,19 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [tool, setTool] = useState<Tool>("draw");
   const [snapSteps, setSnapSteps] = useState<number>(1);
+  const [scale, setScale] = useState(loadScale);
+  // Pitch classes (0 = the root) that belong to the highlighted scale; the renderer reads the ref.
+  const scaleRef = useRef<{ root: number; pcs: Set<number> } | null>(null);
+  scaleRef.current =
+    scale.id === "off" ? null : { root: scale.root, pcs: new Set(SCALES.find((sc) => sc.id === scale.id)?.steps ?? []) };
+  const changeScale = (next: { root: number; id: string }) => {
+    setScale(next);
+    try {
+      localStorage.setItem(SCALE_KEY, JSON.stringify(next));
+    } catch {
+      /* not remembered */
+    }
+  };
   const pane = usePaneFocus("roll");
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
@@ -418,6 +464,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         }
         const [cr, cg, cb] = channel?.color ?? [154, 140, 236];
         const noteFill = "#9a8cec";
+        const scaleNow = scaleRef.current;
 
         ctx.fillStyle = "#1c1c1c";
         ctx.fillRect(0, 0, cw, ch);
@@ -436,6 +483,13 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           if (y + ROW_H < GRID_TOP || y > GRID_TOP + gridH) continue;
           ctx.fillStyle = hoverPitch === pitch ? "#303030" : isBlackKey(pitch) ? "#1e1e1e" : "#242424";
           ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
+          if (scaleNow) {
+            const rel = (pitch - scaleNow.root + 120) % 12;
+            if (rel === 0) ctx.fillStyle = "rgba(154,140,236,0.24)";
+            else if (scaleNow.pcs.has(rel)) ctx.fillStyle = "rgba(154,140,236,0.10)";
+            else ctx.fillStyle = "rgba(0,0,0,0.22)";
+            ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
+          }
           ctx.fillStyle = pitch % 12 === 0 ? "#3e3e3e" : "#191919";
           ctx.fillRect(KEY_WIDTH, y + ROW_H - 1, gridW, 1);
           const g = glow.get(pitch);
@@ -578,6 +632,13 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             ctx.font = "600 9.5px Inter, system-ui, sans-serif";
             ctx.fillText(midiLabel(pitch), 6, y + ROW_H - 4);
             continue;
+          }
+          if (scaleNow) {
+            const rel = (pitch - scaleNow.root + 120) % 12;
+            if (rel === 0 || scaleNow.pcs.has(rel)) {
+              ctx.fillStyle = rel === 0 ? "#b8aef5" : "rgba(154,140,236,0.7)";
+              ctx.fillRect(KEY_WIDTH - 7, y + 3, 4, ROW_H - 7);
+            }
           }
           if (pitch % 12 === 0) {
             ctx.fillStyle = "#a8a8a8";
@@ -1760,6 +1821,33 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
               {SNAP_OPTIONS.map((opt) => (
                 <option key={opt.label} value={opt.steps}>
                   {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="tb-select" title="Highlight a scale on the grid">
+            <Music2 size={12} />
+            <select
+              value={scale.root}
+              disabled={scale.id === "off"}
+              onChange={(e) => changeScale({ ...scale, root: Number(e.target.value) })}
+              aria-label="Scale root note"
+            >
+              {NOTE_NAMES.map((n, i) => (
+                <option key={n} value={i}>
+                  {n}
+                </option>
+              ))}
+            </select>
+            <select
+              value={scale.id}
+              onChange={(e) => changeScale({ ...scale, id: e.target.value })}
+              aria-label="Scale"
+            >
+              {SCALES.map((sc) => (
+                <option key={sc.id} value={sc.id}>
+                  {sc.label}
                 </option>
               ))}
             </select>
