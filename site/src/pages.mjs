@@ -37,7 +37,7 @@ export function home({ version = VERSION }) {
   const body = `
 <section class="hero">
   <div class="wrap hero-in">
-    <a class="chip reveal" href="${href("/docs/")}">v${esc(version)} · early preview ${icons.arrow}</a>
+    <a class="chip reveal" href="${href("/docs/")}">v${esc(version)} · open source ${icons.arrow}</a>
     <h1 class="reveal">Your free, <span class="nw">open-source</span> studio for <em>beats, melodies</em> and mixes.</h1>
     <p class="lede reveal">Sketch a beat in the step sequencer, write melodies in the piano roll, arrange a song and mix it, in a fast desktop app with an open plugin format. Or try it right now in your browser.</p>
     <div class="cta-row reveal">
@@ -207,7 +207,7 @@ export function downloads() {
   <h1>Download Ghostnote</h1>
   <p class="lede">Installers for Windows, macOS and Linux are published on GitHub Releases. Ghostnote is free and open source.</p>
   <p class="release-line" id="release-line" data-repo="${REPO}">
-    <span class="chip static">v${VERSION} · early preview</span>
+    <span class="chip static">v${VERSION} · open source</span>
     <a href="${REPO_URL}/releases" rel="noopener" id="release-link">All releases ${icons.external}</a>
   </p>
 </section>
@@ -273,7 +273,7 @@ export function about() {
     </ul>
 
     <h2 id="status">Status</h2>
-    <p>Ghostnote is at <strong>v${VERSION}, an early preview</strong>. The core workflow works, but expect rough edges and breaking changes to project files and APIs. A project is a single <code>.gnote</code> file with version control built in: versions, history and branches. Merging branches is not supported yet. See <a href="${href("/docs/project-files/")}">Project files</a> for the details.</p>
+    <p>Ghostnote is at <strong>v${VERSION}</strong>. The core workflow works end to end. The installers are not code-signed yet, so Windows and macOS warn the first time you open them. A project is a single <code>.gnote</code> file with version control built in: versions, history and branches. Merging branches is not supported yet. See <a href="${href("/docs/project-files/")}">Project files</a> for the details.</p>
 
     <h2 id="built-with">Built with</h2>
     <div class="table-wrap"><table>
@@ -414,8 +414,8 @@ export function terms() {
     <p>Ghostnote is licensed under <a href="${REPO_URL}/blob/main/LICENSE-MIT" rel="noopener">MIT</a> or <a href="${REPO_URL}/blob/main/LICENSE-APACHE" rel="noopener">Apache-2.0</a>, at your option. Those licenses, not these terms, decide what you may do with the source code and the builds. Nothing here takes away a right the license gives you.</p>
     <p>This site's text and the project documentation are part of the same repository and carry the same license unless a file says otherwise.</p>
 
-    <h2 id="preview">3. Early preview, no warranty</h2>
-    <p>Ghostnote is at <strong>v${VERSION}, an early preview</strong>. Expect bugs and breaking changes, including changes to the project file format. The software and this website are provided <strong>"as is", without warranty of any kind</strong>, as set out in the license. <strong>Keep backups of your music.</strong> Version history lives inside the project file, so it is not a backup: if the file is lost, so is its history. You are responsible for your own copies.</p>
+    <h2 id="preview">3. No warranty</h2>
+    <p>Ghostnote is at <strong>v${VERSION}</strong> and is young software, so expect bugs. The software and this website are provided <strong>"as is", without warranty of any kind</strong>, as set out in the license. <strong>Keep backups of your music.</strong> Version history lives inside the project file, so it is not a backup: if the file is lost, so is its history. You are responsible for your own copies.</p>
 
     <h2 id="liability">4. Limitation of liability</h2>
     <p>To the fullest extent the law allows, the authors and contributors are not liable for any loss or damage arising from the use of, or the inability to use, Ghostnote or this site. That includes lost or corrupted projects, loud or unexpected audio, hardware or hearing damage from playback levels, and problems caused by third-party plugins. Some places do not allow these limits, and then they apply only as far as the law permits.</p>

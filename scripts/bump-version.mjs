@@ -8,7 +8,8 @@
 //                                                      (and equals the given version)
 //
 // Files kept in sync: Cargo.toml ([workspace.package]), Cargo.lock (workspace crates),
-// ui/package.json, ui/package-lock.json and crates/tauri-app/tauri.conf.json.
+// ui/package.json, ui/package-lock.json, crates/tauri-app/tauri.conf.json,
+// site/package.json, site/package-lock.json and the version badge in README.md.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -18,6 +19,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const file = (...p) => path.join(root, ...p);
 const read = (...p) => fs.readFileSync(file(...p), "utf8");
 const write = (p, s) => fs.writeFileSync(file(...p), s);
+
+/** The shields.io badge at the top of the README; a dash inside a version is written as two. */
+const BADGE = /img\.shields\.io\/badge\/version-(.+?)-9b78fc/;
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 
@@ -37,6 +41,9 @@ function readVersions() {
   const pkg = JSON.parse(read("ui", "package.json")).version;
   const lock = JSON.parse(read("ui", "package-lock.json"));
   const tauri = JSON.parse(read("crates", "tauri-app", "tauri.conf.json")).version;
+  const site = JSON.parse(read("site", "package.json")).version;
+  const siteLock = JSON.parse(read("site", "package-lock.json"));
+  const badge = BADGE.exec(read("README.md"))?.[1]?.replace(/--/g, "-");
   const cargoLock = read("Cargo.lock");
   const crates = Object.fromEntries(
     workspaceCrateNames().map((n) => [
@@ -50,6 +57,10 @@ function readVersions() {
     "ui/package-lock.json": lock.version,
     "ui/package-lock.json (root package)": lock.packages?.[""]?.version,
     "crates/tauri-app/tauri.conf.json": tauri,
+    "site/package.json": site,
+    "site/package-lock.json": siteLock.version,
+    "site/package-lock.json (root package)": siteLock.packages?.[""]?.version,
+    "README.md (version badge)": badge,
     ...Object.fromEntries(Object.entries(crates).map(([n, v]) => [`Cargo.lock (${n})`, v])),
   };
 }
@@ -105,6 +116,22 @@ function apply(version) {
   const tauri = JSON.parse(read("crates", "tauri-app", "tauri.conf.json"));
   tauri.version = version;
   write(["crates", "tauri-app", "tauri.conf.json"], JSON.stringify(tauri, null, 2) + "\n");
+
+  const site = JSON.parse(read("site", "package.json"));
+  site.version = version;
+  write(["site", "package.json"], JSON.stringify(site, null, 2) + "\n");
+
+  const sl = JSON.parse(read("site", "package-lock.json"));
+  sl.version = version;
+  if (sl.packages?.[""]) sl.packages[""].version = version;
+  write(["site", "package-lock.json"], JSON.stringify(sl, null, 2) + "\n");
+
+  write(["README.md"], replaceOnce(
+    read("README.md"),
+    /(img\.shields\.io\/badge\/version-).+?(-9b78fc)/,
+    `$1${version.replace(/-/g, "--")}$2`,
+    "README.md"
+  ));
 }
 
 const [arg, extra] = process.argv.slice(2);

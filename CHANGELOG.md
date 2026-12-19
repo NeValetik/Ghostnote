@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.0.0]
+
+The first stable release.
+
 ### Added
 
 - Plugins > Plugin folders… chooses where plugins are searched. Add the folder your VST2 and VST3 plugins live in (subfolders are searched too) and see how many plugins each folder holds; plugins are found straight away. The command-line tool and the MCP server search the same folders. The Plugins menu also holds Get free plugins, Rescan plugins and Project plugins.
@@ -23,6 +27,14 @@
 
 - The close button of a window sits at the right end of its header.
 - Opening a piano roll or the playlist brings its window back if it was closed.
+- Replace with lists only instruments, not effects.
+- Numbers beside effect knobs keep a fixed width, so the layout no longer shifts when a value goes from 9 to 10.
+
+### Fixed
+
+- A plugin with no window of its own (Kars, for one) opens a window of its parameters instead of doing nothing.
+- A project that uses the built-in sampler was reported as needing a missing plugin, `org.depeche.sampler`.
+- In the Export dialog the Cancel button no longer slides out of the dialog next to a long hint.
 
 ## [0.0.3]
 
