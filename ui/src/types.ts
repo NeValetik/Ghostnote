@@ -251,4 +251,19 @@ export interface RescanResult {
   message: string;
 }
 
+/** One folder searched for plugins. */
+export interface PluginFolder {
+  path: string;
+  /** Searched automatically (Ghostnote's own plugins folder, the system folders); not editable. */
+  builtin: boolean;
+  exists: boolean;
+  /** VST2/VST3 plugins found in it. */
+  found: number;
+}
+
+export interface PluginFolders {
+  folders: PluginFolder[];
+  scan: RescanResult;
+}
+
 export type WorkspaceView = "studio" | "rack" | "roll";

@@ -102,6 +102,7 @@ interface TopMenuBarProps {
   songMode: boolean;
   onSetSongMode: (song: boolean) => void;
   onRescanPlugins: () => void;
+  onPluginFolders?: () => void;
   onSetView: (view: WorkspaceView) => void;
   /** Which editor fills the main pane: the arrangement or the piano roll. */
   editorMode: "playlist" | "roll" | null;
@@ -115,7 +116,7 @@ interface TopMenuBarProps {
   onToggleQwerty: () => void;
 }
 
-type OpenMenu = "file" | "edit" | "add" | "view" | "help" | null;
+type OpenMenu = "file" | "edit" | "add" | "plugins" | "view" | "help" | null;
 
 const SCOPE_W = 120;
 const SCOPE_H = 28;
@@ -164,6 +165,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   songMode,
   onSetSongMode,
   onRescanPlugins,
+  onPluginFolders,
   onSetView,
   editorMode,
   onSetEditorMode,
@@ -295,6 +297,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
     ["file", "File"],
     ["edit", "Edit"],
     ["add", "Add"],
+    ["plugins", "Plugins"],
     ["view", "View"],
     ["help", "Help"],
   ];
@@ -401,6 +404,25 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             <div className="menu-sep" />
             {onGetPlugins && <button onClick={run(onGetPlugins)}>Get free plugins…</button>}
             <button onClick={run(onRescanPlugins)}>Rescan plugins</button>
+          </>
+        );
+      case "plugins":
+        return (
+          <>
+            {onGetPlugins && <button onClick={run(onGetPlugins)}>Get free plugins…</button>}
+            {onPluginFolders && (
+              <button onClick={run(onPluginFolders)}>
+                <span>Plugin folders…</span>
+                <span className="menu-meta">where plugins are searched</span>
+              </button>
+            )}
+            <button onClick={run(onRescanPlugins)}>Rescan plugins</button>
+            {onCheckProjectPlugins && (
+              <>
+                <div className="menu-sep" />
+                <button onClick={run(onCheckProjectPlugins)}>Project plugins…</button>
+              </>
+            )}
           </>
         );
       case "view":

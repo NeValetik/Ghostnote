@@ -6080,3 +6080,27 @@ textarea:focus-visible {
   white-space: pre;
 }
 
+/* Plugin folders dialog (see PluginFoldersDialog.tsx). */
+.pf-heading {
+  margin: 14px 0 0;
+  color: var(--text-sub);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.pf-heading + .plugreq-list {
+  margin-top: 6px;
+}
+.pf-list {
+  max-height: 150px;
+}
+.pf-builtin .plugreq-name,
+.pf-builtin .plugreq-meta {
+  color: var(--text-dim);
+}
+.pf-path {
+  font-family: var(--mono);
+  font-size: 11px;
+  user-select: text;
+}

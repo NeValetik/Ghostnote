@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use dspf_host::PluginInstance;
 
 pub mod editor;
+pub mod folders;
 pub mod vst2;
 pub mod vst3;
 
@@ -192,11 +193,11 @@ pub fn plugin_id(f: &VstFile) -> String {
     format!("ext.{}.{}", f.format.as_str(), f.name.to_lowercase().replace(' ', "-"))
 }
 
-/// VSTs in the app's own `plugins/vst3` and `plugins/vst2` folders first (the default synths
-/// live there), then the system plugin folders. The first file with a given id wins.
-pub fn scan_all(plugins_dir: &Path) -> Vec<VstFile> {
-    let mut vst3_dirs = vec![plugins_dir.join("vst3")];
-    let mut vst2_dirs = vec![plugins_dir.join("vst2")];
+/// Folders searched by default: the app's own `plugins/vst3` and `plugins/vst2`, then the
+/// system plugin folders. Returned as (VST3 folders, VST2 folders).
+fn system_dirs() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut vst3_dirs: Vec<PathBuf> = Vec::new();
+    let mut vst2_dirs: Vec<PathBuf> = Vec::new();
 
     #[cfg(target_os = "windows")]
     {
@@ -217,6 +218,45 @@ pub fn scan_all(plugins_dir: &Path) -> Vec<VstFile> {
         vst2_dirs.push(PathBuf::from("/usr/lib/vst"));
         vst2_dirs.push(PathBuf::from("/usr/lib/lxvst"));
     }
+    (vst3_dirs, vst2_dirs)
+}
+
+/// Every folder searched without the user asking, for showing them in a settings window.
+pub fn default_dirs(plugins_dir: &Path) -> Vec<PathBuf> {
+    let (v3, v2) = system_dirs();
+    let mut out = vec![plugins_dir.join("vst3"), plugins_dir.join("vst2")];
+    for d in v3.into_iter().chain(v2) {
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// Plugins in one folder (and its subfolders), VST3 and VST2 alike.
+pub fn scan_dir(dir: &Path) -> Vec<VstFile> {
+    let mut files = Vec::new();
+    scan_vst3(dir, &mut files);
+    scan_vst2(dir, &mut files);
+    files
+}
+
+/// VSTs in the app's own `plugins/vst3` and `plugins/vst2` folders first (the default synths
+/// live there), then the folders the user added (see [`folders`]), then the system plugin
+/// folders. The first file with a given id wins.
+pub fn scan_all(plugins_dir: &Path) -> Vec<VstFile> {
+    scan_all_in(plugins_dir, &folders::saved_dirs())
+}
+
+/// Like [`scan_all`], with the user's extra folders given instead of read from settings.
+pub fn scan_all_in(plugins_dir: &Path, extra: &[PathBuf]) -> Vec<VstFile> {
+    let (system3, system2) = system_dirs();
+    let mut vst3_dirs = vec![plugins_dir.join("vst3")];
+    let mut vst2_dirs = vec![plugins_dir.join("vst2")];
+    vst3_dirs.extend(extra.iter().cloned());
+    vst2_dirs.extend(extra.iter().cloned());
+    vst3_dirs.extend(system3);
+    vst2_dirs.extend(system2);
 
     let mut files = Vec::new();
     for dir in &vst3_dirs {

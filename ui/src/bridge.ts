@@ -6,6 +6,8 @@ import { SOFT_CLIP_ID } from "./softClip";
 const MOCK_DEVICE = "Browser Preview (WebAudio)";
 import { automatedValue } from "./automation";
 import type {
+  PluginFolder,
+  PluginFolders,
   ArrangementClip,
   AutomationClip,
   AudioOutputs,
@@ -737,6 +739,13 @@ const MOCK_PLUGINS: PluginDescriptor[] = [
 ];
 
 /** Mirrors the default synths from `npm run fetch-plugins`. */
+/** Folders added in the browser preview, which has no filesystem to search. */
+const mockExtraFolders: string[] = [];
+const mockPluginFolders = (): PluginFolder[] => [
+  { path: "C:\\Program Files\\Common Files\\VST3", builtin: true, exists: true, found: 3 },
+  ...mockExtraFolders.map((path) => ({ path, builtin: false, exists: true, found: 0 })),
+];
+
 const MOCK_DISCOVERED_VST: PluginDescriptor[] = [
   {
     id: "ext.vst3.dexed",
@@ -2307,6 +2316,27 @@ export const dawBridge = {
       discovered_vst: MOCK_DISCOVERED_VST,
       message: "Browser preview: 5 Built-in · 1 DSPF · 3 VST2/VST3 sample entries",
     };
+  },
+
+  async pluginFolders(): Promise<PluginFolder[]> {
+    if (isTauri) return invoke<PluginFolder[]>("plugin_folders");
+    return mockPluginFolders();
+  },
+
+  /** Asks for a folder and searches it too. `null` when the picker was cancelled. */
+  async addPluginFolder(): Promise<PluginFolders | null> {
+    if (isTauri) return invoke<PluginFolders | null>("add_plugin_folder_dialog");
+    const path = window.prompt("Folder with VST2 / VST3 plugins (browser preview)");
+    if (!path?.trim()) return null;
+    mockExtraFolders.push(path.trim());
+    return { folders: mockPluginFolders(), scan: await dawBridge.rescanPlugins() };
+  },
+
+  async removePluginFolder(path: string): Promise<PluginFolders> {
+    if (isTauri) return invoke<PluginFolders>("remove_plugin_folder", { path });
+    const i = mockExtraFolders.indexOf(path);
+    if (i >= 0) mockExtraFolders.splice(i, 1);
+    return { folders: mockPluginFolders(), scan: await dawBridge.rescanPlugins() };
   },
 
   async addSampleFolderDialog(): Promise<BrowserNode[]> {

@@ -14,6 +14,7 @@ import { DockWorkspace } from "./components/DockWorkspace";
 import { SourceControlView } from "./components/SourceControlView";
 import { MetersView } from "./components/MetersView";
 import { MissingPluginsDialog } from "./components/MissingPluginsDialog";
+import { PluginFoldersDialog } from "./components/PluginFoldersDialog";
 import { vcsApi, type OpenedProject, type PluginNeed } from "./vcs/vcsApi";
 import { vcsActions, useVcs } from "./vcs/vcsStore";
 import { SaveVersionDialog } from "./components/SaveVersionDialog";
@@ -407,6 +408,8 @@ export const App: React.FC = () => {
     }, reportError);
   // The "Get free plugins" window: every plugin Ghostnote can download.
   const [pluginCatalog, setPluginCatalog] = useState<PluginNeed[] | null>(null);
+  // The "Plugin folders" window: where plugins are searched for.
+  const [showPluginFolders, setShowPluginFolders] = useState(false);
   const openPluginCatalog = () => void vcsApi.pluginCatalog().then(setPluginCatalog, reportError);
   const handlePluginsInstalled = async () => {
     const res = await dawBridge.rescanPlugins();
@@ -999,6 +1002,12 @@ export const App: React.FC = () => {
     window.setTimeout(() => void dawBridge.previewNoteOff(channelId, 60), 220);
   };
 
+  const handlePluginFoldersScanned = (res: import("./types").RescanResult) => {
+    setPlugins(res.plugins);
+    setDiscoveredVst(res.discovered_vst);
+    setHintText(res.message);
+  };
+
   const handleRescanPlugins = () => {
     void dawBridge.rescanPlugins().then((res) => {
       setPlugins(res.plugins);
@@ -1203,6 +1212,9 @@ export const App: React.FC = () => {
       {pluginNeeds && (
         <MissingPluginsDialog needs={pluginNeeds} onInstalled={handlePluginsInstalled} onClose={() => setPluginNeeds(null)} />
       )}
+      {showPluginFolders && (
+        <PluginFoldersDialog onScanned={handlePluginFoldersScanned} onClose={() => setShowPluginFolders(false)} />
+      )}
       {pluginCatalog && (
         <MissingPluginsDialog
           catalog
@@ -1285,6 +1297,7 @@ export const App: React.FC = () => {
         onImportProjectFolder={isTauri ? handleImportProjectFolder : undefined}
         onCheckProjectPlugins={isTauri ? () => checkProjectPlugins(true) : undefined}
         onRescanPlugins={handleRescanPlugins}
+        onPluginFolders={() => setShowPluginFolders(true)}
         onSetView={(next) => {
           setView(next);
         }}

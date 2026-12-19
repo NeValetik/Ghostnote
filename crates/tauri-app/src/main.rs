@@ -2544,6 +2544,11 @@ fn load_starter_project(state: State<AppState>) -> Result<Project, String> {
 #[tauri::command]
 fn rescan_plugins(state: State<AppState>) -> Result<RescanResultDto, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    Ok(rescan(&mut daw))
+}
+
+/// Looks for plugins again: DSPF plugins in the plugins folder, VST2/VST3 in every folder searched.
+fn rescan(daw: &mut DawState) -> RescanResultDto {
     let dir = daw.plugins_dir.clone();
     let results = daw.registry.scan_directory(&dir);
     let ok_count = results.iter().filter(|r| r.is_ok()).count();
@@ -2559,11 +2564,83 @@ fn rescan_plugins(state: State<AppState>) -> Result<RescanResultDto, String> {
         format!("Scanned: {ok_count} DSPF loaded · {vst_count} VST2/VST3 discovered")
     };
 
-    Ok(RescanResultDto {
+    RescanResultDto {
         plugins,
         discovered_vst,
         message,
-    })
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PluginFolderDto {
+    pub path: String,
+    /// Folders Ghostnote always searches (its own plugins folder and the system ones); not editable.
+    pub builtin: bool,
+    pub exists: bool,
+    /// How many VST2/VST3 plugins were found in it.
+    pub found: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PluginFoldersDto {
+    pub folders: Vec<PluginFolderDto>,
+    pub scan: RescanResultDto,
+}
+
+fn plugin_folder_list(plugins_dir: &Path) -> Vec<PluginFolderDto> {
+    let row = |p: &PathBuf, builtin: bool| PluginFolderDto {
+        path: p.to_string_lossy().into_owned(),
+        builtin,
+        exists: p.is_dir(),
+        found: if p.is_dir() { vst_host::scan_dir(p).len() } else { 0 },
+    };
+    let mut out: Vec<PluginFolderDto> = vst_host::default_dirs(plugins_dir).iter().map(|p| row(p, true)).collect();
+    out.extend(vst_host::folders::saved_dirs().iter().map(|p| row(p, false)));
+    out
+}
+
+/// The folders searched for plugins, with how many plugins each holds.
+#[tauri::command]
+fn plugin_folders(state: State<AppState>) -> Result<Vec<PluginFolderDto>, String> {
+    let dir = state.daw.lock().map_err(|e| e.to_string())?.plugins_dir.clone();
+    Ok(plugin_folder_list(&dir))
+}
+
+/// Saves the new list of extra folders and searches again.
+fn apply_plugin_folders(state: &State<AppState>, dirs: Vec<PathBuf>) -> Result<PluginFoldersDto, String> {
+    vst_host::folders::save_dirs(&dirs).map_err(|e| format!("Could not save the plugin folders: {e}"))?;
+    let (scan, plugins_dir) = {
+        let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+        (rescan(&mut daw), daw.plugins_dir.clone())
+    };
+    // Counting what each folder holds takes a moment, so the app is not locked meanwhile.
+    Ok(PluginFoldersDto { folders: plugin_folder_list(&plugins_dir), scan })
+}
+
+/// Asks for a folder, adds it to the ones searched for plugins and searches again.
+/// `None` when the picker was cancelled.
+#[tauri::command]
+fn add_plugin_folder_dialog(state: State<AppState>) -> Result<Option<PluginFoldersDto>, String> {
+    let Some(folder) = rfd::FileDialog::new().set_title("Add a folder with VST2 / VST3 plugins").pick_folder() else {
+        return Ok(None);
+    };
+    let mut dirs = vst_host::folders::saved_dirs();
+    let known = {
+        let dir = state.daw.lock().map_err(|e| e.to_string())?.plugins_dir.clone();
+        vst_host::default_dirs(&dir)
+    };
+    if !dirs.contains(&folder) && !known.contains(&folder) {
+        dirs.push(folder);
+    }
+    apply_plugin_folders(&state, dirs).map(Some)
+}
+
+/// Stops searching a folder the user added, and searches again.
+#[tauri::command]
+fn remove_plugin_folder(state: State<AppState>, path: String) -> Result<PluginFoldersDto, String> {
+    let target = PathBuf::from(path);
+    let dirs: Vec<PathBuf> = vst_host::folders::saved_dirs().into_iter().filter(|d| *d != target).collect();
+    apply_plugin_folders(&state, dirs)
 }
 
 #[tauri::command]
@@ -3025,6 +3102,9 @@ fn main() {
             new_project,
             load_starter_project,
             rescan_plugins,
+            plugin_folders,
+            add_plugin_folder_dialog,
+            remove_plugin_folder,
             list_plugins,
             add_sample_folder_dialog,
             read_audio_file_base64,
