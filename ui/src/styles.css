@@ -3309,6 +3309,17 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
   margin-top: 16px;
 }
 
+/* A long hint wraps instead of pushing the button out of the dialog. */
+.modal-foot > .item-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.modal-foot > button {
+  flex-shrink: 0;
+}
+
 .btn-primary,
 .btn-secondary {
   display: inline-flex;
