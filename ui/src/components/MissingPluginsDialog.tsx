@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Copy, Download, Package, X } from "lucide-react";
+import { ExternalLink } from "./AboutDialog";
 import { vcsApi, type PluginInstallResult, type PluginNeed, type PluginProgress } from "../vcs/vcsApi";
 
 interface Props {
@@ -150,6 +151,11 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, catalog = false, 
                       </span>
                     )}
                     {note && <div className={`plugreq-note ${r && !r.ok ? "bad" : ""}`}>{note}</div>}
+                    {n.status !== "manual" && n.link && (
+                      <div className="plugreq-source">
+                        <ExternalLink href={n.link} label="Source" />
+                      </div>
+                    )}
                     {n.status === "manual" && n.link && (
                       <div className="plugreq-link">
                         <code>{n.link}</code>

@@ -178,3 +178,47 @@
   background: var(--bg-2);
   color: var(--text-hi);
 }
+
+.about-oss ul {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.about-oss li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.about-oss-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.about-oss-main a {
+  color: #a99df0;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.about-oss-main a:hover {
+  color: #c3b9ff;
+  text-decoration: underline;
+}
+
+.about-oss-kind {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.about-oss-license {
+  flex: none;
+  color: var(--text-sub);
+  font-size: 11px;
+  white-space: nowrap;
+}

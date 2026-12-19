@@ -4,18 +4,36 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "../bridge";
 import changelog from "../../../CHANGELOG.md?raw";
 import pkg from "../../package.json?raw";
+import registryJson from "../../../plugins/default-plugins.json?raw";
 import "./AboutDialog.css";
 
 const VERSION: string = (JSON.parse(pkg) as { version: string }).version;
 const SEEN_KEY = "ghostnote.seenVersion";
 const OPEN_EVENT = "ghostnote:about";
 
-type Tab = "about" | "news";
+type Tab = "about" | "news" | "plugins";
+
+interface RegistryEntry {
+  name: string;
+  kind: string;
+  license: string;
+  source: string;
+}
+
+/** The free plugins Ghostnote can download: one row per plugin, whatever platforms it ships for. */
+const OPEN_SOURCE_PLUGINS: RegistryEntry[] = (() => {
+  const seen = new Set<string>();
+  return (JSON.parse(registryJson) as { plugins: RegistryEntry[] }).plugins.filter((p) => {
+    if (seen.has(p.name)) return false;
+    seen.add(p.name);
+    return true;
+  });
+})();
 
 const LINKS = ["https://timurcravtov.github.io/Ghostnote/", "https://github.com/TimurCravtov/Ghostnote"];
 const SPONSOR = "https://github.com/sponsors/TimurCravtov";
 
-const ExternalLink: React.FC<{ href: string; label?: React.ReactNode }> = ({ href, label }) => {
+export const ExternalLink: React.FC<{ href: string; label?: React.ReactNode }> = ({ href, label }) => {
   const [copied, setCopied] = useState(false);
   const open = (e: React.MouseEvent) => {
     // The desktop webview doesn't open links itself. If the app can't either, leave it on the clipboard.
@@ -132,6 +150,9 @@ export const AboutDialog: React.FC = () => {
               <button className={`about-tab ${tab === "news" ? "active" : ""}`} onClick={() => setTab("news")}>
                 What's new
               </button>
+              <button className={`about-tab ${tab === "plugins" ? "active" : ""}`} onClick={() => setTab("plugins")}>
+                Open source
+              </button>
             </div>
             <div className="about-body">
               {tab === "about" ? (
@@ -156,6 +177,24 @@ export const AboutDialog: React.FC = () => {
                       }
                     />
                   </p>
+                </div>
+              ) : tab === "plugins" ? (
+                <div className="about-oss">
+                  <p className="about-text">
+                    Ghostnote can download these free plugins from <strong>Get free plugins</strong>. They are made by
+                    other people and keep their own licenses; Ghostnote only downloads and loads them.
+                  </p>
+                  <ul>
+                    {OPEN_SOURCE_PLUGINS.map((p) => (
+                      <li key={p.name}>
+                        <div className="about-oss-main">
+                          <ExternalLink href={p.source} label={p.name} />
+                          <span className="about-oss-kind">{p.kind}</span>
+                        </div>
+                        <span className="about-oss-license">{p.license}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               ) : (
                 renderChangelog(changelog)

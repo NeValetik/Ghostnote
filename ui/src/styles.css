@@ -6000,3 +6000,19 @@ textarea:focus-visible {
   gap: 12px 6px;
   justify-items: center;
 }
+
+.plugreq-source {
+  grid-column: 1 / -1;
+  font-size: 11px;
+}
+
+.plugreq-source a {
+  color: #a99df0;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.plugreq-source a:hover {
+  color: #c3b9ff;
+  text-decoration: underline;
+}
