@@ -2,11 +2,13 @@ name: Release
 
 # Builds the desktop installers and publishes a GitHub release.
 #
-# Starts when a v* tag is pushed (git tag v0.1.0 && git push origin v0.1.0), or from
+# Starts by itself when a v* tag is pushed (git tag v1.0.0 && git push origin v1.0.0), or from
 # tag-release.yml after a release PR is merged, or by hand from the Actions tab: give a tag
 # and, if it does not exist yet, the current commit of main is tagged with it.
-# The release is created as a draft, every installer is attached, and it is published only
-# once all builds succeeded. The installers are not code-signed yet, so Windows SmartScreen
+# The release is created as a draft with the banner, the version's section of CHANGELOG.md and
+# GitHub's list of what changed (scripts/release-notes.mjs), every installer is attached, and
+# it is published only once all builds succeeded. The files at the tagged commit must already
+# say the version (scripts/bump-version.mjs), or the run stops before building anything. The installers are not code-signed yet, so Windows SmartScreen
 # and macOS Gatekeeper will warn on first launch.
 
 on:
@@ -74,9 +76,15 @@ jobs:
           if [ -n "$existing" ]; then
             echo "Release for ${TAG} already exists (id ${existing}), reusing it."
           else
+            # The banner, this version's changelog and then GitHub's list of merged work.
+            node scripts/release-notes.mjs "$TAG" > "$RUNNER_TEMP/notes.md"
+            if generated="$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+                -f tag_name="$TAG" --jq .body 2>/dev/null)" && [ -n "$generated" ]; then
+              printf '\n%s\n' "$generated" >> "$RUNNER_TEMP/notes.md"
+            fi
             gh api "repos/${GITHUB_REPOSITORY}/releases" \
-              -f tag_name="$TAG" -f name="Ghostnote ${TAG}" \
-              -F draft=true -F prerelease="$PRERELEASE" -F generate_release_notes=true >/dev/null
+              -f tag_name="$TAG" -f name="Ghostnote ${TAG}" -F body=@"$RUNNER_TEMP/notes.md" \
+              -F draft=true -F prerelease="$PRERELEASE" >/dev/null
           fi
 
   build:
