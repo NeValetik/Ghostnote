@@ -98,10 +98,12 @@ export const App: React.FC = () => {
   const [automationEditId, setAutomationEditId] = useState<number | null>(null);
   const [songMode, setSongMode] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
+  const [showEditor, setShowEditor] = useState(true);
   // The main pane's tabs: the playlist, and piano rolls (VS Code-style preview / pinned).
   const editors = useEditorTabs(project?.channels ?? NO_CHANNELS, setSelectedChannelId);
   const rightPaneMode = editors.active === "playlist" ? "playlist" : "roll";
   const [showBrowser, setShowBrowser] = useState(true);
+  const [showRack, setShowRack] = useState(true);
   const [layoutResetToken, setLayoutResetToken] = useState(0);
   const [showMixer, setShowMixer] = useState(true);
   const [showDeviceRack, setShowDeviceRack] = useState(false);
@@ -1228,6 +1230,13 @@ export const App: React.FC = () => {
         songMode={songMode}
         onSetSongMode={handleSetSongMode}
         onToggleBrowser={() => setShowBrowser((v) => !v)}
+        showRack={showRack}
+        onToggleRack={() => setShowRack((v) => !v)}
+        showEditor={showEditor}
+        onToggleEditor={() => {
+          if (editorExpanded) setEditorExpanded(false);
+          setShowEditor((v) => !v);
+        }}
         onToggleMixer={() => {
           if (editorExpanded) {
             setEditorExpanded(false);
@@ -1249,9 +1258,11 @@ export const App: React.FC = () => {
         <div className="dock-host" style={{ display: view === "studio" ? "flex" : "none" }}>
           <DockWorkspace
             panels={dockPanels}
-            visible={{ browser: showBrowser, mixer: showMixer, device: showDeviceRack, git: showGit, meters: showMeters }}
+            visible={{ rack: showRack, editor: showEditor, browser: showBrowser, mixer: showMixer, device: showDeviceRack, git: showGit, meters: showMeters }}
             onVisibleChange={(id, v) => {
-              if (id === "browser") setShowBrowser(v);
+              if (id === "rack") setShowRack(v);
+              else if (id === "editor") setShowEditor(v);
+              else if (id === "browser") setShowBrowser(v);
               else if (id === "mixer") setShowMixer(v);
               else if (id === "git") setShowGit(v);
               else if (id === "meters") setShowMeters(v);

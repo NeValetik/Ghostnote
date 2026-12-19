@@ -59,6 +59,8 @@ interface TopMenuBarProps {
   isPlaying: boolean;
   view: WorkspaceView;
   showBrowser: boolean;
+  showRack: boolean;
+  showEditor: boolean;
   showMixer: boolean;
   showDeviceRack: boolean;
   showGit: boolean;
@@ -103,6 +105,8 @@ interface TopMenuBarProps {
   editorMode: "playlist" | "roll" | null;
   onSetEditorMode: (mode: "playlist" | "roll") => void;
   onToggleBrowser: () => void;
+  onToggleRack: () => void;
+  onToggleEditor: () => void;
   onToggleMixer: () => void;
   onToggleDeviceRack: () => void;
   onResetLayout: () => void;
@@ -121,6 +125,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   isPlaying,
   view,
   showBrowser,
+  showRack,
+  showEditor,
   showMixer,
   showDeviceRack,
   showGit,
@@ -159,6 +165,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   editorMode,
   onSetEditorMode,
   onToggleBrowser,
+  onToggleRack,
+  onToggleEditor,
   onToggleMixer,
   onToggleDeviceRack,
   onResetLayout,
@@ -414,6 +422,14 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             <button onClick={run(onToggleBrowser)}>
               <span>Browser</span>
               <span className={`menu-check ${showBrowser ? "on" : ""}`} />
+            </button>
+            <button onClick={run(onToggleRack)}>
+              <span>Channel rack window</span>
+              <span className={`menu-check ${showRack ? "on" : ""}`} />
+            </button>
+            <button onClick={run(onToggleEditor)}>
+              <span>Playlist / Piano roll window</span>
+              <span className={`menu-check ${showEditor ? "on" : ""}`} />
             </button>
             <button onClick={run(onToggleDeviceRack)}>
               <span>Synth controls</span>

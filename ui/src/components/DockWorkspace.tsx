@@ -17,7 +17,7 @@ import { Maximize2, Minimize2, Pin, PictureInPicture2, X } from "lucide-react";
  */
 
 export type DockPanelId = "browser" | "rack" | "editor" | "mixer" | "device" | "git" | "meters";
-export type OptionalPanelId = "browser" | "mixer" | "device" | "git" | "meters";
+export type OptionalPanelId = DockPanelId;
 
 const PANEL_TITLES: Record<DockPanelId, string> = {
   browser: "Browser",
@@ -31,8 +31,8 @@ const PANEL_TITLES: Record<DockPanelId, string> = {
 
 const CLOSABLE: Record<DockPanelId, boolean> = {
   browser: true,
-  rack: false,
-  editor: false,
+  rack: true,
+  editor: true,
   mixer: true,
   device: true,
   git: true,
@@ -48,24 +48,14 @@ const PanelBody: React.FC<IDockviewPanelProps> = ({ api }) => {
   return <div className="dock-panel-body">{nodes[api.id as DockPanelId]}</div>;
 };
 
-const PanelTab: React.FC<IDockviewPanelHeaderProps> = ({ api, params }) => (
+const PanelTab: React.FC<IDockviewPanelHeaderProps> = ({ api }) => (
   <div className="dock-tab">
     <span className="dock-tab-title">{api.title}</span>
-    {(params as { closable?: boolean } | undefined)?.closable && (
-      <button
-        className="dock-tab-close"
-        title="Close window"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => api.close()}
-      >
-        <X size={11} />
-      </button>
-    )}
   </div>
 );
 
-/** Per-window buttons: float / dock, maximize / restore. */
-const HeaderActions: React.FC<IDockviewHeaderActionsProps> = ({ group, containerApi }) => {
+/** Per-window buttons at the right end of the header: float / dock, maximize / restore, close. */
+const HeaderActions: React.FC<IDockviewHeaderActionsProps> = ({ group, containerApi, activePanel }) => {
   const [, bump] = useState(0);
   useEffect(() => {
     const subs = [
@@ -111,6 +101,12 @@ const HeaderActions: React.FC<IDockviewHeaderActionsProps> = ({ group, container
       >
         {maximized ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
       </button>
+      {/* Closability comes from the table, not saved layout params, so old layouts can't hide it. */}
+      {activePanel && CLOSABLE[activePanel.id as DockPanelId] && (
+        <button className="dock-action dock-action-close" title="Close window" onClick={() => activePanel.api.close()}>
+          <X size={12} />
+        </button>
+      )}
     </div>
   );
 };
@@ -155,6 +151,7 @@ function buildDefaultLayout(api: DockviewApi, visible: Record<OptionalPanelId, b
   api.clear();
   const rack = addPanel(api, "rack");
   addPanel(api, "editor", { referencePanel: rack, direction: "right" });
+  // (rack and editor are always part of the default layout)
   const mixer = visible.mixer ? addPanel(api, "mixer", { direction: "below" }) : null;
   const browser = visible.browser ? addPanel(api, "browser", { direction: "left" }) : null;
   if (visible.device) addPanel(api, "device", { direction: "below" });
@@ -200,7 +197,8 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
       const saved = localStorage.getItem(LAYOUT_KEY);
       if (saved) {
         api.fromJSON(JSON.parse(saved));
-        restored = !!api.getPanel("rack") && !!api.getPanel("editor");
+        // Windows the user closed are simply absent; they come back from the View menu.
+        restored = api.panels.length > 0;
       }
     } catch {
       restored = false;
@@ -219,9 +217,8 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
       }, 300);
     });
     api.onDidRemovePanel((p) => {
-      if (p.id === "browser" || p.id === "mixer" || p.id === "device" || p.id === "git" || p.id === "meters") {
-        latest.current.onVisibleChange(p.id, false);
-      }
+      latest.current.onVisibleChange(p.id as OptionalPanelId, false);
+      if (p.id === "editor") latest.current.onEditorExpandedChange(false);
     });
     api.onDidMaximizedGroupChange((ev) => {
       if (ev.group.panels.some((p) => p.id === "editor")) {
@@ -235,11 +232,17 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
   useEffect(() => {
     const api = apiRef.current;
     if (!ready || !api) return;
-    (["browser", "mixer", "device", "git", "meters"] as const).forEach((id) => {
+    (["rack", "editor", "browser", "mixer", "device", "git", "meters"] as const).forEach((id) => {
       const existing = api.getPanel(id);
       if (visible[id] && !existing) {
         const anchor = api.getPanel("rack") ?? api.getPanel("editor");
-        if (id === "browser") addPanel(api, id, { direction: "left" });
+        if (id === "rack") {
+          const editor = api.getPanel("editor");
+          addPanel(api, id, editor ? { referencePanel: editor, direction: "left" } : { direction: "left" }).api.setActive();
+        } else if (id === "editor") {
+          const rack = api.getPanel("rack");
+          addPanel(api, id, rack ? { referencePanel: rack, direction: "right" } : { direction: "right" }).api.setActive();
+        } else if (id === "browser") addPanel(api, id, { direction: "left" });
         else if (id === "git") addGitPanel(api).api.setActive();
         else if (id === "meters") addMetersPanel(api).api.setActive();
         else addPanel(api, id, anchor ? { referencePanel: anchor, direction: "below" } : { direction: "below" });
@@ -247,7 +250,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
         api.removePanel(existing);
       }
     });
-  }, [ready, visible.browser, visible.mixer, visible.device, visible.git, visible.meters]);
+  }, [ready, visible.rack, visible.editor, visible.browser, visible.mixer, visible.device, visible.git, visible.meters]);
 
   // Maximize / restore the editor from its own expand button or Esc.
   useEffect(() => {
@@ -269,8 +272,8 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
       /* storage unavailable */
     }
     const v = latest.current.visible;
-    buildDefaultLayout(api, { browser: true, mixer: true, device: v.device, git: v.git, meters: v.meters });
-    (["browser", "mixer"] as const).forEach((id) => latest.current.onVisibleChange(id, true));
+    buildDefaultLayout(api, { ...v, rack: true, editor: true, browser: true, mixer: true });
+    (["rack", "editor", "browser", "mixer"] as const).forEach((id) => latest.current.onVisibleChange(id, true));
   }, [ready, resetToken]);
 
   return (

@@ -4083,25 +4083,6 @@ body.dnd-kind-pattern [data-drop~="pattern"] {
   white-space: nowrap;
 }
 
-.dock-tab-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-dim);
-  cursor: default;
-}
-
-.dock-tab-close:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--text-hi);
-}
-
 .dock-actions {
   display: flex;
   align-items: center;
