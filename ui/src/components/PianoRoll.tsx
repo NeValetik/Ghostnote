@@ -187,6 +187,12 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const track = channel ? pattern.tracks.find((t) => t.channel_id === channel.id) : undefined;
   const notes = track?.notes ?? [];
   notesRef.current = notes;
+  // Notes of the pattern's other channels, drawn as muted gray "ghosts" under the editable ones.
+  // Display only: they never enter notesRef, so they can't be selected, hit-tested or edited.
+  const ghostNotesRef = useRef<PianoNote[]>([]);
+  ghostNotesRef.current = pattern.tracks
+    .filter((t) => t.channel_id !== channel?.id)
+    .flatMap((t) => t.notes);
   if (nextNoteId > localIdRef.current) {
     localIdRef.current = nextNoteId;
   }
@@ -194,6 +200,19 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   // Selection is per channel.
   useEffect(() => {
     setSelected(new Set());
+    // Bring the notes into view: this channel's own, else the pattern's other channels' (ghosts).
+    const src = notesRef.current.length > 0 ? notesRef.current : ghostNotesRef.current;
+    if (src.length === 0) return;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const n of src) {
+      lo = Math.min(lo, n.pitch);
+      hi = Math.max(hi, n.pitch);
+    }
+    const gridH = Math.max(80, (canvasRef.current?.clientHeight ?? 320) - GRID_TOP - VEL_LANE_H);
+    const mid = (lo + hi) / 2;
+    viewRef.current.scrollY = (MAX_PITCH - mid) * ROW_H + ROW_H / 2 - gridH / 2;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel?.id]);
 
   const totalGridH = (MAX_PITCH - MIN_PITCH + 1) * ROW_H;
@@ -469,6 +488,25 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           ctx.fillStyle = "rgba(154,140,236,0.38)";
           ctx.fillRect(Math.round(endX), GRID_TOP, 1, gridH);
         }
+
+        // Ghost notes: other channels' notes in this pattern, muted gray, under the editable notes.
+        for (const n of ghostNotesRef.current) {
+          const x = stepToX(n.start_step, stepW) + 1;
+          const w = Math.max(6, n.duration_steps * stepW - 2);
+          const y = pitchToY(n.pitch) + 1;
+          const h = ROW_H - 2;
+          if (y + h < GRID_TOP || y > GRID_TOP + gridH || x > gridRight || x + w < KEY_WIDTH) continue;
+          ctx.globalAlpha = 0.3 + n.velocity * 0.15;
+          ctx.fillStyle = "#8c8c8c";
+          ctx.beginPath();
+          ctx.roundRect(x, y, w, h, 3);
+          ctx.fill();
+          ctx.globalAlpha = 0.5;
+          ctx.strokeStyle = "#6a6a6a";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
 
         // Notes
         const curNotes = notesRef.current;
