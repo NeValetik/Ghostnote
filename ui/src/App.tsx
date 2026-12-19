@@ -100,7 +100,8 @@ export const App: React.FC = () => {
   const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
   const [showEditor, setShowEditor] = useState(true);
   // The main pane's tabs: the playlist, and piano rolls (VS Code-style preview / pinned).
-  const editors = useEditorTabs(project?.channels ?? NO_CHANNELS, setSelectedChannelId);
+  // Opening one on purpose brings the editor window back if it was closed.
+  const editors = useEditorTabs(project?.channels ?? NO_CHANNELS, setSelectedChannelId, () => setShowEditor(true));
   const rightPaneMode = editors.active === "playlist" ? "playlist" : "roll";
   const [showBrowser, setShowBrowser] = useState(true);
   const [showRack, setShowRack] = useState(true);

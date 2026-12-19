@@ -16,7 +16,12 @@ export interface RollTab {
 
 export type ActiveEditor = "playlist" | number;
 
-export function useEditorTabs(channels: Channel[], onActivateChannel: (id: number) => void) {
+export function useEditorTabs(
+  channels: Channel[],
+  onActivateChannel: (id: number) => void,
+  /** Called when the user opens an editor on purpose, so a closed editor window can come back. */
+  onReveal?: () => void
+) {
   const [tabs, setTabs] = useState<RollTab[]>([]);
   const [active, setActive] = useState<ActiveEditor>("playlist");
   const tabsRef = useRef(tabs);
@@ -25,6 +30,8 @@ export function useEditorTabs(channels: Channel[], onActivateChannel: (id: numbe
   activeRef.current = active;
   const activateRef = useRef(onActivateChannel);
   activateRef.current = onActivateChannel;
+  const revealRef = useRef(onReveal);
+  revealRef.current = onReveal;
 
   const update = (next: RollTab[]) => {
     tabsRef.current = next;
@@ -32,7 +39,7 @@ export function useEditorTabs(channels: Channel[], onActivateChannel: (id: numbe
   };
 
   /** Opens a channel's piano roll: as a preview, or pinned. */
-  const openRoll = useCallback((channelId: number, pin = false) => {
+  const openRoll = useCallback((channelId: number, pin = false, reveal = true) => {
     const cur = tabsRef.current;
     const existing = cur.find((t) => t.channelId === channelId);
     if (existing) {
@@ -49,6 +56,7 @@ export function useEditorTabs(channels: Channel[], onActivateChannel: (id: numbe
     }
     setActive(channelId);
     activateRef.current(channelId);
+    if (reveal) revealRef.current?.();
   }, []);
 
   const pin = useCallback((channelId: number) => {
@@ -72,11 +80,15 @@ export function useEditorTabs(channels: Channel[], onActivateChannel: (id: numbe
     }
   }, []);
 
-  const showPlaylist = useCallback(() => setActive("playlist"), []);
+  const showPlaylist = useCallback(() => {
+    setActive("playlist");
+    revealRef.current?.();
+  }, []);
 
   const activate = useCallback((editor: ActiveEditor) => {
     setActive(editor);
     if (editor !== "playlist") activateRef.current(editor);
+    revealRef.current?.();
   }, []);
 
   /**
@@ -88,7 +100,7 @@ export function useEditorTabs(channels: Channel[], onActivateChannel: (id: numbe
       const a = activeRef.current;
       if (a === "playlist" || a === channelId) return;
       const tab = tabsRef.current.find((t) => t.channelId === a);
-      if (tab?.preview) openRoll(channelId);
+      if (tab?.preview) openRoll(channelId, false, false);
     },
     [openRoll]
   );
