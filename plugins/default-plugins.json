@@ -168,6 +168,42 @@
       "extract": "DPF-Plugins-v1.7/Kars.vst3",
       "license": "ISC",
       "source": "https://github.com/DISTRHO/DPF-Plugins"
+    },
+    {
+      "name": "GRM Guitar",
+      "kind": "Physically modelled guitar (every string, pick and body is simulated)",
+      "format": "vst3",
+      "platform": "win32-x64",
+      "version": "0.8.1",
+      "url": "https://github.com/innermost47/grm-guitar-vst/releases/download/v0.8.1/GRM-Guitar-windows-vst3.zip",
+      "sha256": "f2293e479dfb4d47f2bae5deb5e32be56b0839901eabb29a75bff77ef00b2130",
+      "extract": "GRM Guitar.vst3",
+      "license": "AGPL-3.0",
+      "source": "https://github.com/innermost47/grm-guitar-vst"
+    },
+    {
+      "name": "RipplerX",
+      "kind": "Physical-modelling synth (plucked strings, bars, bells)",
+      "format": "vst3",
+      "platform": "win32-x64",
+      "version": "1.5.20",
+      "url": "https://github.com/tiagolr/ripplerx/releases/download/v1.5.20/ripplerx-win-v1.5.20.zip",
+      "sha256": "92c77095c8f0881a1763307cea3aae7a1ffad23a1aae800e6f51aa056998bda3",
+      "extract": "ripplerx-win/VST3/RipplerX.vst3",
+      "license": "GPL-3.0",
+      "source": "https://github.com/tiagolr/ripplerx"
+    },
+    {
+      "name": "ScorchCrafter",
+      "kind": "Guitar amp head (Marshall-style distortion)",
+      "format": "vst3",
+      "platform": "win32-x64",
+      "version": "0.1",
+      "url": "https://github.com/osxmidi/ScorchCrafter-JUCE/releases/download/0.1/ScorchCrafter-Vst3-Windows.zip",
+      "sha256": "8faeee6a8d23a206c3e48ade09af2d33ce078163e2c3212232e9e991ac230f11",
+      "extract": "ScorchCrafter-Vst3-Windows/ScorchCrafter.vst3",
+      "license": "GPL-3.0",
+      "source": "https://github.com/osxmidi/ScorchCrafter-JUCE"
     }
   ]
 }
