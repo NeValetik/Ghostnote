@@ -721,6 +721,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
             return (
               <>
                 <button
+                  className="context-item"
                   onClick={() => {
                     if (isDepecheEq) onOpenDepecheEq(fxCtx.bus, fxCtx.slot);
                     else if (isVst) onOpenFxEditor(fxCtx.bus, fxCtx.slot);
@@ -730,11 +731,13 @@ export const MixerView: React.FC<MixerViewProps> = ({
                 >
                   {isDepecheEq ? (
                     <>
-                      <Sliders size={11} /> Open Ghostnote Equalizer
+                      <Sliders size={12} />
+                      <span>Open Ghostnote Equalizer</span>
                     </>
                   ) : isVst ? (
                     <>
-                      <ExternalLink size={11} /> Open VST window
+                      <ExternalLink size={12} />
+                      <span>Open VST window</span>
                     </>
                   ) : (
                     <>

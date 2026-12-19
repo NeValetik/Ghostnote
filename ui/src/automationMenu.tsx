@@ -61,11 +61,13 @@ export const AutomationMenuProvider: React.FC<ProviderProps> = ({ clips, parts, 
   }, [menu]);
 
   const existing = menu ? clips.find((c) => sameTarget(c.target, menu.target)) : undefined;
+  const info = menu ? parts(menu.target) : null;
 
   return (
     <Ctx.Provider value={api}>
       {children}
       {menu &&
+        info &&
         createPortal(
           <div
             ref={ref}
@@ -80,33 +82,35 @@ export const AutomationMenuProvider: React.FC<ProviderProps> = ({ clips, parts, 
             onContextMenu={(e) => e.preventDefault()}
           >
             <div className="auto-context-title">
-              <span className="auto-context-scope">{parts(menu.target).scope}</span>
+              <span className="auto-context-scope">{info.scope}</span>
               <span className="auto-context-name">
-                {parts(menu.target).owner} › {parts(menu.target).param}
+                <span className="auto-context-owner">{info.owner}</span>
+                <span className="auto-context-sep">›</span>
+                <span className="auto-context-param">{info.param}</span>
               </span>
             </div>
             <button
               role="menuitem"
-              
+              className="context-item"
               onClick={() => {
                 onCreate(menu.target);
                 setMenu(null);
               }}
             >
               <Activity size={13} />
-              Create automation clip
+              <span>Create automation clip</span>
             </button>
             {existing && (
               <button
                 role="menuitem"
-                
+                className="context-item"
                 onClick={() => {
                   onEdit(existing.id);
                   setMenu(null);
                 }}
               >
                 <Pencil size={13} />
-                Edit automation clip
+                <span>Edit automation clip</span>
               </button>
             )}
           </div>,

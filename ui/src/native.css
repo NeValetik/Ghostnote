@@ -390,6 +390,13 @@
   transition: none;
 }
 
+.context-menu button.context-item {
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 9px;
+  height: 26px;
+}
+
 .dropdown button:hover,
 .context-menu button:hover,
 .dropdown button:focus-visible,
@@ -430,8 +437,8 @@
 }
 
 .auto-context-title {
-  margin: -1px -1px 3px;
-  padding: 5px 11px 6px;
+  margin: 0 -4px 4px;
+  padding: 5px 10px 6px;
 }
 
 /* The menu bar: flat text items, a plain highlight when open. */
