@@ -1,0 +1,68 @@
+<!doctype html>
+<!--
+  Source of docs/assets/banner.png, the release banner (1280 x 640, drawn at 2x).
+  Re-render after changing it:
+    msedge --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=1280,640 ^
+      --screenshot=docs/assets/banner.png file:///<repo>/docs/assets/banner.html
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ghostnote 1.0.0</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; background: #0d0d10; }
+  body {
+    position: relative;
+    font-family: "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    color: #f1f1f3;
+    background:
+      radial-gradient(900px 560px at 8% -10%, rgba(155, 120, 252, 0.34), transparent 62%),
+      radial-gradient(700px 520px at 100% 110%, rgba(155, 120, 252, 0.22), transparent 60%),
+      #0d0d10;
+  }
+  /* faint step-sequencer grid */
+  body::before {
+    content: ""; position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 40px 40px;
+    -webkit-mask-image: linear-gradient(100deg, #000 0%, transparent 62%);
+    mask-image: linear-gradient(100deg, #000 0%, transparent 62%);
+  }
+  .copy { position: absolute; left: 72px; top: 0; bottom: 0; width: 540px; display: flex; flex-direction: column; justify-content: center; }
+  .lockup { height: 62px; width: auto; align-self: flex-start; margin-left: -8px; }
+  .pill {
+    align-self: flex-start; margin-top: 44px; padding: 7px 15px; border-radius: 999px;
+    font-size: 15px; font-weight: 600; letter-spacing: 0.04em; color: #cdbcff;
+    background: rgba(155, 120, 252, 0.16); border: 1px solid rgba(155, 120, 252, 0.45);
+  }
+  h1 { margin-top: 20px; font-size: 96px; line-height: 1; font-weight: 800; letter-spacing: -0.045em; }
+  h1 span { background: linear-gradient(120deg, #c4b1ff, #8f6bf2); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  p.tag { margin-top: 30px; font-size: 24px; line-height: 1.4; color: #b7b7c2; max-width: 470px; }
+  ul { margin-top: 32px; display: flex; gap: 10px; list-style: none; padding: 0; flex-wrap: wrap; }
+  li { padding: 7px 13px; font-size: 15px; font-weight: 600; color: #d6d6de; border-radius: 8px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.09); }
+
+  .shot {
+    position: absolute; left: 640px; top: 96px; width: 760px;
+    border-radius: 14px; overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 40px 90px rgba(0, 0, 0, 0.65), 0 0 0 8px rgba(255, 255, 255, 0.03), 0 0 120px rgba(155, 120, 252, 0.28);
+    transform: perspective(1800px) rotateY(-9deg) rotateX(2deg);
+    transform-origin: left center;
+  }
+  .shot img { display: block; width: 100%; height: auto; }
+</style>
+</head>
+<body>
+  <div class="copy">
+    <img class="lockup" src="logo-lockup-dark.png" alt="Ghostnote">
+    <div class="pill">VERSION 1.0.0</div>
+    <h1>Make it<br><span>yours.</span></h1>
+    <p class="tag">Your free, open-source studio for beats, melodies and mixes.</p>
+    <ul><li>Windows</li><li>macOS</li><li>Linux</li><li>VST3 · VST2 · DSPF</li></ul>
+  </div>
+  <div class="shot"><img src="screenshot.png" alt=""></div>
+</body>
+</html>
