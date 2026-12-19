@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { DEPECHE_EQ_ID, MIXER_INSERTS, SAMPLER_ID, patternLoopSteps } from "./types";
+import { SOFT_CLIP_ID } from "./softClip";
 
 const MOCK_DEVICE = "Browser Preview (WebAudio)";
 import { automatedValue } from "./automation";
@@ -713,6 +714,24 @@ const MOCK_PLUGINS: PluginDescriptor[] = [
         { id: i * 5 + 4, name: `Band ${i + 1} Order`, unit: "", min: 0, max: 3, default_value: 0 },
       ]),
       { id: 35, name: "Main Level", unit: "dB", min: -18, max: 18, default_value: 0 },
+    ],
+  },
+  {
+    id: SOFT_CLIP_ID,
+    name: "Ghostnote Soft Clip",
+    vendor: "Ghostnote",
+    version: "1.0.0",
+    category: "Effect",
+    format: "builtin",
+    is_external: false,
+    loadable: true,
+    path: null,
+    params: [
+      { id: 0, name: "Drive", unit: "dB", min: 0, max: 24, default_value: 6 },
+      { id: 1, name: "Ceiling", unit: "dB", min: -12, max: 0, default_value: -1 },
+      { id: 2, name: "Knee", unit: "%", min: 0, max: 100, default_value: 60 },
+      { id: 3, name: "Output", unit: "dB", min: -12, max: 12, default_value: 0 },
+      { id: 4, name: "Mix", unit: "%", min: 0, max: 100, default_value: 100 },
     ],
   },
 ];
