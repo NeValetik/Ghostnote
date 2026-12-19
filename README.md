@@ -73,16 +73,18 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
   length. Export the song or a pattern as a **MIDI** file, and import `.mid` files as new patterns.
 - **MIDI input.** Pick a hardware controller in the status bar and play the selected instrument.
 - **Command line and MCP.** `ghostnote` renders, exports and checks projects without the app, and
-  `ghostnote mcp` lets an AI agent do the same. See [`docs/CLI.md`](docs/CLI.md).
+  `ghostnote mcp` lets an AI agent do the same, including writing a whole song from a description
+  and rendering it. See [`docs/CLI.md`](docs/CLI.md).
 
 **Sound**
 
 - **Built-in instruments.** Analog-style Kick, Snare, Hi-Hat and Clap, an 8-voice **SubSynth**
-  (saw, square, triangle, sine, resonant filter, ADSR) and a sampler.
+  (saw, square, triangle, sine, resonant filter, ADSR), **Ghostnote Pluck** (a plucked-string guitar
+  and bass with brightness, pick position and drive) and a sampler.
 - **Built-in effects.** A 7-band parametric equalizer with a live spectrum, a limiter and a
   master tone control.
 - **VST2 / VST3 hosting.** Load third-party instruments and effects. Plugins are scanned from
-  `plugins/vst3`, `plugins/vst2` and your system folders, and open-source ones such as Dexed and
+  `plugins/vst3`, `plugins/vst2`, folders you add yourself and your system folders, and open-source ones such as Dexed and
   Surge XT can be fetched with one command. See [Plugin compatibility](#plugin-compatibility).
 - **DSPF.** An open, C-ABI plugin format for instruments and effects, written in Rust or any
   language with C FFI. See [`docs/DSPF_SPEC.md`](docs/DSPF_SPEC.md).
@@ -108,7 +110,8 @@ effects and the open **DSPF** format.
 - **Effects** go into any of the 8 slots on each of the 14 mixer inserts, with drag-and-drop
   ordering and bypass.
 - **Parameters.** Up to 256 parameters per plugin are exposed for automation-style control from the UI.
-- **Discovery.** Plugins are found in `plugins/vst3`, `plugins/vst2` and the system plugin folders.
+- **Discovery.** Plugins are found in `plugins/vst3`, `plugins/vst2`, the folders you add under
+  **Plugins > Plugin folders…**, and the system plugin folders.
   Use the rescan button in the browser panel after installing one.
 - **Ready-made plugins.** The **Get free plugins** button in the Browser (or `npm run fetch-plugins`)
   downloads open-source ones, one at a time or all at once. The full list, with licenses and links to
@@ -145,8 +148,11 @@ against a pinned SHA-256, and loads it like any other VST. The list lives in
 | [Fire](https://github.com/jerryuhoo/Fire) | Guitar distortion & saturation (multiband) | VST3 | AGPL-3.0 |
 | [Wolf Shaper](https://github.com/wolf-plugins/wolf-shaper) | Waveshaper distortion (drive for guitar and bass) | VST3 | GPL-3.0 |
 | [Kars](https://github.com/DISTRHO/DPF-Plugins) | Plucked-string synth (Karplus-Strong, guitar-like) | VST3 | ISC |
+| [GRM Guitar](https://github.com/innermost47/grm-guitar-vst) | Physically modelled guitar (every string, pick and body is simulated) | VST3 | AGPL-3.0 |
+| [RipplerX](https://github.com/tiagolr/ripplerx) | Physical-modelling synth (plucked strings, bars, bells) | VST3 | GPL-3.0 |
+| [ScorchCrafter](https://github.com/osxmidi/ScorchCrafter-JUCE) | Guitar amp head (Marshall-style distortion) | VST3 | GPL-3.0 |
 
-Guitar: AIDA-X and Fire are effects, so load them in a mixer slot; Kars is an instrument.
+Guitar: AIDA-X, Fire, Wolf Shaper and ScorchCrafter are effects, so load them in a mixer slot. GRM Guitar, RipplerX and Kars are instruments.
 
 ## Version control, built in
 

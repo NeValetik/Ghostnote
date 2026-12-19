@@ -4,12 +4,16 @@
 
 ### Added
 
+- Plugins > Plugin folders… chooses where plugins are searched. Add the folder your VST2 and VST3 plugins live in (subfolders are searched too) and see how many plugins each folder holds; plugins are found straight away. The command-line tool and the MCP server search the same folders. The Plugins menu also holds Get free plugins, Rescan plugins and Project plugins.
+- Every effect has a mix: a knob on its mixer slot and an Amount knob in its window (and in the Equalizer's header) sets how much of the effect is heard, from the untouched signal to all of it. It works the same for built-in effects and VSTs, in playback and in exports, and is saved with the project. The MCP `ghostnote_compose` takes it as `mix`.
+- Ghostnote Pluck, a built-in plucked-string instrument for guitar and bass: Brightness, Decay, Pick Position, Tone, Drive and Release. It is in tune across the keyboard and renders in the command-line tool too.
+- The MCP server can write music. `ghostnote_compose` turns one description (sounds, patterns of notes and chords, drum hit strings, an arrangement, effects) into a `.gnote` project and can render it to audio in the same call; `ghostnote_instruments` lists the instruments, effects with their parameters, installed VSTs and the sample pack.
 - Ghostnote Soft Clip, a built-in effect that rounds off peaks instead of chopping them. Drag the handles on its curve to set the ceiling and the knee.
 - Built-in effects open in their own window, like plugins do.
 - Piano roll: notes from the pattern's other channels show as muted gray ghosts, and the roll scrolls to a channel's notes when you open it.
 - Piano roll: highlight a scale (Major, Minor, the modes, pentatonics, Blues and more) on the grid and the keys.
 - Install free plugins one at a time, or all at once, from the Get free plugins window, which also links to each project's source.
-- Four more free plugins to download: AIDA-X and Fire for guitar, Wolf Shaper, and the Kars plucked-string synth.
+- Seven more free plugins to download, mostly for guitar: GRM Guitar, RipplerX and Kars as instruments, AIDA-X, Fire, ScorchCrafter and Wolf Shaper as effects.
 - Get free plugins is also in the Add instrument menu, the Add menu and the new Replace with menu.
 - Right-click a channel in the rack to replace its sound with an installed plugin; the pattern stays.
 - Help > About lists the open-source plugins, with their licenses and links. The README has the same list.

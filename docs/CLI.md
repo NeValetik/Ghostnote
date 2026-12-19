@@ -30,6 +30,9 @@ Options that work with every command:
 - `--json` prints machine-readable JSON instead of text.
 - `-q, --quiet` hides the progress line.
 - `--plugins-dir <dir>` (or `GHOSTNOTE_PLUGINS`) is the folder with DSPF plugins and VSTs. Default: `plugins`.
+- Folders added in the app under Plugins > Plugin folders… are searched too. They are saved one per line in
+  `plugin-folders.txt` in the per-user settings folder (`%APPDATA%\Ghostnote`, `~/Library/Application Support/Ghostnote`
+  or `~/.config/ghostnote`), which you can edit by hand. `GHOSTNOTE_CONFIG_DIR` points elsewhere.
 
 Writing commands never replace a file silently: `render`, `stems` and `midi export` stop if the
 output exists, unless you pass `--force`. Sample rates from 22 050 to 192 000 Hz are accepted
@@ -64,6 +67,8 @@ For Claude Code: `claude mcp add ghostnote -- ghostnote mcp`.
 
 | Tool | Reads or writes |
 | --- | --- |
+| `ghostnote_instruments` | reads (no `project`) |
+| `ghostnote_compose` | **creates a project** (and optionally one audio file) |
 | `ghostnote_info` | reads |
 | `ghostnote_validate` | reads |
 | `ghostnote_loudness` | reads (renders in memory) |
@@ -74,7 +79,53 @@ For Claude Code: `claude mcp add ghostnote -- ghostnote mcp`.
 | `ghostnote_midi_import` | **changes the project** (adds a pattern and instruments) |
 | `ghostnote_install_plugins` | downloads into the plugins folder (uses the network) |
 
-Every tool takes `project`. Tools that write files refuse to replace one unless the call says
+Every tool but `ghostnote_instruments` takes `project`. Tools that write files refuse to replace one unless the call says
 `overwrite: true`, and tool failures come back as `isError` results with a plain explanation.
 The server has no access beyond what the user who started it has, so point it only at projects
 you want an agent to touch.
+
+### Writing a song with an agent
+
+An agent can compose without opening the app: ask `ghostnote_instruments` what exists, then send the
+whole song to `ghostnote_compose`. The description *is* the song, so to change it send it again with
+`overwrite: true`. Add `render_to` to get a `.wav` or `.mp3` in the same call and read back the loudness.
+
+```json
+{
+  "project": "song.gnote",
+  "render_to": "song.wav",
+  "bpm": 96,
+  "channels": [
+    { "name": "Guitar", "instrument": "pluck", "params": { "Brightness": 65 },
+      "effects": [{ "plugin": "reverb", "params": { "Mix": 20 } }] },
+    { "name": "Bass",   "instrument": "pluck", "params": { "Brightness": 18, "Tone": 1400 } },
+    { "name": "Kick",   "instrument": "kick" },
+    { "name": "Crash",  "sample": "DS FX 02 - Crash Dark" }
+  ],
+  "patterns": [
+    { "name": "Verse", "bars": 2,
+      "notes": [
+        { "channel": "Guitar", "pitch": ["E3", "B3", "E4"], "start": 0, "length": 8, "strum": 0.4 },
+        { "channel": "Bass",   "pitch": "E2", "start": 0, "length": 16 }
+      ],
+      "hits": { "Kick": "x...x...x...x..." } }
+  ],
+  "arrangement": [{ "pattern": "Verse", "bar": 0, "bars": 8 }]
+}
+```
+
+- **Time** is in 16th notes inside a pattern (4 = a beat, 16 = a bar) and in bars on the arrangement.
+  A pattern is 1 to 4 bars; repeat it, or loop it for longer, on the arrangement.
+- **Pitch** is a MIDI number or a name such as `E3`, `F#4`, `Bb2` (C4 = 60). A list makes a chord, and
+  `strum` spreads its notes by that many 16ths.
+- **Hits** are for drums: a string with one character per 16th note (`x` hit, `X` accent, `o` ghost,
+  `.` rest) that repeats to fill the pattern, or a list of step numbers.
+- **Sounds** are found by id (`org.depeche.pluck`), by name (`Ghostnote Pluck`), or by the end of the id
+  (`pluck`). `sample` takes a path or part of a name from the sample pack in `packs/` (or `GHOSTNOTE_SAMPLES`).
+- **Parameters** are set by name in the unit `ghostnote_instruments` lists. Mistakes come back as plain
+  messages that say what was wrong and what the choices are, such as the parameter names of that plugin.
+- **Effects** take an optional `mix` from 0 to 1 (default 1): how much of the effect is heard, the same
+  for every effect, like the mix knob on a slot in a mixer. `0` is the untouched signal.
+- **Guitar.** `pluck` is a plucked string that works for guitar and bass: raise Drive for an electric
+  sound. The VST guitars (GRM Guitar, Kars, ScorchCrafter) can be named too and play in the app, but the
+  command line cannot render VSTs yet, so they are silent in renders and listed as warnings.
