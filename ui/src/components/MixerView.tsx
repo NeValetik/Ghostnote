@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { GripVertical, X, Sliders, ExternalLink } from "lucide-react";
 import { DEPECHE_EQ_ID, FX_SLOTS, MIXER_INSERTS } from "../types";
+import { isInstrumentPlugin } from "../pluginKind";
 import type { AutomationTarget, Channel, EffectSlot, MixerInsert, PluginDescriptor, Telemetry } from "../types";
 import { useAutomationMenu } from "../automationMenu";
 import { Fader } from "./Fader";
@@ -321,26 +322,8 @@ export const MixerView: React.FC<MixerViewProps> = ({
     () => effectPlugins.filter((p) => !isMasteringFx(p.id)),
     [effectPlugins]
   );
-  // Show VST plugins that are detected effects or not yet classified as instruments.
-  const vstEffects = useMemo(
-    () =>
-      vstPlugins.filter((p) => {
-        if (p.category.toLowerCase() === "instrument") return false;
-        // Heuristic for known synths before first load so FX picker stays focused on FX.
-        const n = p.name.toLowerCase();
-        if (
-          n === "dexed" ||
-          n === "surge xt" ||
-          n === "moniquemonosynth" ||
-          n === "jc303" ||
-          n === "string-machine-vst"
-        ) {
-          return false;
-        }
-        return true;
-      }),
-    [vstPlugins]
-  );
+  // VST plugins for the effect picker: everything that is not an instrument.
+  const vstEffects = useMemo(() => vstPlugins.filter((p) => !isInstrumentPlugin(p)), [vstPlugins]);
 
   // Dragging a plugin from Browser onto an FX slot loads it there; dragging an FX slot reorders the stack.
   const fxListRef = useDropTarget<HTMLDivElement>({

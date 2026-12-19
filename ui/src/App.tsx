@@ -20,7 +20,7 @@ import { SaveVersionDialog } from "./components/SaveVersionDialog";
 import { AboutDialog } from "./components/AboutDialog";
 import { GitBranch } from "lucide-react";
 import { DEPECHE_EQ_ID } from "./types";
-import { EffectWindow } from "./components/EffectWindow";
+import { EffectWindow, ParamWindow } from "./components/EffectWindow";
 import type {
   ArrangementClip,
   AutomationClip,
@@ -119,8 +119,11 @@ export const App: React.FC = () => {
   const [fxWindows, setFxWindows] = useState<{ bus: number; slot: number; pluginId: string }[]>([]);
   const fxWindowSeen = useRef(new Set<string>());
   // One effect window at a time: opening another replaces it (the equalizer's window counts too).
+  // A plugin with no editor of its own gets a window of its parameters instead (one channel).
+  const [paramWindowChannel, setParamWindowChannel] = useState<number | null>(null);
   const openFxWindow = (bus: number, slot: number, pluginId: string) => {
     setOpenEq(null);
+    setParamWindowChannel(null);
     setFxWindows([{ bus, slot, pluginId }]);
   };
   const closeFxWindow = (bus: number, slot: number) =>
@@ -570,7 +573,22 @@ export const App: React.FC = () => {
   };
 
   const handleOpenPluginEditor = (channelId: number) => {
-    void dawBridge.openPluginEditor(channelId).catch((err) => setHintText(String(err)));
+    void dawBridge.openPluginEditor(channelId).catch((err) => {
+      if (/no editor/i.test(String(err))) {
+        // Some plugins (Kars, for one) have no window of their own: show their parameters.
+        const ch = project?.channels.find((c) => c.id === channelId);
+        const desc = ch && [...plugins, ...discoveredVst].find((p) => p.id === ch.plugin_id);
+        if (!desc || desc.params.length === 0) {
+          setHintText(`${ch?.name ?? "This plugin"} has no window and no parameters to show`);
+          return;
+        }
+        setOpenEq(null);
+        setFxWindows([]);
+        setParamWindowChannel(channelId);
+      } else {
+        setHintText(String(err));
+      }
+    });
   };
 
   const handleAddChannel = (pluginId: string, customName?: string) => {
@@ -803,6 +821,7 @@ export const App: React.FC = () => {
 
   const handleOpenDepecheEq = (bus: number, slot: number) => {
     setFxWindows([]);
+    setParamWindowChannel(null);
     setOpenEq((cur) => (cur && cur.bus === bus && cur.slot === slot ? null : { bus, slot }));
   };
 
@@ -1485,6 +1504,26 @@ export const App: React.FC = () => {
           />
         );
       })}
+      {paramWindowChannel !== null && (() => {
+        const ch = project.channels.find((c) => c.id === paramWindowChannel);
+        const desc = ch && [...plugins, ...discoveredVst].find((p) => p.id === ch.plugin_id);
+        if (!ch || !desc) return null;
+        if (desc.params.length === 0) return null;
+        return (
+          <ParamWindow
+            key={ch.id}
+            index={0}
+            title={ch.name}
+            subtitle="No plugin window · parameters"
+            params={desc.params}
+            values={ch.param_values}
+            automation={(param) => ({ kind: "channel_param", channel: ch.id, param })}
+            onSetParam={(id, v) => handleSetChannelParam(ch.id, id, v)}
+            onClose={() => setParamWindowChannel(null)}
+            onSetHint={setHintText}
+          />
+        );
+      })()}
     </div>
     </AutomationMenuProvider>
     </PaneFocusContext.Provider>

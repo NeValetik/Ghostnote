@@ -7,6 +7,7 @@ import { useDropTarget, type DragPayload } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
 import { PluginIcon } from "./PluginIcon";
 import { fileName, useOsFileDrop } from "../osDrop";
+import { isInstrumentPlugin } from "../pluginKind";
 
 interface ChannelRackProps {
   channels: Channel[];
@@ -431,6 +432,8 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   }, []);
 
   const anySolo = channels.some((c) => c.solo);
+  // "Replace with" offers installed plugins that can be a channel, so no effects.
+  const replaceable = vstPlugins.filter(isInstrumentPlugin);
   const ctxRun = (fn: () => void) => () => {
     fn();
     setCtxMenu(null);
@@ -736,7 +739,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                   <button onClick={ctxRun(() => onOpenPluginEditor(id))}>Open plugin window</button>
                 )}
                 <button onClick={ctxRun(() => onOpenPianoRoll(id))}>Piano roll</button>
-                {onReplaceChannelPlugin && (vstPlugins.length > 0 || onGetPlugins) && (
+                {onReplaceChannelPlugin && (replaceable.length > 0 || onGetPlugins) && (
                   <div className="ctx-sub">
                     <button className="ctx-sub-trigger">
                       <span>Replace with</span>
@@ -748,8 +751,8 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                         ctxMenu.x > window.innerWidth - 480 ? "flip-x" : ""
                       } ${ctxMenu.y > window.innerHeight * 0.55 ? "flip-y" : ""}`}
                     >
-                      {vstPlugins.length === 0 && <div className="ctx-sub-empty">No plugins installed yet</div>}
-                      {vstPlugins.map((p) => (
+                      {replaceable.length === 0 && <div className="ctx-sub-empty">No plugins installed yet</div>}
+                      {replaceable.map((p) => (
                         <button
                           key={p.id}
                           className={p.id === ch?.plugin_id ? "active" : ""}
@@ -761,7 +764,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                       ))}
                       {onGetPlugins && (
                         <>
-                          {vstPlugins.length > 0 && <div className="menu-sep" />}
+                          {replaceable.length > 0 && <div className="menu-sep" />}
                           <button onClick={ctxRun(onGetPlugins)}>
                             <span>Get free plugins…</span>
                             <Download size={12} />

@@ -6027,3 +6027,10 @@ textarea:focus-visible {
   color: #c3b9ff;
   text-decoration: underline;
 }
+
+/* Plugins can expose hundreds of parameters: the window scrolls instead of growing off screen. */
+.fxwin-body {
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+}
+

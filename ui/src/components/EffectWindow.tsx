@@ -1,19 +1,22 @@
 import React, { useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { EffectSlot, PluginDescriptor } from "../types";
+import type { AutomationTarget, EffectSlot, ParamInfo, PluginDescriptor } from "../types";
 import { Knob } from "./Knob";
 import { SOFT_CLIP_ID, SoftClipGraph } from "./SoftClipGraph";
 
-export interface EffectWindowProps {
-  bus: number;
-  slot: number;
+export interface ParamWindowProps {
   /** Where the window first appears; later windows cascade so they don't stack exactly. */
   index: number;
-  busLabel: string;
-  fx: EffectSlot;
-  desc: PluginDescriptor;
-  onSetParam: (bus: number, slot: number, paramId: number, value: number) => void;
-  onSetEnabled: (bus: number, slot: number, enabled: boolean) => void;
+  title: string;
+  subtitle: string;
+  params: ParamInfo[];
+  values: [number, number][];
+  automation: (paramId: number) => AutomationTarget;
+  onSetParam: (paramId: number, value: number) => void;
+  /** Shows a bypass light in the title bar. */
+  bypass?: { enabled: boolean; onToggle: () => void };
+  /** Drawn above the knobs (Soft Clip's curve). */
+  graph?: React.ReactNode;
   onClose: () => void;
   onSetHint: (text: string) => void;
 }
@@ -24,19 +27,19 @@ let topZ = 300;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 /**
- * A built-in effect in its own floating window, like a plugin's: drag it by the title bar, bypass
- * it from the title bar, close it with the ×. Every parameter is a knob; effects with a curve to
- * show (Soft Clip) draw it above the knobs.
+ * A floating window of knobs, for plugins without a window of their own: drag it by the title bar,
+ * close it with the ×. Built-in effects use it, and so do plugins that have no editor.
  */
-export const EffectWindow: React.FC<EffectWindowProps> = ({
-  bus,
-  slot,
+export const ParamWindow: React.FC<ParamWindowProps> = ({
   index,
-  busLabel,
-  fx,
-  desc,
+  title,
+  subtitle,
+  params,
+  values,
+  automation,
   onSetParam,
-  onSetEnabled,
+  bypass,
+  graph,
   onClose,
   onSetHint,
 }) => {
@@ -72,12 +75,12 @@ export const EffectWindow: React.FC<EffectWindowProps> = ({
   };
 
   const value = (id: number) =>
-    fx.param_values.find(([pid]) => pid === id)?.[1] ?? desc.params.find((p) => p.id === id)?.default_value ?? 0;
+    values.find(([pid]) => pid === id)?.[1] ?? params.find((p) => p.id === id)?.default_value ?? 0;
 
   return (
     <div
       ref={winRef}
-      className={`fxwin ${fx.enabled ? "" : "bypassed"}`}
+      className={`fxwin ${bypass && !bypass.enabled ? "bypassed" : ""}`}
       style={{ left: pos.x, top: pos.y, zIndex: z }}
       onPointerDown={(e) => {
         e.stopPropagation();
@@ -86,32 +89,24 @@ export const EffectWindow: React.FC<EffectWindowProps> = ({
     >
       <div className="fxwin-titlebar" onPointerDown={startDrag}>
         <span className="fxwin-dot" />
-        <span className="fxwin-title">{fx.name}</span>
-        <span className="fxwin-pill">
-          {busLabel} · Slot {slot + 1}
-        </span>
-        <button
-          className={`mute-led ${fx.enabled ? "on" : "off"}`}
-          title={fx.enabled ? "Bypass effect" : "Enable effect"}
-          onClick={() => onSetEnabled(bus, slot, !fx.enabled)}
-        />
+        <span className="fxwin-title">{title}</span>
+        <span className="fxwin-pill">{subtitle}</span>
+        {bypass && (
+          <button
+            className={`mute-led ${bypass.enabled ? "on" : "off"}`}
+            title={bypass.enabled ? "Bypass effect" : "Enable effect"}
+            onClick={bypass.onToggle}
+          />
+        )}
         <button className="fxwin-close" onClick={onClose} title="Close window" aria-label="Close window">
           <X size={13} />
         </button>
       </div>
 
       <div className="fxwin-body">
-        {fx.plugin_id === SOFT_CLIP_ID && (
-          <SoftClipGraph
-            drive={value(0)}
-            ceiling={value(1)}
-            knee={value(2)}
-            onChange={(id, v) => onSetParam(bus, slot, id, v)}
-            onHint={onSetHint}
-          />
-        )}
+        {graph}
         <div className="fxwin-grid">
-          {desc.params.map((p) => {
+          {params.map((p) => {
             const cur = value(p.id);
             return (
               <div className="fx-param-cell" key={p.id}>
@@ -121,10 +116,10 @@ export const EffectWindow: React.FC<EffectWindowProps> = ({
                   max={p.max}
                   defaultValue={p.default_value}
                   size={30}
-                  automation={{ kind: "fx_param", bus, slot, param: p.id }}
+                  automation={automation(p.id)}
                   bipolar={p.min < 0 && p.max > 0}
-                  onChange={(v) => onSetParam(bus, slot, p.id, v)}
-                  onHint={(h) => onSetHint(h || `${fx.name} · ${p.name}: ${cur.toFixed(1)} ${p.unit}`)}
+                  onChange={(v) => onSetParam(p.id, v)}
+                  onHint={(h) => onSetHint(h || `${title} · ${p.name}: ${cur.toFixed(1)} ${p.unit}`)}
                 />
                 <span className="fx-param-name">{p.name}</span>
                 <span className="fx-param-val">
@@ -137,5 +132,60 @@ export const EffectWindow: React.FC<EffectWindowProps> = ({
         </div>
       </div>
     </div>
+  );
+};
+
+export interface EffectWindowProps {
+  bus: number;
+  slot: number;
+  index: number;
+  busLabel: string;
+  fx: EffectSlot;
+  desc: PluginDescriptor;
+  onSetParam: (bus: number, slot: number, paramId: number, value: number) => void;
+  onSetEnabled: (bus: number, slot: number, enabled: boolean) => void;
+  onClose: () => void;
+  onSetHint: (text: string) => void;
+}
+
+/** A built-in effect's window: its knobs, a bypass light, and its curve if it has one. */
+export const EffectWindow: React.FC<EffectWindowProps> = ({
+  bus,
+  slot,
+  index,
+  busLabel,
+  fx,
+  desc,
+  onSetParam,
+  onSetEnabled,
+  onClose,
+  onSetHint,
+}) => {
+  const value = (id: number) =>
+    fx.param_values.find(([pid]) => pid === id)?.[1] ?? desc.params.find((p) => p.id === id)?.default_value ?? 0;
+  return (
+    <ParamWindow
+      index={index}
+      title={fx.name}
+      subtitle={`${busLabel} · Slot ${slot + 1}`}
+      params={desc.params}
+      values={fx.param_values}
+      automation={(param) => ({ kind: "fx_param", bus, slot, param })}
+      onSetParam={(id, v) => onSetParam(bus, slot, id, v)}
+      bypass={{ enabled: fx.enabled, onToggle: () => onSetEnabled(bus, slot, !fx.enabled) }}
+      graph={
+        fx.plugin_id === SOFT_CLIP_ID ? (
+          <SoftClipGraph
+            drive={value(0)}
+            ceiling={value(1)}
+            knee={value(2)}
+            onChange={(id, v) => onSetParam(bus, slot, id, v)}
+            onHint={onSetHint}
+          />
+        ) : undefined
+      }
+      onClose={onClose}
+      onSetHint={onSetHint}
+    />
   );
 };
