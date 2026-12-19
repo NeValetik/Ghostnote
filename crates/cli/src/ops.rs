@@ -83,6 +83,10 @@ impl Headless {
         Headless { registry, plugins_dir: plugins_dir.to_path_buf(), samples: HashMap::new() }
     }
 
+    pub fn registry(&self) -> &PluginRegistry {
+        &self.registry
+    }
+
     pub fn plugins_dir(&self) -> &Path {
         &self.plugins_dir
     }

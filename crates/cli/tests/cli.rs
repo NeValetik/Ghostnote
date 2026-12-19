@@ -12,6 +12,8 @@ fn bin() -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_ghostnote"));
     // A plugins folder that does not exist: only built-in instruments and effects are available.
     c.env("GHOSTNOTE_PLUGINS", "no-such-plugins-folder");
+    // And no per-user plugin folders from whoever runs the tests.
+    c.env("GHOSTNOTE_CONFIG_DIR", "no-such-config-folder");
     c
 }
 
@@ -230,7 +232,14 @@ struct Mcp {
 
 impl Mcp {
     fn start() -> Mcp {
-        let mut child = bin().arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        Mcp::start_with_config(None)
+    }
+    /// With `config` as the per-user settings folder (where the extra plugin folders are listed).
+    fn start_with_config(config: Option<&Path>) -> Mcp {
+        let mut cmd = bin();
+        // Never read the real user's settings in a test.
+        cmd.env("GHOSTNOTE_CONFIG_DIR", config.unwrap_or(Path::new("no-such-config-folder")));
+        let mut child = cmd.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
         let out = BufReader::new(child.stdout.take().unwrap());
         Mcp { child, out, next: 1 }
     }
@@ -277,7 +286,7 @@ fn the_mcp_server_speaks_the_protocol_and_runs_the_tools() {
 
     let list = m.request("tools/list", json!({}));
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for want in ["ghostnote_info", "ghostnote_validate", "ghostnote_render", "ghostnote_stems", "ghostnote_loudness", "ghostnote_midi_export", "ghostnote_midi_import", "ghostnote_plugins", "ghostnote_install_plugins"] {
+    for want in ["ghostnote_info", "ghostnote_validate", "ghostnote_render", "ghostnote_stems", "ghostnote_loudness", "ghostnote_midi_export", "ghostnote_midi_import", "ghostnote_plugins", "ghostnote_install_plugins", "ghostnote_instruments", "ghostnote_compose"] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
     for tool in list["result"]["tools"].as_array().unwrap() {
@@ -319,4 +328,235 @@ fn the_mcp_server_survives_garbage_input() {
     assert_eq!(v["error"]["code"], -32700);
     // Still alive and answering.
     assert_eq!(m.request("ping", json!({}))["result"], json!({}));
+}
+
+/* ---- writing songs ---- */
+
+/// A 16-bit mono WAV of a short decaying tone, so a sample channel can be tested without the pack.
+fn tone_wav(path: &Path) {
+    let n = 2000u32;
+    let mut b = Vec::new();
+    b.extend(b"RIFF");
+    b.extend((36 + n * 2).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(44100u32.to_le_bytes());
+    b.extend((44100u32 * 2).to_le_bytes());
+    b.extend(2u16.to_le_bytes());
+    b.extend(16u16.to_le_bytes());
+    b.extend(b"data");
+    b.extend((n * 2).to_le_bytes());
+    for i in 0..n {
+        let v = ((i as f32 * 0.2).sin() * (1.0 - i as f32 / n as f32) * 20000.0) as i16;
+        b.extend(v.to_le_bytes());
+    }
+    fs::write(path, b).unwrap();
+}
+
+fn guitar_song(dir: &Path) -> Value {
+    json!({
+        "project": dir.join("guitar.gnote"),
+        "render_to": dir.join("guitar.wav"),
+        "bpm": 100,
+        "channels": [
+            { "name": "Guitar", "instrument": "pluck", "params": { "Brightness": 70, "Drive": 20 },
+              "effects": [{ "plugin": "reverb", "params": { "Mix": 20 } }] },
+            { "name": "Bass", "instrument": "Ghostnote Pluck", "volume": 0.7 },
+            { "name": "Kick", "instrument": "kick" },
+            { "name": "Ping", "sample": dir.join("ping.wav") },
+        ],
+        "patterns": [
+            { "name": "Riff", "bars": 2,
+              "notes": [
+                { "channel": "Guitar", "pitch": ["E3", "B3", "E4"], "start": 0, "length": 8, "strum": 0.4 },
+                { "channel": "guitar", "pitch": "G3", "start": 8, "length": 4 },
+                { "channel": "Bass", "pitch": 40, "start": 0, "length": 16 },
+                { "channel": "Ping", "pitch": "C4", "start": 16, "length": 2 },
+              ],
+              "hits": { "Kick": "x...x...x...x..." } },
+            { "name": "Tail", "notes": [{ "channel": "Guitar", "pitch": "E3", "start": 0, "length": 16 }] },
+        ],
+        "arrangement": [{ "pattern": "Riff", "bar": 0, "bars": 4 }, { "pattern": 2, "bar": 4 }],
+        "master_effects": [{ "plugin": "limiter" }],
+    })
+}
+
+#[test]
+fn instruments_lists_the_guitar_and_the_effects_with_their_parameters() {
+    let mut m = Mcp::start();
+    let r = m.tool("ghostnote_instruments", json!({}));
+    assert_eq!(r["isError"], false, "{r}");
+    let v = &r["structuredContent"];
+    let pluck = v["instruments"].as_array().unwrap().iter().find(|i| i["id"] == "org.depeche.pluck").expect("the plucked-string instrument");
+    let names: Vec<&str> = pluck["params"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"Brightness") && names.contains(&"Drive"), "{names:?}");
+    assert!(pluck["params"][0]["max"].as_f64().unwrap() > pluck["params"][0]["min"].as_f64().unwrap());
+    assert!(v["effects"].as_array().unwrap().iter().any(|e| e["id"] == "org.depeche.fx.reverb"));
+    assert!(v["instruments"].as_array().unwrap().iter().all(|i| !i["id"].as_str().unwrap().contains("fx.")));
+}
+
+#[test]
+fn compose_writes_a_song_and_renders_sound_in_the_right_places() {
+    let t = tempfile::tempdir().unwrap();
+    tone_wav(&t.path().join("ping.wav"));
+    let mut m = Mcp::start();
+    let r = m.tool("ghostnote_compose", guitar_song(t.path()));
+    assert_eq!(r["isError"], false, "{r}");
+    let c = &r["structuredContent"];
+    assert_eq!(c["bars"], 5.0);
+    assert_eq!(c["clips"], 2);
+    assert_eq!(c["channels"].as_array().unwrap().len(), 4);
+    assert!(c["channels"].as_array().unwrap().iter().all(|ch| ch["renders_here"] == true));
+    // 3 chord notes + 1 + 1 bass + 1 sample + 8 kick hits in the riff.
+    assert_eq!(c["patterns"][0]["notes"], 14, "{c}");
+    assert!(c["rendered"]["loudness"]["peak_dbfs"].as_f64().unwrap() > -60.0, "{c}");
+    assert!(c["rendered"]["seconds"].as_f64().unwrap() > 11.0);
+
+    // The file is a real project: the other tools read it.
+    let project = t.path().join("guitar.gnote");
+    let info = m.tool("ghostnote_info", json!({ "project": project }));
+    assert_eq!(info["isError"], false, "{info}");
+    assert_eq!(info["structuredContent"]["name"], "guitar");
+    let valid = m.tool("ghostnote_validate", json!({ "project": project }));
+    assert_eq!(valid["structuredContent"]["ok"], true, "{valid}");
+
+    // The strummed guitar is audible in its own stem, and the pattern after the riff is not silent.
+    let stems = t.path().join("stems");
+    let s = m.tool("ghostnote_stems", json!({ "project": project, "output_dir": stems }));
+    assert_eq!(s["isError"], false, "{s}");
+    let guitar = fs::read_dir(&stems).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains("Guitar")).unwrap().path();
+    let bytes = fs::read(guitar).unwrap();
+    assert!(bytes.len() > 44 + 4 * 44100 * 4 * 3 / 2, "the stem is the whole song long");
+}
+
+#[test]
+fn compose_will_not_replace_a_song_unless_asked_and_explains_mistakes() {
+    let t = tempfile::tempdir().unwrap();
+    tone_wav(&t.path().join("ping.wav"));
+    let mut m = Mcp::start();
+    let mut spec = guitar_song(t.path());
+    spec.as_object_mut().unwrap().remove("render_to");
+    assert_eq!(m.tool("ghostnote_compose", spec.clone())["isError"], false);
+
+    let again = m.tool("ghostnote_compose", spec.clone());
+    assert_eq!(again["isError"], true);
+    assert!(again["content"][0]["text"].as_str().unwrap().contains("overwrite"));
+    spec["overwrite"] = json!(true);
+    assert_eq!(m.tool("ghostnote_compose", spec.clone())["isError"], false);
+
+    let fail = |m: &mut Mcp, mutate: &dyn Fn(&mut Value), want: &str| {
+        let mut s = spec.clone();
+        mutate(&mut s);
+        let r = m.tool("ghostnote_compose", s);
+        assert_eq!(r["isError"], true, "expected an error containing {want:?}: {r}");
+        let text = r["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains(want), "{text:?} should contain {want:?}");
+    };
+    fail(&mut m, &|s| s["patterns"][0]["notes"][0]["channel"] = json!("Banjo"), "no channel named `Banjo`");
+    fail(&mut m, &|s| s["patterns"][0]["notes"][0]["pitch"] = json!("H9"), "not a note name");
+    fail(&mut m, &|s| s["patterns"][0]["notes"][2]["start"] = json!(40), "after the pattern ends");
+    fail(&mut m, &|s| s["patterns"][0]["bars"] = json!(9), "1 to 4");
+    fail(&mut m, &|s| s["channels"][0]["instrument"] = json!("theremin"), "no plugin matches");
+    fail(&mut m, &|s| s["channels"][0]["instrument"] = json!("reverb"), "an effect");
+    fail(&mut m, &|s| s["channels"][0]["params"] = json!({ "Twang": 3 }), "It has: Brightness");
+    fail(&mut m, &|s| s["channels"][3]["sample"] = json!("no-such-sample"), "no sample");
+    fail(&mut m, &|s| s["channels"][0]["sample"] = json!("x.wav"), "not both");
+    fail(&mut m, &|s| s["arrangement"][0]["pattern"] = json!("Bridge"), "no pattern named");
+    fail(&mut m, &|s| s["project"] = json!("song.txt"), ".gnote");
+    fail(&mut m, &|s| s["tempo"] = json!(100), "tempo");
+}
+
+#[test]
+fn pitches_and_chords_land_on_the_right_notes() {
+    let t = tempfile::tempdir().unwrap();
+    let mut m = Mcp::start();
+    let spec = json!({
+        "project": t.path().join("p.gnote"),
+        "channels": [{ "name": "G", "instrument": "pluck" }],
+        "patterns": [{ "name": "A", "notes": [
+            { "channel": "G", "pitch": ["E2", "C4", 69], "start": 2, "length": 4, "strum": 1 },
+        ] }],
+    });
+    assert_eq!(m.tool("ghostnote_compose", spec)["isError"], false);
+    let out = t.path().join("p.mid");
+    let r = m.tool("ghostnote_midi_export", json!({ "project": t.path().join("p.gnote"), "output": out }));
+    assert_eq!(r["isError"], false, "{r}");
+    let file = engine::midi::parse(&fs::read(out).unwrap()).unwrap();
+    let mut notes: Vec<(u8, u64)> = file.tracks.iter().flat_map(|tr| tr.notes.iter().map(|n| (n.pitch, n.start_tick as u64))).collect();
+    notes.sort();
+    let ppq = file.ppq as u64;
+    // Step 2 = half a beat; the strum puts each next note one 16th (a quarter beat) later.
+    assert_eq!(notes, vec![(40, ppq / 2), (60, ppq / 2 + ppq / 4), (69, ppq / 2 + ppq / 2)]);
+}
+
+#[test]
+fn an_effects_mix_fades_between_the_dry_signal_and_the_effect() {
+    let t = tempfile::tempdir().unwrap();
+    let mut m = Mcp::start();
+    let render = |m: &mut Mcp, name: &str, effects: Value, master: Value| -> Vec<u8> {
+        let wav = t.path().join(format!("{name}.wav"));
+        let r = m.tool("ghostnote_compose", json!({
+            "project": t.path().join(format!("{name}.gnote")),
+            "render_to": wav,
+            "channels": [{ "name": "G", "instrument": "pluck", "effects": effects }],
+            "patterns": [{ "name": "A", "notes": [{ "channel": "G", "pitch": ["E3", "B3"], "start": 0, "length": 8, "strum": 0.5 }] }],
+            "master_effects": master,
+        }));
+        assert_eq!(r["isError"], false, "{r}");
+        fs::read(wav).unwrap()
+    };
+    let verb = |mix: Value| json!([{ "plugin": "reverb", "mix": mix, "params": { "Mix": 100, "Size": 90 } }]);
+    let none = render(&mut m, "none", json!([]), json!([]));
+    let off = render(&mut m, "off", verb(json!(0.0)), json!([]));
+    let half = render(&mut m, "half", verb(json!(0.5)), json!([]));
+    let full = render(&mut m, "full", verb(json!(1.0)), json!([]));
+    assert_eq!(off, none, "mix 0 must be the untouched signal, byte for byte");
+    assert_ne!(full, none, "mix 1 is the effect");
+    assert_ne!(half, none);
+    assert_ne!(half, full);
+    // The same on the master bus.
+    let master_off = render(&mut m, "moff", json!([]), json!([{ "plugin": "reverb", "mix": 0, "params": { "Mix": 100 } }]));
+    assert_eq!(master_off, none);
+    // A value outside 0..1 is pulled back, not an error.
+    let over = render(&mut m, "over", verb(json!(7)), json!([]));
+    assert_eq!(over, full);
+}
+
+#[test]
+fn folders_the_user_added_are_searched_for_plugins() {
+    let t = tempfile::tempdir().unwrap();
+    let extras = t.path().join("My Plugins").join("Vendor");
+    fs::create_dir_all(&extras).unwrap();
+    fs::write(extras.join("Zed Synth.vst3"), b"not a real plugin").unwrap();
+    let config = t.path().join("config");
+    fs::create_dir_all(&config).unwrap();
+
+    let ids = |m: &mut Mcp| -> Vec<String> {
+        let r = m.tool("ghostnote_instruments", json!({}));
+        r["structuredContent"]["vst_plugins"].as_array().unwrap().iter().map(|v| v["id"].as_str().unwrap().to_string()).collect()
+    };
+
+    // Not listed yet: nobody has told Ghostnote about the folder.
+    assert!(!ids(&mut Mcp::start_with_config(Some(&config))).contains(&"ext.vst3.zed-synth".to_string()));
+
+    // Listed in the settings file (as the app writes it), the plugin is found, in a subfolder too.
+    fs::write(config.join("plugin-folders.txt"), format!("# folders\n{}\n", t.path().join("My Plugins").display())).unwrap();
+    let mut m = Mcp::start_with_config(Some(&config));
+    assert!(ids(&mut m).contains(&"ext.vst3.zed-synth".to_string()));
+
+    // And a song can name it; it is a VST, so the renderer says it cannot play it.
+    let r = m.tool("ghostnote_compose", json!({
+        "project": t.path().join("zed.gnote"),
+        "channels": [{ "name": "Lead", "instrument": "zed synth" }],
+        "patterns": [{ "name": "A", "notes": [{ "channel": "Lead", "pitch": "C4", "start": 0 }] }],
+    }));
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["channels"][0]["renders_here"], false);
+    assert!(r["structuredContent"]["warnings"][0].as_str().unwrap().contains("VST"));
+
+    // Taking the folder out of the list stops the search.
+    fs::write(config.join("plugin-folders.txt"), "").unwrap();
+    assert!(!ids(&mut Mcp::start_with_config(Some(&config))).contains(&"ext.vst3.zed-synth".to_string()));
 }

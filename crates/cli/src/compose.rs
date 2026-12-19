@@ -1,0 +1,795 @@
+//! Writing music without the app: [`compose`] turns one JSON description of a song (sounds,
+//! patterns of notes, how the patterns are arranged, mixer effects) into a `.gnote` project, and
+//! can render it straight away. [`instruments`] lists what the description may name.
+//!
+//! The description is the whole song, so changing a song means sending it again with
+//! `overwrite: true`; there is no edit-in-place to get out of step with.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use dspf_host::{ParamInfo, PluginInstance};
+use engine::{
+    ArrangementClip, Channel, ChannelPattern, EffectSlot, FX_SLOTS, PianoNote, Pattern, Project,
+};
+use ghostnote_project as gp;
+use plugins_builtin::{SAMPLER_ID, sampler_params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::ops::{self, Headless, Result};
+
+const RATE: f32 = 44_100.0;
+const MAX_BARS_PER_PATTERN: u32 = 4;
+const MAX_PATTERNS: usize = 64;
+const MAX_NOTES: usize = 40_000;
+const PALETTE: [[u8; 3]; 8] = [
+    [198, 93, 71],
+    [204, 152, 68],
+    [122, 162, 142],
+    [112, 140, 190],
+    [160, 120, 180],
+    [190, 110, 140],
+    [140, 170, 100],
+    [100, 170, 180],
+];
+
+/* ================================================================= the description */
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    /// Where to write the `.gnote` file.
+    pub project: String,
+    /// Replace the file if it exists.
+    #[serde(default)]
+    pub overwrite: bool,
+    /// Also render the song to this `.wav` or `.mp3`.
+    #[serde(default)]
+    pub render_to: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub bpm: Option<f32>,
+    #[serde(default)]
+    pub swing: Option<f32>,
+    #[serde(default)]
+    pub master_volume: Option<f32>,
+    pub channels: Vec<ChannelSpec>,
+    pub patterns: Vec<PatternSpec>,
+    /// Which pattern plays when. Left out, every pattern plays once, one after another.
+    #[serde(default)]
+    pub arrangement: Vec<ClipSpec>,
+    #[serde(default)]
+    pub master_effects: Vec<EffectSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChannelSpec {
+    pub name: String,
+    /// An instrument: its id or name (see `ghostnote_instruments`), such as `pluck` or `ext.vst3.kars`.
+    #[serde(default)]
+    pub instrument: Option<String>,
+    /// An audio file to play as a one-shot or pitched sample: a path, or part of a name from the sample pack.
+    #[serde(default)]
+    pub sample: Option<String>,
+    #[serde(default)]
+    pub volume: Option<f32>,
+    #[serde(default)]
+    pub pan: Option<f32>,
+    #[serde(default)]
+    pub muted: bool,
+    /// Parameter overrides by name (or number), in the parameter's own unit.
+    #[serde(default)]
+    pub params: BTreeMap<String, f32>,
+    /// Effects on this channel's mixer track, in order.
+    #[serde(default)]
+    pub effects: Vec<EffectSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectSpec {
+    pub plugin: String,
+    /// How much of the effect is heard: 0 (none) to 1 (all of it, the default).
+    #[serde(default)]
+    pub mix: Option<f32>,
+    #[serde(default)]
+    pub params: BTreeMap<String, f32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatternSpec {
+    pub name: String,
+    /// Length in bars, 1 to 4. Default 1.
+    #[serde(default)]
+    pub bars: Option<u32>,
+    #[serde(default)]
+    pub notes: Vec<NoteSpec>,
+    /// Drum-style hits per channel name: a string like `"x...x...x...x..."` (one character per 16th
+    /// note; `x` hit, `X` accent, `o` ghost, `.` rest; repeats to fill the pattern) or a list of step numbers.
+    #[serde(default)]
+    pub hits: BTreeMap<String, Hits>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Hits {
+    Text(String),
+    Steps(Vec<f32>),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoteSpec {
+    pub channel: String,
+    /// A MIDI number, a name such as `E3` or `F#4` (C4 = 60), or a list of either for a chord.
+    pub pitch: Pitch,
+    /// Start in 16th notes from the pattern start (4 = one beat, 16 = one bar).
+    pub start: f32,
+    /// Length in 16th notes. Default 1.
+    #[serde(default)]
+    pub length: Option<f32>,
+    /// 0.05 to 1. Default 0.8.
+    #[serde(default)]
+    pub velocity: Option<f32>,
+    /// For a chord: delay between successive notes, in 16th notes (0.25 to 0.5 sounds like a strum).
+    #[serde(default)]
+    pub strum: Option<f32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Pitch {
+    Midi(u8),
+    Name(String),
+    Chord(Vec<PitchOne>),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum PitchOne {
+    Midi(u8),
+    Name(String),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipSpec {
+    /// A pattern name, or its number (1 is the first).
+    pub pattern: PatternRef,
+    /// Where it starts, in bars from the beginning (0 is the first bar).
+    pub bar: f64,
+    /// How many bars it plays, looping the pattern if longer. Default: the pattern's length.
+    #[serde(default)]
+    pub bars: Option<f64>,
+    /// Playlist row, 0 is the top. Default 0.
+    #[serde(default)]
+    pub track: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum PatternRef {
+    Name(String),
+    Number(u32),
+}
+
+/* ================================================================= what came out */
+
+#[derive(Debug, Serialize)]
+pub struct Composed {
+    pub project: String,
+    pub bpm: f32,
+    pub bars: f64,
+    pub seconds: f32,
+    pub channels: Vec<ChannelOut>,
+    pub patterns: Vec<PatternOut>,
+    pub clips: usize,
+    /// Things worth knowing, such as channels this tool cannot render.
+    pub warnings: Vec<String>,
+    pub rendered: Option<ops::RenderSummary>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChannelOut {
+    pub name: String,
+    pub sound: String,
+    /// False for VST plugins: they play in the app but are left out of command-line renders.
+    pub renders_here: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PatternOut {
+    pub name: String,
+    pub bars: u32,
+    pub notes: usize,
+}
+
+/* ================================================================= finding sounds */
+
+struct Found {
+    id: String,
+    name: String,
+    path: Option<PathBuf>,
+    /// `None` for VSTs, whose category is only known once loaded.
+    effect: Option<bool>,
+}
+
+fn candidates(h: &Headless) -> Vec<Found> {
+    let mut out: Vec<Found> = h
+        .registry()
+        .list()
+        .iter()
+        .map(|p| Found {
+            id: p.metadata.id.clone(),
+            name: p.metadata.name.clone(),
+            path: None,
+            effect: Some(p.metadata.category == dspf_api::DspfCategory::Effect),
+        })
+        .collect();
+    let mut seen: HashSet<String> = out.iter().map(|f| f.id.clone()).collect();
+    for f in vst_host::scan_all(h.plugins_dir()) {
+        let id = vst_host::plugin_id(&f);
+        if seen.insert(id.clone()) {
+            out.push(Found { id, name: f.name.clone(), path: Some(f.path.clone()), effect: None });
+        }
+    }
+    out
+}
+
+/// Finds one plugin from what the caller typed: the id, the name, the last part of the id
+/// (`pluck`), or a part of the name, in that order of preference.
+fn find_plugin(all: &[Found], query: &str, effect: bool) -> Result<Found> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Err("a sound is named by an empty string".into());
+    }
+    let role_ok = |f: &Found| f.effect.is_none_or(|e| e == effect);
+    let dashed = q.replace(' ', "-");
+    let stages: [Box<dyn Fn(&Found) -> bool>; 4] = [
+        Box::new(|f| f.id.to_lowercase() == q),
+        Box::new(|f| f.name.to_lowercase() == q),
+        Box::new(move |f| {
+            let id = f.id.to_lowercase();
+            id.rsplit('.').next() == Some(dashed.as_str()) || id.ends_with(&format!(".{dashed}"))
+        }),
+        Box::new(|f| f.name.to_lowercase().contains(&q) || f.id.to_lowercase().contains(&q)),
+    ];
+    for stage in stages.iter() {
+        let hits: Vec<&Found> = all.iter().filter(|f| stage(f)).collect();
+        let fitting: Vec<&Found> = hits.iter().copied().filter(|f| role_ok(f)).collect();
+        match (hits.len(), fitting.len()) {
+            (0, _) => continue,
+            (_, 1) => {
+                let f = fitting[0];
+                return Ok(Found { id: f.id.clone(), name: f.name.clone(), path: f.path.clone(), effect: f.effect });
+            }
+            (1, 0) => {
+                let f = hits[0];
+                let what = if f.effect == Some(true) { "an effect" } else { "an instrument" };
+                let wanted = if effect { "an effect" } else { "an instrument" };
+                return Err(format!("`{query}` is {what} ({}), but {wanted} is needed here", f.id));
+            }
+            _ => {
+                let names: Vec<String> = hits.iter().take(8).map(|f| format!("{} ({})", f.name, f.id)).collect();
+                return Err(format!("`{query}` matches several plugins: {}. Use the id.", names.join(", ")));
+            }
+        }
+    }
+    Err(format!("no plugin matches `{query}`. Call ghostnote_instruments to see what is installed."))
+}
+
+fn params_of(h: &Headless, f: &Found) -> Vec<ParamInfo> {
+    if f.id == SAMPLER_ID {
+        return sampler_params();
+    }
+    if f.path.is_some() {
+        return Vec::new();
+    }
+    h.registry().instantiate(&f.id, RATE).map(|i: Box<dyn PluginInstance>| i.params().to_vec()).unwrap_or_default()
+}
+
+/// Defaults of every parameter with the caller's overrides on top.
+fn param_values(params: &[ParamInfo], over: &BTreeMap<String, f32>, who: &str) -> Result<Vec<(u32, f32)>> {
+    let mut values: Vec<(u32, f32)> = params.iter().map(|p| (p.id, p.default_value)).collect();
+    for (key, v) in over {
+        let k = key.trim().to_lowercase();
+        let p = params
+            .iter()
+            .find(|p| p.name.to_lowercase() == k || p.id.to_string() == k)
+            .ok_or_else(|| {
+                let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+                if names.is_empty() {
+                    format!("{who}: this plugin's parameters cannot be set from here (`{key}`)")
+                } else {
+                    format!("{who}: no parameter `{key}`. It has: {}", names.join(", "))
+                }
+            })?;
+        let value = v.clamp(p.min, p.max);
+        if let Some(e) = values.iter_mut().find(|(id, _)| *id == p.id) {
+            e.1 = value;
+        }
+    }
+    Ok(values)
+}
+
+const AUDIO: [&str; 6] = ["wav", "mp3", "flac", "ogg", "aif", "aiff"];
+
+/// The folder the sample pack lives in: `GHOSTNOTE_SAMPLES`, else `packs` next to the plugins folder.
+pub fn samples_dir(plugins_dir: &Path) -> PathBuf {
+    if let Some(d) = std::env::var_os("GHOSTNOTE_SAMPLES").filter(|d| !d.is_empty()) {
+        return PathBuf::from(d);
+    }
+    let base = match plugins_dir.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    base.join("packs")
+}
+
+fn list_samples(root: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let p = e.path();
+            if p.is_dir() && depth < 5 {
+                walk(&p, out, depth + 1);
+            } else if p.extension().is_some_and(|x| AUDIO.contains(&x.to_string_lossy().to_lowercase().as_str())) {
+                out.push(p);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, &mut out, 0);
+    out
+}
+
+fn find_sample(query: &str, root: &Path) -> Result<PathBuf> {
+    let direct = PathBuf::from(query);
+    if direct.is_file() {
+        return Ok(fs::canonicalize(&direct).unwrap_or(direct));
+    }
+    let q = query.trim().to_lowercase().replace('\\', "/");
+    let all = list_samples(root);
+    let rel = |p: &Path| p.strip_prefix(root).unwrap_or(p).to_string_lossy().to_lowercase().replace('\\', "/");
+    let by = |pred: &dyn Fn(&str) -> bool| -> Vec<&PathBuf> { all.iter().filter(|p| pred(&rel(p))).collect() };
+    for hits in [by(&|r| r == q), by(&|r| r.ends_with(&q)), by(&|r| r.contains(&q))] {
+        match hits.len() {
+            0 => continue,
+            1 => return Ok(fs::canonicalize(hits[0]).unwrap_or_else(|_| hits[0].clone())),
+            _ => {
+                let names: Vec<String> = hits.iter().take(6).map(|p| rel(p)).collect();
+                return Err(format!("`{query}` matches several samples: {}", names.join(", ")));
+            }
+        }
+    }
+    Err(format!(
+        "no sample `{query}` (looked in {}). Call ghostnote_instruments to list the samples, or give a full path.",
+        root.display()
+    ))
+}
+
+/* ================================================================= listing */
+
+fn param_json(p: &ParamInfo) -> Value {
+    json!({ "name": p.name, "unit": p.unit, "min": p.min, "max": p.max, "default": p.default_value })
+}
+
+/// Everything a song description may name: instruments, effects, VSTs on this machine, samples.
+pub fn instruments(plugins_dir: &Path) -> Value {
+    let h = Headless::new(plugins_dir);
+    let (mut inst, mut fx) = (Vec::new(), Vec::new());
+    for p in h.registry().list() {
+        let params = params_of(&h, &Found { id: p.metadata.id.clone(), name: String::new(), path: None, effect: None });
+        let entry = json!({
+            "id": p.metadata.id,
+            "name": p.metadata.name,
+            "params": params.iter().map(param_json).collect::<Vec<_>>(),
+        });
+        if p.metadata.category == dspf_api::DspfCategory::Effect {
+            fx.push(entry);
+        } else {
+            inst.push(entry);
+        }
+    }
+    inst.push(json!({
+        "id": SAMPLER_ID,
+        "name": "Sampler",
+        "note": "Used automatically by a channel's `sample`; do not name it as an instrument.",
+        "params": sampler_params().iter().map(param_json).collect::<Vec<_>>(),
+    }));
+    let vst: Vec<Value> = vst_host::scan_all(plugins_dir)
+        .iter()
+        .map(|f| json!({ "id": vst_host::plugin_id(f), "name": f.name, "format": f.format.as_str() }))
+        .collect();
+    let root = samples_dir(plugins_dir);
+    let samples: Vec<String> = list_samples(&root)
+        .iter()
+        .map(|p| p.strip_prefix(&root).unwrap_or(p).to_string_lossy().replace('\\', "/"))
+        .collect();
+    json!({
+        "instruments": inst,
+        "effects": fx,
+        "vst_plugins": vst,
+        "vst_note": "VST2/VST3 plugins (guitars, synths, amps) can be named as an instrument or effect and play in the app, but the command-line tool cannot render them yet, so they are silent in ghostnote_render.",
+        "sample_root": root.to_string_lossy(),
+        "samples": samples,
+    })
+}
+
+/* ================================================================= parsing music */
+
+/// `E3`, `F#4`, `Bb2`, `c-1`: C4 is 60.
+pub fn parse_pitch(s: &str) -> Result<u8> {
+    let t = s.trim();
+    let mut chars = t.chars();
+    let letter = chars.next().ok_or("an empty note name")?;
+    let base: i32 = match letter.to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return Err(format!("`{s}` is not a note name (use e.g. C4, F#3, Bb2, or a MIDI number)")),
+    };
+    let rest: String = chars.collect();
+    let mut acc = 0;
+    let mut digits = rest.as_str();
+    while let Some(c) = digits.chars().next() {
+        match c {
+            '#' | '♯' => acc += 1,
+            'b' | '♭' => acc -= 1,
+            _ => break,
+        }
+        digits = &digits[c.len_utf8()..];
+    }
+    let octave: i32 = digits.parse().map_err(|_| format!("`{s}` has no octave number (use e.g. E3)"))?;
+    let midi = (octave + 1) * 12 + base + acc;
+    u8::try_from(midi).ok().filter(|m| *m <= 127).ok_or_else(|| format!("`{s}` is outside the MIDI range"))
+}
+
+fn pitches(p: &Pitch) -> Result<Vec<u8>> {
+    let one = |m: &u8| if *m <= 127 { Ok(*m) } else { Err(format!("{m} is outside the MIDI range 0-127")) };
+    match p {
+        Pitch::Midi(m) => Ok(vec![one(m)?]),
+        Pitch::Name(n) => Ok(vec![parse_pitch(n)?]),
+        Pitch::Chord(list) => {
+            if list.is_empty() {
+                return Err("a chord has no notes".into());
+            }
+            list.iter()
+                .map(|x| match x {
+                    PitchOne::Midi(m) => one(m),
+                    PitchOne::Name(n) => parse_pitch(n),
+                })
+                .collect()
+        }
+    }
+}
+
+/// Steps and velocities for a hit pattern. Text repeats to fill `total` steps.
+fn hit_steps(h: &Hits, total: f32) -> Result<Vec<(f32, f32)>> {
+    match h {
+        Hits::Steps(list) => list
+            .iter()
+            .map(|&s| if s >= 0.0 && s < total { Ok((s, 0.85)) } else { Err(format!("hit at step {s} is outside the pattern (0 to {})", total - 1.0)) })
+            .collect(),
+        Hits::Text(t) => {
+            let cells: Vec<Option<f32>> = t
+                .chars()
+                .filter(|c| !matches!(c, ' ' | '|'))
+                .map(|c| match c {
+                    'x' => Ok(Some(0.85)),
+                    'X' => Ok(Some(1.0)),
+                    'o' => Ok(Some(0.5)),
+                    '.' | '-' | '_' => Ok(None),
+                    other => Err(format!("`{other}` in a hit pattern (use x X o . only)")),
+                })
+                .collect::<Result<_>>()?;
+            if cells.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok((0..total as usize).filter_map(|i| cells[i % cells.len()].map(|v| (i as f32, v))).collect())
+        }
+    }
+}
+
+/* ================================================================= composing */
+
+fn key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
+    let req: Request = serde_json::from_value(args.clone()).map_err(|e| format!("the song description is not valid: {e}"))?;
+    let path = PathBuf::from(&req.project);
+    if !gp::document::has_extension(&path) {
+        return Err("`project` must be a .gnote file path".into());
+    }
+    if path.exists() && !req.overwrite {
+        return Err(format!("{} already exists; pass overwrite: true to replace it", path.display()));
+    }
+    if req.channels.is_empty() {
+        return Err("`channels` needs at least one sound".into());
+    }
+    if req.patterns.is_empty() {
+        return Err("`patterns` needs at least one pattern".into());
+    }
+    if req.patterns.len() > MAX_PATTERNS {
+        return Err(format!("at most {MAX_PATTERNS} patterns"));
+    }
+
+    let h = Headless::new(plugins_dir);
+    // Scanning for VSTs is slow, so look once and search the result for every sound.
+    let known = candidates(&h);
+    let samples_root = samples_dir(plugins_dir);
+    let mut project = Project::blank();
+    project.name = req.name.clone().unwrap_or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Song".into()));
+    if let Some(bpm) = req.bpm {
+        if !(20.0..=300.0).contains(&bpm) {
+            return Err("`bpm` must be between 20 and 300".into());
+        }
+        project.bpm = bpm;
+    }
+    if let Some(s) = req.swing {
+        project.swing = s.clamp(0.0, 1.0);
+    }
+    if let Some(v) = req.master_volume {
+        project.master_volume = v.clamp(0.0, 1.5);
+    }
+    let mut warnings = Vec::new();
+
+    // Channels, each on its own mixer track while there are tracks to give.
+    let mut by_name: BTreeMap<String, u32> = BTreeMap::new();
+    let mut channels_out = Vec::new();
+    for spec in &req.channels {
+        let who = format!("channel `{}`", spec.name);
+        if by_name.contains_key(&key(&spec.name)) {
+            return Err(format!("{who}: two channels share this name"));
+        }
+        let (found, sample_path, sound) = match (&spec.instrument, &spec.sample) {
+            (Some(_), Some(_)) => return Err(format!("{who}: give `instrument` or `sample`, not both")),
+            (None, None) => return Err(format!("{who}: needs an `instrument` or a `sample`")),
+            (Some(i), None) => {
+                let f = find_plugin(&known, i, false).map_err(|e| format!("{who}: {e}"))?;
+                let sound = f.name.clone();
+                (f, None, sound)
+            }
+            (None, Some(s)) => {
+                let file = find_sample(s, &samples_root).map_err(|e| format!("{who}: {e}"))?;
+                let f = Found { id: SAMPLER_ID.into(), name: "Sampler".into(), path: None, effect: Some(false) };
+                let sound = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                (f, Some(file.to_string_lossy().into_owned()), sound)
+            }
+        };
+        let params = params_of(&h, &found);
+        let param_values = param_values(&params, &spec.params, &who)?;
+        let id = project.alloc_channel_id();
+        let renders_here = found.path.is_none();
+        if !renders_here {
+            warnings.push(format!("{who} uses the VST plugin {}: it plays in the app but is silent in command-line renders", found.name));
+        }
+        project.channels.push(Channel {
+            id,
+            name: spec.name.clone(),
+            plugin_id: found.id.clone(),
+            color: PALETTE[id as usize % PALETTE.len()],
+            volume: spec.volume.unwrap_or(0.82).clamp(0.0, 1.5),
+            pan: spec.pan.unwrap_or(0.0).clamp(-1.0, 1.0),
+            muted: spec.muted,
+            solo: false,
+            param_values,
+            mixer_track: project.free_mixer_track(),
+            sample_path,
+            plugin_path: found.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        });
+        by_name.insert(key(&spec.name), id);
+        channels_out.push(ChannelOut { name: spec.name.clone(), sound, renders_here });
+    }
+
+    // Effects: on the channel's mixer track, then on master.
+    for (spec, ch) in req.channels.iter().zip(project.channels.clone()) {
+        if spec.effects.is_empty() {
+            continue;
+        }
+        let track = ch.mixer_track.ok_or_else(|| format!("channel `{}`: no free mixer track for its effects (16 tracks)", spec.name))?;
+        for (slot, fx) in spec.effects.iter().enumerate() {
+            let slots = &mut project.mixer[track as usize - 1].effects;
+            if slot >= FX_SLOTS {
+                return Err(format!("channel `{}`: at most {FX_SLOTS} effects", spec.name));
+            }
+            slots[slot] = Some(effect_slot(&h, &known, fx, &format!("channel `{}` effect", spec.name), &mut warnings)?);
+        }
+    }
+    if req.master_effects.len() > FX_SLOTS {
+        return Err(format!("at most {FX_SLOTS} master effects"));
+    }
+    for (slot, fx) in req.master_effects.iter().enumerate() {
+        project.master_effects[slot] = Some(effect_slot(&h, &known, fx, "master effect", &mut warnings)?);
+    }
+
+    // Patterns.
+    let ids: Vec<u32> = project.channels.iter().map(|c| c.id).collect();
+    let mut patterns_out = Vec::new();
+    let mut bars_of = Vec::new();
+    let mut pattern_index: BTreeMap<String, usize> = BTreeMap::new();
+    let mut total_notes = 0usize;
+    project.patterns.clear();
+    for spec in &req.patterns {
+        let who = format!("pattern `{}`", spec.name);
+        if pattern_index.contains_key(&key(&spec.name)) {
+            return Err(format!("{who}: two patterns share this name"));
+        }
+        let bars = spec.bars.unwrap_or(1);
+        if !(1..=MAX_BARS_PER_PATTERN).contains(&bars) {
+            return Err(format!("{who}: `bars` must be 1 to {MAX_BARS_PER_PATTERN}; put longer parts on the arrangement instead"));
+        }
+        let total = bars as f32 * 16.0;
+        let mut pat = Pattern::new(spec.name.clone(), (bars as usize * 16).min(64), &ids);
+        let mut count = 0usize;
+        let mut add = |pat: &mut Pattern, project: &mut Project, ch: u32, pitch: u8, start: f32, len: f32, vel: f32| {
+            let id = project.alloc_note_id();
+            pat.tracks
+                .iter_mut()
+                .find(|t: &&mut ChannelPattern| t.channel_id == ch)
+                .expect("every channel has a track")
+                .notes
+                .push(PianoNote { id, pitch, start_step: start, duration_steps: len, velocity: vel });
+        };
+        for (i, n) in spec.notes.iter().enumerate() {
+            let at = format!("{who}, note {}", i + 1);
+            let ch = *by_name.get(&key(&n.channel)).ok_or_else(|| format!("{at}: no channel named `{}`", n.channel))?;
+            let list = pitches(&n.pitch).map_err(|e| format!("{at}: {e}"))?;
+            let len = n.length.unwrap_or(1.0);
+            let vel = n.velocity.unwrap_or(0.8).clamp(0.05, 1.0);
+            let strum = n.strum.unwrap_or(0.0).max(0.0);
+            if !(len > 0.0) || !n.start.is_finite() || n.start < 0.0 {
+                return Err(format!("{at}: `start` must be 0 or more and `length` above 0"));
+            }
+            for (k, p) in list.iter().enumerate() {
+                let start = n.start + k as f32 * strum;
+                if start >= total {
+                    return Err(format!("{at}: starts at step {start}, after the pattern ends at {total}"));
+                }
+                add(&mut pat, &mut project, ch, *p, start, len.min(total - start).max(0.25), vel);
+                count += 1;
+            }
+        }
+        for (name, hits) in &spec.hits {
+            let at = format!("{who}, hits of `{name}`");
+            let ch = *by_name.get(&key(name)).ok_or_else(|| format!("{at}: no channel with that name"))?;
+            for (start, vel) in hit_steps(hits, total).map_err(|e| format!("{at}: {e}"))? {
+                add(&mut pat, &mut project, ch, 60, start, 0.5, vel);
+                count += 1;
+            }
+        }
+        total_notes += count;
+        if total_notes > MAX_NOTES {
+            return Err(format!("more than {MAX_NOTES} notes; shorten the song or reuse patterns on the arrangement"));
+        }
+        for t in &mut pat.tracks {
+            t.notes.sort_by(|a, b| a.start_step.total_cmp(&b.start_step).then(a.pitch.cmp(&b.pitch)));
+        }
+        pattern_index.insert(key(&spec.name), project.patterns.len());
+        project.patterns.push(pat);
+        bars_of.push(bars);
+        patterns_out.push(PatternOut { name: spec.name.clone(), bars, notes: count });
+    }
+    project.active_pattern = 0;
+
+    // Arrangement.
+    project.arrangement.clear();
+    let mut next_id = 1u32;
+    let mut end_bar = 0.0f64;
+    let mut push_clip = |project: &mut Project, track: u32, bar: f64, pattern: usize, len: f64| {
+        project.arrangement.push(ArrangementClip { id: next_id, track, bar, pattern, length_bars: len, muted: false, offset_bars: 0.0 });
+        next_id += 1;
+        end_bar = end_bar.max(bar + len);
+    };
+    if req.arrangement.is_empty() {
+        let mut bar = 0.0;
+        for (i, b) in bars_of.iter().enumerate() {
+            push_clip(&mut project, 0, bar, i, *b as f64);
+            bar += *b as f64;
+        }
+    } else {
+        for (i, c) in req.arrangement.iter().enumerate() {
+            let at = format!("arrangement clip {}", i + 1);
+            let pat = match &c.pattern {
+                PatternRef::Name(n) => *pattern_index.get(&key(n)).ok_or_else(|| format!("{at}: no pattern named `{n}`"))?,
+                PatternRef::Number(n) if (1..=bars_of.len() as u32).contains(n) => *n as usize - 1,
+                PatternRef::Number(n) => return Err(format!("{at}: there is no pattern number {n}")),
+            };
+            if !(c.bar >= 0.0) || c.bars.is_some_and(|b| !(b > 0.0)) {
+                return Err(format!("{at}: `bar` must be 0 or more and `bars` above 0"));
+            }
+            push_clip(&mut project, c.track.unwrap_or(0), c.bar, pat, c.bars.unwrap_or(bars_of[pat] as f64));
+        }
+    }
+    project.normalize();
+
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let (_doc, report) = gp::Document::create(&path, &mut project, "Composed with the Ghostnote MCP server").map_err(|e| e.to_string())?;
+    warnings.extend(report.warnings);
+
+    let rendered = match &req.render_to {
+        None => None,
+        Some(out) => {
+            let loaded = ops::load_project(&path)?;
+            let out = PathBuf::from(out);
+            let opts = ops::RenderOptions::for_file(&out, None, None, None)?;
+            let mut hh = Headless::new(plugins_dir);
+            Some(ops::render(&loaded, &mut hh, &out, opts, req.overwrite, &mut |_| {})?)
+        }
+    };
+    if let Some(r) = &rendered {
+        warnings.extend(r.warnings.iter().cloned());
+    }
+
+    let seconds = (end_bar * 4.0 * 60.0 / project.bpm as f64) as f32;
+    serde_json::to_value(Composed {
+        project: path.to_string_lossy().into_owned(),
+        bpm: project.bpm,
+        bars: end_bar,
+        seconds,
+        channels: channels_out,
+        patterns: patterns_out,
+        clips: project.arrangement.len(),
+        warnings,
+        rendered,
+    })
+    .map_err(|e| e.to_string())
+}
+
+fn effect_slot(h: &Headless, known: &[Found], fx: &EffectSpec, who: &str, warnings: &mut Vec<String>) -> Result<EffectSlot> {
+    let found = find_plugin(known, &fx.plugin, true).map_err(|e| format!("{who}: {e}"))?;
+    let params = params_of(h, &found);
+    if found.path.is_some() {
+        warnings.push(format!("{who} {} is a VST plugin: it plays in the app but is skipped by command-line renders", found.name));
+    }
+    Ok(EffectSlot {
+        plugin_id: found.id.clone(),
+        name: found.name.clone(),
+        enabled: true,
+        param_values: param_values(&params, &fx.params, &format!("{who} {}", found.name))?,
+        plugin_path: found.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        mix: fx.mix.unwrap_or(1.0).clamp(0.0, 1.0),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_names_follow_c4_is_60() {
+        assert_eq!(parse_pitch("C4").unwrap(), 60);
+        assert_eq!(parse_pitch("a4").unwrap(), 69);
+        assert_eq!(parse_pitch("F#3").unwrap(), 54);
+        assert_eq!(parse_pitch("Bb2").unwrap(), 46);
+        assert_eq!(parse_pitch("E2").unwrap(), 40);
+        assert_eq!(parse_pitch("C-1").unwrap(), 0);
+        assert!(parse_pitch("H4").is_err());
+        assert!(parse_pitch("C").is_err());
+        assert!(parse_pitch("G10").is_err());
+    }
+
+    #[test]
+    fn hit_text_repeats_and_reads_accents() {
+        let h = Hits::Text("X.o.".into());
+        let steps = hit_steps(&h, 8.0).unwrap();
+        assert_eq!(steps, vec![(0.0, 1.0), (2.0, 0.5), (4.0, 1.0), (6.0, 0.5)]);
+        assert!(hit_steps(&Hits::Text("x?".into()), 4.0).is_err());
+        assert!(hit_steps(&Hits::Steps(vec![16.0]), 16.0).is_err());
+    }
+}

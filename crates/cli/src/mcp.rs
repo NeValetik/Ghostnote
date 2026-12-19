@@ -9,15 +9,31 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::ops;
+use crate::{compose, ops};
+
+const COMPOSE_HELP: &str = "Write a whole song as a new .gnote project from one description, and optionally render it. \
+The description is the complete song, so to change it send it again with overwrite: true. Time is counted in 16th \
+notes inside a pattern (4 = a beat, 16 = a bar; patterns are 1-4 bars) and in bars on the arrangement. Pitches are \
+MIDI numbers or names (C4 = 60; E2 is the low string of a guitar). A channel has an `instrument` (id or name from \
+ghostnote_instruments) or a `sample`. Drums: use `hits` strings such as \"x...x...x...x...\" instead of listing \
+notes. A guitar is `pluck` with notes or chords (pitch: [\"E3\",\"B3\",\"E4\"], strum: 0.4); raise its Drive for an \
+electric sound. Put repeated sections on the arrangement rather than copying patterns. Effects go on a channel or on \
+master by name (reverb, delay, compressor...). Example: {\"project\":\"song.gnote\",\"bpm\":96,\"channels\":[\
+{\"name\":\"Guitar\",\"instrument\":\"pluck\",\"effects\":[{\"plugin\":\"reverb\"}]},{\"name\":\"Kick\",\"instrument\":\"kick\"}],\
+\"patterns\":[{\"name\":\"A\",\"bars\":2,\"notes\":[{\"channel\":\"Guitar\",\"pitch\":[\"E3\",\"B3\",\"E4\"],\"start\":0,\"length\":8,\"strum\":0.4}],\
+\"hits\":{\"Kick\":\"x...x...x...x...\"}}],\"arrangement\":[{\"pattern\":\"A\",\"bar\":0,\"bars\":8}],\"render_to\":\"song.wav\"}. Replaces nothing unless overwrite is true.";
 
 const SUPPORTED: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Ghostnote is a DAW whose projects are single .gnote files. Every tool takes \
-`project`: the project folder. Use ghostnote_info to see what is in a project, ghostnote_validate to check it \
-can be played, ghostnote_render / ghostnote_stems / ghostnote_loudness for audio, ghostnote_midi_export and \
-ghostnote_midi_import for MIDI, and ghostnote_plugins / ghostnote_install_plugins for plugins the project \
-needs. VST2/VST3 plugins are not rendered by this server yet; channels that use them are reported as warnings.";
+const INSTRUCTIONS: &str = "Ghostnote is a DAW whose projects are single .gnote files. To WRITE a song: call \
+ghostnote_instruments to see the sounds (built-in instruments such as the plucked-string guitar `pluck`, drums, \
+synths, effects, installed VSTs, and the sample pack), then ghostnote_compose with the whole song as one description \
+(channels, patterns of notes, an arrangement, effects); send it again with overwrite: true to revise it. Set \
+`render_to` to hear it as a .wav. To INSPECT or EXPORT a project: every other tool takes `project` (the .gnote \
+path): ghostnote_info, ghostnote_validate, ghostnote_render / ghostnote_stems / ghostnote_loudness for audio, \
+ghostnote_midi_export and ghostnote_midi_import for MIDI, ghostnote_plugins / ghostnote_install_plugins for plugins \
+the project needs. VST2/VST3 plugins play in the app but are not rendered by this server yet; channels that use them \
+are reported as warnings, so use built-in instruments when you need to render here.";
 
 /// Runs the server until the input closes.
 pub fn serve(input: impl BufRead, mut output: impl Write, plugins_dir: &Path) -> std::io::Result<()> {
@@ -77,6 +93,57 @@ fn error(id: Value, code: i32, message: &str) -> String {
 
 /* ------------------------------------------------------------------ tools */
 
+const COMPOSE_SCHEMA: &str = r#"{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["project", "channels", "patterns"],
+  "properties": {
+                "project": { "type": "string", "description": "The .gnote file to write." },
+                "overwrite": { "type": "boolean", "description": "Replace the file (and render_to) if it exists. Default false." },
+                "render_to": { "type": "string", "description": "Also render the song to this .wav or .mp3 file." },
+                "name": { "type": "string" },
+                "bpm": { "type": "number", "minimum": 20, "maximum": 300 },
+                "swing": { "type": "number", "minimum": 0, "maximum": 1 },
+                "master_volume": { "type": "number", "minimum": 0, "maximum": 1.5 },
+                "channels": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
+                    "name": { "type": "string" },
+                    "instrument": { "type": "string", "description": "Instrument id or name, e.g. pluck, kick, sub-synth, ext.vst3.kars." },
+                    "sample": { "type": "string", "description": "Instead of instrument: a sample path, or part of a name from the sample pack, e.g. Kicks/DS Kick 01." },
+                    "volume": { "type": "number", "minimum": 0, "maximum": 1.5 },
+                    "pan": { "type": "number", "minimum": -1, "maximum": 1 },
+                    "muted": { "type": "boolean" },
+                    "params": { "type": "object", "additionalProperties": { "type": "number" }, "description": "Parameter name -> value, in the unit ghostnote_instruments lists." },
+                    "effects": { "type": "array", "items": { "type": "object", "properties": {
+                        "plugin": { "type": "string" }, "mix": { "type": "number", "minimum": 0, "maximum": 1, "description": "How much of the effect is heard, 0 to 1 (default 1)." }, "params": { "type": "object", "additionalProperties": { "type": "number" } } }, "required": ["plugin"] } }
+                }, "required": ["name"] } },
+                "patterns": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
+                    "name": { "type": "string" },
+                    "bars": { "type": "integer", "minimum": 1, "maximum": 4 },
+                    "notes": { "type": "array", "items": { "type": "object", "properties": {
+                        "channel": { "type": "string" },
+                        "pitch": { "description": "MIDI number, a name like E3 or F#4 (C4 = 60), or an array of either for a chord." },
+                        "start": { "type": "number", "description": "In 16th notes from the pattern start: 4 = a beat, 16 = a bar." },
+                        "length": { "type": "number", "description": "In 16th notes. Default 1." },
+                        "velocity": { "type": "number", "minimum": 0.05, "maximum": 1 },
+                        "strum": { "type": "number", "description": "Chords: delay between notes in 16ths (0.25-0.5 sounds like a strum)." }
+                    }, "required": ["channel", "pitch", "start"] } },
+                    "hits": { "type": "object", "description": "Drum hits by channel name: a string with one character per 16th note (x hit, X accent, o ghost, . rest; repeats to fill the pattern) or an array of step numbers.", "additionalProperties": { "oneOf": [ { "type": "string" }, { "type": "array", "items": { "type": "number" } } ] } }
+                }, "required": ["name"] } },
+                "arrangement": { "type": "array", "description": "Which pattern plays when. Omit to play every pattern once in order.", "items": { "type": "object", "properties": {
+                    "pattern": { "description": "Pattern name, or its number (1 is the first)." },
+                    "bar": { "type": "number", "minimum": 0, "description": "Start, in bars from the beginning." },
+                    "bars": { "type": "number", "minimum": 0, "description": "How many bars it plays (loops the pattern if longer). Default: the pattern's length." },
+                    "track": { "type": "integer", "minimum": 0 }
+                }, "required": ["pattern", "bar"] } },
+                "master_effects": { "type": "array", "items": { "type": "object", "properties": {
+                    "plugin": { "type": "string" }, "mix": { "type": "number", "minimum": 0, "maximum": 1, "description": "How much of the effect is heard, 0 to 1 (default 1)." }, "params": { "type": "object", "additionalProperties": { "type": "number" } } }, "required": ["plugin"] } }
+  }
+}"#;
+
+fn compose_schema() -> Value {
+    serde_json::from_str(COMPOSE_SCHEMA).expect("the compose schema is valid JSON")
+}
+
 fn schema(props: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
 }
@@ -87,6 +154,18 @@ fn tools() -> Value {
     let rate = json!({ "type": "integer", "minimum": 22050, "maximum": 192000, "description": "Sample rate in Hz. Default 44100." });
     let bits = json!({ "type": "integer", "enum": [16, 24, 32], "description": "WAV bit depth (32 is float). Default 24." });
     json!([
+        {
+            "name": "ghostnote_instruments",
+            "description": "List every sound a song can use: built-in instruments and effects with their parameters (name, unit, range, default), installed VST plugins, and the audio files of the sample pack. Call this before ghostnote_compose.",
+            "inputSchema": schema(json!({}), &[]),
+            "annotations": { "readOnlyHint": true, "idempotentHint": true }
+        },
+        {
+            "name": "ghostnote_compose",
+            "description": COMPOSE_HELP,
+            "inputSchema": compose_schema(),
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true }
+        },
         {
             "name": "ghostnote_info",
             "description": "Summarize a project: tempo, channels and their plugins, patterns, arrangement length and automation.",
@@ -204,6 +283,11 @@ fn to_json<T: serde::Serialize>(v: T) -> Result<Value, String> {
 }
 
 fn run(name: &str, args: &Value, plugins_dir: &Path) -> Result<Value, String> {
+    match name {
+        "ghostnote_instruments" => return Ok(compose::instruments(plugins_dir)),
+        "ghostnote_compose" => return compose::compose(args, plugins_dir),
+        _ => {}
+    }
     let project = PathBuf::from(text(args, "project")?);
     let mut quiet = |_: f32| {};
     match name {

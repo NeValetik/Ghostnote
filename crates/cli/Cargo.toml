@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 engine.workspace = true
 plugins-builtin.workspace = true
+dspf-api.workspace = true
 dspf-host.workspace = true
 vst-host.workspace = true
 ghostnote-project.workspace = true
