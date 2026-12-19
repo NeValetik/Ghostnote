@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="Ghostnote" width="900">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-lockup-dark.png">
+  <img src="docs/assets/logo-lockup-light.png" alt="Ghostnote" height="72">
+</picture>
 
 **Ghostnote :: Your free, open-source studio for beats, melodies and mixes.**
 
