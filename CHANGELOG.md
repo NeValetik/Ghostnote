@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- Ghostnote Soft Clip, a built-in effect that rounds off peaks instead of chopping them. Drag the handles on its curve to set the ceiling and the knee.
+- Built-in effects open in their own window, like plugins do.
+- Piano roll: notes from the pattern's other channels show as muted gray ghosts, and the roll scrolls to a channel's notes when you open it.
+- Piano roll: highlight a scale (Major, Minor, the modes, pentatonics, Blues and more) on the grid and the keys.
+- Install free plugins one at a time, or all at once, from the Get free plugins window, which also links to each project's source.
+- Four more free plugins to download: AIDA-X and Fire for guitar, Wolf Shaper, and the Kars plucked-string synth.
+- Get free plugins is also in the Add instrument menu, the Add menu and the new Replace with menu.
+- Right-click a channel in the rack to replace its sound with an installed plugin; the pattern stays.
+- Help > About lists the open-source plugins, with their licenses and links. The README has the same list.
+- Channel Rack and Playlist / Piano roll can be closed and brought back from the View menu.
+
+### Changed
+
+- The close button of a window sits at the right end of its header.
+- Opening a piano roll or the playlist brings its window back if it was closed.
+
 ## [0.0.3]
 
 ### Added
