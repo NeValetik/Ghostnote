@@ -3,6 +3,7 @@
 pub mod drums;
 pub mod effects;
 pub mod equalizer;
+pub mod pluck;
 pub mod sampler;
 pub mod sub_synth;
 pub mod wave_synth;
@@ -13,6 +14,7 @@ pub use effects::{
     SaturatorFx, SoftClipFx, soft_clip_curve,
 };
 pub use equalizer::{DEPECHE_EQ_ID, DepecheEqualizer};
+pub use pluck::{PLUCK_ID, PluckSynth};
 pub use sampler::{SAMPLER_ID, SampleData, SamplerInstance, decode_file, sampler_params};
 pub use sub_synth::SubSynth;
 pub use wave_synth::{SAW, SINE, SQUARE, TRIANGLE, WaveSynth};
@@ -26,6 +28,7 @@ pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register_builtin::<HiHatSynth>();
     registry.register_builtin::<ClapSynth>();
     registry.register_builtin::<SubSynth>();
+    registry.register_builtin::<PluckSynth>();
     registry.register_builtin::<WaveSynth<SINE>>();
     registry.register_builtin::<WaveSynth<TRIANGLE>>();
     registry.register_builtin::<WaveSynth<SQUARE>>();
