@@ -188,6 +188,13 @@ pub enum EngineCommand {
         slot: usize,
         plugin: Option<Box<dyn PluginInstance>>,
         enabled: bool,
+        /// Wet/dry, 0..=1.
+        mix: f32,
+    },
+    SetFxMix {
+        bus: usize,
+        slot: usize,
+        mix: f32,
     },
     SetFxEnabled {
         bus: usize,
@@ -279,6 +286,7 @@ impl MetronomeClick {
 struct FxSlotRuntime {
     plugin: Box<dyn PluginInstance>,
     enabled: bool,
+    mix: f32,
 }
 
 struct AudioState {
@@ -303,6 +311,9 @@ struct AudioState {
     ch_right: Vec<f32>,
     mix_left: Vec<f32>,
     mix_right: Vec<f32>,
+    /// Scratch copy of a bus before an effect, for the wet/dry blend.
+    dry_left: Vec<f32>,
+    dry_right: Vec<f32>,
     inserts: [MixerInsert; MIXER_INSERTS],
     bus_left: Vec<Vec<f32>>,
     bus_right: Vec<Vec<f32>>,
@@ -499,21 +510,34 @@ impl AudioState {
                     slot,
                     plugin,
                     enabled,
+                    mix,
                 } => {
                     if slot < FX_SLOTS {
                         let old = if bus == 0 {
                             self.master_fx
                                 .get_mut(slot)
-                                .and_then(|c| std::mem::replace(c, plugin.map(|p| FxSlotRuntime { plugin: p, enabled })))
+                                .and_then(|c| std::mem::replace(c, plugin.map(|p| FxSlotRuntime { plugin: p, enabled, mix: mix.clamp(0.0, 1.0) })))
                         } else {
                             self.insert_fx
                                 .get_mut(bus - 1)
                                 .and_then(|v| v.get_mut(slot))
-                                .and_then(|c| std::mem::replace(c, plugin.map(|p| FxSlotRuntime { plugin: p, enabled })))
+                                .and_then(|c| std::mem::replace(c, plugin.map(|p| FxSlotRuntime { plugin: p, enabled, mix: mix.clamp(0.0, 1.0) })))
                         };
                         if let Some(old) = old {
                             self.discard(old.plugin);
                         }
+                    }
+                }
+                EngineCommand::SetFxMix { bus, slot, mix } => {
+                    let target = if bus == 0 {
+                        self.master_fx.get_mut(slot)
+                    } else {
+                        self.insert_fx
+                            .get_mut(bus - 1)
+                            .and_then(|v| v.get_mut(slot))
+                    };
+                    if let Some(Some(fx)) = target {
+                        fx.mix = mix.clamp(0.0, 1.0);
                     }
                 }
                 EngineCommand::SetFxEnabled { bus, slot, enabled } => {
@@ -923,10 +947,13 @@ impl AudioState {
             for slot in &mut self.insert_fx[b] {
                 if let Some(fx) = slot {
                     if fx.enabled {
-                        fx.plugin.process(
+                        crate::render::process_with_mix(
+                            &mut *fx.plugin,
+                            fx.mix,
                             &mut self.bus_left[b][..frames],
                             &mut self.bus_right[b][..frames],
-                            &[],
+                            &mut self.dry_left,
+                            &mut self.dry_right,
                             &host_info,
                         );
                     }
@@ -953,10 +980,13 @@ impl AudioState {
         for slot in &mut self.master_fx {
             if let Some(fx) = slot {
                 if fx.enabled {
-                    fx.plugin.process(
+                    crate::render::process_with_mix(
+                        &mut *fx.plugin,
+                        fx.mix,
                         &mut self.mix_left[..frames],
                         &mut self.mix_right[..frames],
-                        &[],
+                        &mut self.dry_left,
+                        &mut self.dry_right,
                         &host_info,
                     );
                 }
@@ -1254,6 +1284,8 @@ impl AudioEngine {
             ch_right: vec![0.0; 2048],
             mix_left: vec![0.0; 2048],
             mix_right: vec![0.0; 2048],
+            dry_left: vec![0.0; 2048],
+            dry_right: vec![0.0; 2048],
             inserts: std::array::from_fn(|_| MixerInsert::default()),
             bus_left: vec![vec![0.0; 2048]; MIXER_INSERTS],
             bus_right: vec![vec![0.0; 2048]; MIXER_INSERTS],
@@ -1608,6 +1640,8 @@ mod resume_tests {
             ch_right: vec![0.0; 2048],
             mix_left: vec![0.0; 2048],
             mix_right: vec![0.0; 2048],
+            dry_left: vec![0.0; 2048],
+            dry_right: vec![0.0; 2048],
             inserts: std::array::from_fn(|_| MixerInsert::default()),
             bus_left: vec![vec![0.0; 2048]; MIXER_INSERTS],
             bus_right: vec![vec![0.0; 2048]; MIXER_INSERTS],

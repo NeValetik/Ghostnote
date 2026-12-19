@@ -25,6 +25,7 @@ interface MixerViewProps {
   onSetFxSlot: (bus: number, slot: number, pluginId: string | null, customName?: string) => void;
   onSetFxEnabled: (bus: number, slot: number, enabled: boolean) => void;
   onSetFxParam: (bus: number, slot: number, paramId: number, value: number) => void;
+  onSetFxMix: (bus: number, slot: number, mix: number) => void;
   onMoveFxSlot: (bus: number, from: number, to: number) => void;
   onOpenFxEditor: (bus: number, slot: number) => void;
   onOpenDepecheEq: (bus: number, slot: number) => void;
@@ -223,6 +224,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
   onSetFxSlot,
   onSetFxEnabled,
   onSetFxParam,
+  onSetFxMix,
   onMoveFxSlot,
   onOpenFxEditor,
   onOpenDepecheEq,
@@ -517,6 +519,24 @@ export const MixerView: React.FC<MixerViewProps> = ({
                   </span>
                   {fx && (
                     <>
+                      <span
+                        className="fx-mix"
+                        title="Effect mix: how much of this effect is heard"
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                      >
+                        <Knob
+                          value={fx.mix ?? 1}
+                          min={0}
+                          max={1}
+                          defaultValue={1}
+                          size={16}
+                          accent={KNOB_NEUTRAL}
+                          onChange={(v) => onSetFxMix(activeBus, idx, v)}
+                          onHint={(h) => onSetHint(h || `${fx.name} · effect mix: ${Math.round((fx.mix ?? 1) * 100)}%`)}
+                        />
+                      </span>
                       <span
                         className="fx-drag-handle"
                         title="Drag to reorder effect in stack"

@@ -31,6 +31,35 @@ pub struct RenderFxSlot {
     /// The slot it came from (0-based), so automation can find it even when empty slots are skipped.
     pub slot: usize,
     pub plugin: Box<dyn PluginInstance>,
+    /// Wet/dry: 1 is the effect alone, 0 the untouched signal.
+    pub mix: f32,
+}
+
+/// Runs an effect on a bus and blends the result with what went in. At 0 the effect still runs,
+/// so reverb and delay tails are alive when the knob comes back up. `dry_*` are scratch buffers
+/// at least as long as the block.
+pub fn process_with_mix(
+    plugin: &mut dyn PluginInstance,
+    mix: f32,
+    left: &mut [f32],
+    right: &mut [f32],
+    dry_left: &mut [f32],
+    dry_right: &mut [f32],
+    host: &DspfHostInfo,
+) {
+    let frames = left.len().min(right.len());
+    if mix >= 0.999 {
+        plugin.process(left, right, &[], host);
+        return;
+    }
+    dry_left[..frames].copy_from_slice(&left[..frames]);
+    dry_right[..frames].copy_from_slice(&right[..frames]);
+    plugin.process(left, right, &[], host);
+    let m = mix.clamp(0.0, 1.0);
+    for i in 0..frames {
+        left[i] = dry_left[i] + (left[i] - dry_left[i]) * m;
+        right[i] = dry_right[i] + (right[i] - dry_right[i]) * m;
+    }
 }
 
 pub struct RenderedAudio {
@@ -340,6 +369,8 @@ pub fn render_song_with_fx(
     let mut right = Vec::with_capacity(max_samples);
     let (mut ch_l, mut ch_r) = (vec![0.0f32; BLOCK], vec![0.0f32; BLOCK]);
     let (mut mix_l, mut mix_r) = (vec![0.0f32; BLOCK], vec![0.0f32; BLOCK]);
+    let mut dry_l = vec![0.0f32; BLOCK];
+    let mut dry_r = vec![0.0f32; BLOCK];
     let mut bus_l = vec![vec![0.0f32; BLOCK]; MIXER_INSERTS];
     let mut bus_r = vec![vec![0.0f32; BLOCK]; MIXER_INSERTS];
     let mut events: Vec<DspfEvent> = Vec::new();
@@ -458,7 +489,7 @@ pub fn render_song_with_fx(
             }
             if let Some(slots) = insert_fx.get_mut(b) {
                 for fx in slots.iter_mut() {
-                    fx.plugin.process(&mut bus_l[b][..frames], &mut bus_r[b][..frames], &[], &host);
+                    process_with_mix(&mut *fx.plugin, fx.mix, &mut bus_l[b][..frames], &mut bus_r[b][..frames], &mut dry_l, &mut dry_r, &host);
                 }
             }
             let (ins_volume, ins_pan) = insert_mix.get(b).copied().unwrap_or((ins.volume, ins.pan));
@@ -471,7 +502,7 @@ pub fn render_song_with_fx(
         }
 
         for fx in master_fx.iter_mut() {
-            fx.plugin.process(&mut mix_l[..frames], &mut mix_r[..frames], &[], &host);
+            process_with_mix(&mut *fx.plugin, fx.mix, &mut mix_l[..frames], &mut mix_r[..frames], &mut dry_l, &mut dry_r, &host);
         }
 
         for i in 0..frames {

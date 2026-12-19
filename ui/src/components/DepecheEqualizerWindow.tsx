@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { RotateCcw, X, Power, Waves, ChevronDown } from "lucide-react";
 import type { EffectSlot, Telemetry } from "../types";
 import { Knob } from "./Knob";
+import { padReadout } from "../readout";
 import { dawBridge } from "../bridge";
 
 export interface DepecheEqualizerWindowProps {
@@ -12,6 +13,7 @@ export interface DepecheEqualizerWindowProps {
   telemetryRef: React.MutableRefObject<Telemetry>;
   onSetParam: (bus: number, slot: number, paramId: number, value: number) => void;
   onSetEnabled: (bus: number, slot: number, enabled: boolean) => void;
+  onSetMix: (bus: number, slot: number, mix: number) => void;
   onClose: () => void;
   onSetHint: (text: string) => void;
 }
@@ -475,6 +477,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
   telemetryRef,
   onSetParam,
   onSetEnabled,
+  onSetMix,
   onClose,
   onSetHint,
 }) => {
@@ -1137,6 +1140,19 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
             <span>Flat</span>
           </button>
 
+          <div className="deq-amount" title="How much of the equalizer is heard. 0% is the untouched signal.">
+            <Knob
+              value={fx.mix ?? 1}
+              min={0}
+              max={1}
+              defaultValue={1}
+              size={20}
+              onChange={(v) => onSetMix(bus, slot, v)}
+              onHint={(h) => onSetHint(h || `Ghostnote Equalizer · amount: ${Math.round((fx.mix ?? 1) * 100)}%`)}
+            />
+            <span className="readout">{padReadout(`${Math.round((fx.mix ?? 1) * 100)}%`, 4)}</span>
+          </div>
+
           <button
             className={`deq-hdr-btn deq-power ${fx.enabled ? "on" : "off"}`}
             onClick={() => onSetEnabled(bus, slot, !fx.enabled)}
@@ -1163,8 +1179,8 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
             onChange={(v) => onSetParam(bus, slot, PARAM_MAIN_LEVEL, v)}
             onDoubleClick={() => onSetParam(bus, slot, PARAM_MAIN_LEVEL, 0)}
           />
-          <span className="deq-col-val">
-            {mainLevel > 0 ? `+${mainLevel.toFixed(1)}` : mainLevel.toFixed(1)}
+          <span className="deq-col-val readout">
+            {padReadout(mainLevel > 0 ? `+${mainLevel.toFixed(1)}` : mainLevel.toFixed(1), 5)}
           </span>
           <span className="deq-col-unit">dB</span>
         </div>
@@ -1282,7 +1298,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
                     onChange={(norm) => setBandParam(i, 0, Math.round(normToFreq(norm) * 10) / 10)}
                     onHint={(h) => onSetHint(h || `Band ${i + 1} Freq: ${formatFreq(b.freq)} Hz`)}
                   />
-                  <span className="deq-knob-lbl">{formatFreq(b.freq)}</span>
+                  <span className="deq-knob-lbl readout">{padReadout(formatFreq(b.freq), 5)}</span>
                 </div>
 
                 {/* BW / Q Knob */}
@@ -1318,20 +1334,19 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
           <strong>Band {selectedBand + 1}</strong>
           <span>{BAND_TYPE_LABELS[curBand.type]?.name}</span>
           <span className="deq-footer-sep">·</span>
-          <span>
-            {formatFreq(curBand.freq)} Hz ({freqToNote(curBand.freq)})
+          <span className="readout" style={{ minWidth: "17ch" }}>
+            {padReadout(formatFreq(curBand.freq), 5)} Hz ({freqToNote(curBand.freq)})
           </span>
           {usesGain(curBand.type) && (
             <>
               <span className="deq-footer-sep">·</span>
-              <span>
-                {curBand.gain >= 0 ? "+" : ""}
-                {curBand.gain.toFixed(1)} dB
+              <span className="readout">
+                {padReadout(`${curBand.gain >= 0 ? "+" : ""}${curBand.gain.toFixed(1)}`, 5)} dB
               </span>
             </>
           )}
           <span className="deq-footer-sep">·</span>
-          <span>Q {curBand.q.toFixed(2)}</span>
+          <span className="readout">Q {padReadout(curBand.q.toFixed(2), 5)}</span>
           {usesOrder(curBand.type) && (
             <>
               <span className="deq-footer-sep">·</span>

@@ -133,6 +133,10 @@ fn default_true() -> bool {
     true
 }
 
+fn full_mix() -> f32 {
+    1.0
+}
+
 /// One loaded effect in a mixer insert or master FX slot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EffectSlot {
@@ -145,6 +149,10 @@ pub struct EffectSlot {
     /// File path for external VST2/VST3 effects so saved projects reopen cleanly.
     #[serde(default)]
     pub plugin_path: Option<String>,
+    /// How much of the effect is heard, 0 (the signal untouched) to 1 (the effect alone). Works
+    /// the same for every effect, built in or VST, like the mix knob on a slot in FL Studio.
+    #[serde(default = "full_mix")]
+    pub mix: f32,
 }
 
 impl EffectSlot {

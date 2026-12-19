@@ -804,6 +804,20 @@ export const App: React.FC = () => {
     void dawBridge.setFxParam(bus, slot, paramId, value);
   };
 
+  const handleSetFxMix = (bus: number, slot: number, mix: number) => {
+    setProject((p) => {
+      if (!p) return p;
+      const patchList = (list?: (import("./types").EffectSlot | null)[]) =>
+        (list ?? []).map((fx, i) => (i === slot && fx ? { ...fx, mix } : fx));
+      if (bus === 0) return { ...p, master_effects: patchList(p.master_effects) };
+      return {
+        ...p,
+        mixer: p.mixer.map((ins, i) => (i === bus - 1 ? { ...ins, effects: patchList(ins.effects) } : ins)),
+      };
+    });
+    void dawBridge.setFxMix(bus, slot, mix);
+  };
+
   const handleMoveFxSlot = (bus: number, from: number, to: number) => {
     void dawBridge
       .moveFxSlot(bus, from, to)
@@ -1143,6 +1157,7 @@ export const App: React.FC = () => {
     onSetFxSlot={handleSetFxSlot}
     onSetFxEnabled={handleSetFxEnabled}
     onSetFxParam={handleSetFxParam}
+    onSetFxMix={handleSetFxMix}
     onMoveFxSlot={handleMoveFxSlot}
     onOpenFxEditor={handleOpenFxEditor}
     onOpenDepecheEq={handleOpenDepecheEq}
@@ -1470,6 +1485,7 @@ export const App: React.FC = () => {
             telemetryRef={telemetryRef}
             onSetParam={handleSetFxParam}
             onSetEnabled={handleSetFxEnabled}
+            onSetMix={handleSetFxMix}
             onClose={() => setOpenEq(null)}
             onSetHint={setHintText}
           />
@@ -1499,6 +1515,7 @@ export const App: React.FC = () => {
             desc={desc}
             onSetParam={handleSetFxParam}
             onSetEnabled={handleSetFxEnabled}
+            onSetMix={handleSetFxMix}
             onClose={() => closeFxWindow(w.bus, w.slot)}
             onSetHint={setHintText}
           />

@@ -201,6 +201,7 @@ fn effects_to_files(slots: &[Option<EffectSlot>]) -> Vec<EffectFile> {
                 plugin: fx.plugin_id.clone(),
                 name: fx.name.clone(),
                 enabled: fx.enabled,
+                mix: fx.mix,
                 params: params_of(&fx.param_values),
             })
         })
@@ -559,6 +560,7 @@ fn place_effects(slots: &mut [Option<EffectSlot>], files: Vec<EffectFile>) {
                 enabled: fx.enabled,
                 param_values: fx.params.iter().map(|p| (p.id, p.value)).collect(),
                 plugin_path: None,
+                mix: fx.mix.clamp(0.0, 1.0),
             });
         }
     }

@@ -220,8 +220,19 @@ pub struct EffectFile {
     pub plugin: String,
     pub name: String,
     pub enabled: bool,
+    /// Wet/dry, 0..=1. Left out of the file at its default of 1, so older files stay as they were.
+    #[serde(default = "full_mix", skip_serializing_if = "is_full_mix")]
+    pub mix: f32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,
+}
+
+fn full_mix() -> f32 {
+    1.0
+}
+
+fn is_full_mix(m: &f32) -> bool {
+    *m >= 1.0
 }
 
 fn is_false(b: &bool) -> bool {

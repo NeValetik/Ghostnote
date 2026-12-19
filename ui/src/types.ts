@@ -71,6 +71,8 @@ export interface EffectSlot {
   enabled: boolean;
   param_values: [number, number][];
   plugin_path?: string | null;
+  /** How much of the effect is heard, 0 to 1. Missing means 1. */
+  mix?: number;
 }
 
 export interface MixerInsert {

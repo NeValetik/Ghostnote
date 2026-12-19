@@ -552,7 +552,7 @@ impl DawState {
                 for (slot, fx_opt) in ins.effects.iter().enumerate() {
                     if let Some(fx) = fx_opt.as_ref().filter(|f| f.enabled) {
                         match self.render_fx_instance(b + 1, slot, fx, sample_rate) {
-                            Ok(plugin) => chain.push(RenderFxSlot { slot, plugin }),
+                            Ok(plugin) => chain.push(RenderFxSlot { slot, plugin, mix: fx.mix }),
                             Err(err) => log::warn!("Export: skipping FX {}: {err}", fx.name),
                         }
                     }
@@ -565,7 +565,7 @@ impl DawState {
             for (slot, fx_opt) in project.master_effects.iter().enumerate() {
                 if let Some(fx) = fx_opt.as_ref().filter(|f| f.enabled) {
                     match self.render_fx_instance(0, slot, fx, sample_rate) {
-                        Ok(plugin) => master_fx.push(RenderFxSlot { slot, plugin }),
+                        Ok(plugin) => master_fx.push(RenderFxSlot { slot, plugin, mix: fx.mix }),
                         Err(err) => log::warn!("Export: skipping Master FX {}: {err}", fx.name),
                     }
                 }
@@ -599,6 +599,7 @@ impl DawState {
                             slot,
                             plugin: Some(plugin),
                             enabled: fx.enabled,
+                            mix: fx.mix,
                         });
                     }
                 }
@@ -613,6 +614,7 @@ impl DawState {
                         slot,
                         plugin: Some(plugin),
                         enabled: fx.enabled,
+                        mix: fx.mix,
                     });
                 }
             }
@@ -1741,6 +1743,7 @@ fn set_fx_slot(
             slot,
             plugin: None,
             enabled: false,
+            mix: 1.0,
         });
         return Ok(daw.project.clone());
     };
@@ -1755,6 +1758,7 @@ fn set_fx_slot(
             enabled: true,
             param_values: Vec::new(),
             plugin_path: Some(file.path.to_string_lossy().into_owned()),
+            mix: 1.0,
         }
     } else {
         let Some(default_name) = daw.registry.find(&pid).map(|e| e.metadata.name.clone()) else {
@@ -1767,6 +1771,7 @@ fn set_fx_slot(
             enabled: true,
             param_values: params.iter().map(|p| (p.id, p.default_value)).collect(),
             plugin_path: None,
+            mix: 1.0,
         }
     };
 
@@ -1786,8 +1791,21 @@ fn set_fx_slot(
         slot,
         plugin: Some(inst),
         enabled: true,
+        mix: 1.0,
     });
     Ok(daw.project.clone())
+}
+
+/// How much of an effect is heard, 0 (untouched signal) to 1 (the effect alone).
+#[tauri::command]
+fn set_fx_mix(state: State<AppState>, bus: usize, slot: usize, mix: f32) -> Result<(), String> {
+    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    let mix = mix.clamp(0.0, 1.0);
+    if let Some(fx) = fx_slot_mut(&mut daw.project, bus, slot)?.as_mut() {
+        fx.mix = mix;
+        daw.engine.send(EngineCommand::SetFxMix { bus, slot, mix });
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2983,6 +3001,7 @@ fn main() {
             set_insert_mix,
             set_fx_slot,
             set_fx_enabled,
+            set_fx_mix,
             set_fx_param,
             move_fx_slot,
             open_fx_editor,

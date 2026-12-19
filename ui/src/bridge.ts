@@ -2100,6 +2100,13 @@ export const dawBridge = {
     }
   },
 
+  async setFxMix(bus: number, slot: number, mix: number): Promise<void> {
+    if (isTauri) return invoke<void>("set_fx_mix", { bus, slot, mix });
+    const list = bus === 0 ? mockProject.master_effects : mockProject.mixer[bus - 1]?.effects;
+    const fx = list?.[slot];
+    if (fx) fx.mix = mix;
+  },
+
   async moveFxSlot(bus: number, from: number, to: number): Promise<Project> {
     if (isTauri) return invoke<Project>("move_fx_slot", { bus, from, to });
     const list = bus === 0 ? mockProject.master_effects : mockProject.mixer[bus - 1]?.effects;

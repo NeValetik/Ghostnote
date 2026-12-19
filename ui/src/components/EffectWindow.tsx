@@ -2,7 +2,11 @@ import React, { useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { AutomationTarget, EffectSlot, ParamInfo, PluginDescriptor } from "../types";
 import { Knob } from "./Knob";
+import { padReadout, readoutWidth } from "../readout";
 import { SOFT_CLIP_ID, SoftClipGraph } from "./SoftClipGraph";
+
+/** A parameter value with a fixed number of decimals, whole numbers from 100 up. */
+const fmtParam = (v: number) => (Math.abs(v) >= 100 ? String(Math.round(v)) : v.toFixed(1));
 
 export interface ParamWindowProps {
   /** Where the window first appears; later windows cascade so they don't stack exactly. */
@@ -17,6 +21,8 @@ export interface ParamWindowProps {
   bypass?: { enabled: boolean; onToggle: () => void };
   /** Drawn above the knobs (Soft Clip's curve). */
   graph?: React.ReactNode;
+  /** How much of the effect is heard, as a knob under the parameters. */
+  amount?: { value: number; onChange: (v: number) => void };
   onClose: () => void;
   onSetHint: (text: string) => void;
 }
@@ -40,6 +46,7 @@ export const ParamWindow: React.FC<ParamWindowProps> = ({
   onSetParam,
   bypass,
   graph,
+  amount,
   onClose,
   onSetHint,
 }) => {
@@ -122,14 +129,32 @@ export const ParamWindow: React.FC<ParamWindowProps> = ({
                   onHint={(h) => onSetHint(h || `${title} · ${p.name}: ${cur.toFixed(1)} ${p.unit}`)}
                 />
                 <span className="fx-param-name">{p.name}</span>
-                <span className="fx-param-val">
-                  {Math.abs(cur) >= 100 ? Math.round(cur) : cur.toFixed(1)}
+                <span className="fx-param-val readout">
+                  {padReadout(fmtParam(cur), readoutWidth(p.min, p.max, fmtParam))}
                   {p.unit}
                 </span>
               </div>
             );
           })}
         </div>
+        {amount && (
+          <div className="fxwin-amount" title="How much of this effect is heard. 0% is the untouched signal.">
+            <Knob
+              value={amount.value}
+              min={0}
+              max={1}
+              defaultValue={1}
+              size={30}
+              onChange={amount.onChange}
+              onHint={(h) => onSetHint(h || `${title} · amount: ${Math.round(amount.value * 100)}%`)}
+            />
+            <div className="fxwin-amount-text">
+              <span className="fx-param-name">Amount</span>
+              <span className="fxwin-amount-sub">of the effect that is heard</span>
+            </div>
+            <span className="fx-param-val readout">{padReadout(`${Math.round(amount.value * 100)}%`, 4)}</span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -144,6 +169,7 @@ export interface EffectWindowProps {
   desc: PluginDescriptor;
   onSetParam: (bus: number, slot: number, paramId: number, value: number) => void;
   onSetEnabled: (bus: number, slot: number, enabled: boolean) => void;
+  onSetMix: (bus: number, slot: number, mix: number) => void;
   onClose: () => void;
   onSetHint: (text: string) => void;
 }
@@ -158,6 +184,7 @@ export const EffectWindow: React.FC<EffectWindowProps> = ({
   desc,
   onSetParam,
   onSetEnabled,
+  onSetMix,
   onClose,
   onSetHint,
 }) => {
@@ -173,6 +200,7 @@ export const EffectWindow: React.FC<EffectWindowProps> = ({
       automation={(param) => ({ kind: "fx_param", bus, slot, param })}
       onSetParam={(id, v) => onSetParam(bus, slot, id, v)}
       bypass={{ enabled: fx.enabled, onToggle: () => onSetEnabled(bus, slot, !fx.enabled) }}
+      amount={{ value: fx.mix ?? 1, onChange: (v) => onSetMix(bus, slot, v) }}
       graph={
         fx.plugin_id === SOFT_CLIP_ID ? (
           <SoftClipGraph

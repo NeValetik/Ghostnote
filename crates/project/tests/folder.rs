@@ -17,6 +17,7 @@ fn rich_project() -> Project {
         enabled: false,
         param_values: vec![(7, 0.25), (2, 0.5)],
         plugin_path: Some("/some/where/Dexed.vst3".into()),
+        mix: 0.35,
     });
     p.master_effects[0] = Some(EffectSlot {
         plugin_id: "org.depeche.limiter".into(),
@@ -24,6 +25,7 @@ fn rich_project() -> Project {
         enabled: true,
         param_values: vec![],
         plugin_path: None,
+        mix: 1.0,
     });
     p.channels[4].plugin_path = Some("/another/path/Bass.vst3".into());
     p

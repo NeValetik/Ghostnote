@@ -6034,3 +6034,49 @@ textarea:focus-visible {
   overflow-y: auto;
 }
 
+/* Effect mix: how much of an effect is heard (a knob on the slot, and in the effect's window). */
+.fx-mix {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+.fxwin-amount {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.fxwin-amount-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.fxwin-amount-sub {
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+.deq-amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 4px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+/* A changing number keeps its width: padded in code, monospace and unwrapped here. */
+.readout {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+
