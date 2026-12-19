@@ -5898,3 +5898,9 @@ textarea:focus-visible {
 .softclip-graph .sc-handle .sc-hit { fill: transparent; stroke: none; }
 .softclip-graph .sc-handle:hover circle:not(.sc-hit),
 .softclip-graph .sc-handle:hover rect { fill: #e6e1ff; }
+
+.plugreq-install {
+  height: 22px;
+  padding: 0 9px;
+  gap: 5px;
+}

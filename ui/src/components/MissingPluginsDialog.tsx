@@ -27,6 +27,8 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, catalog = false, 
   const [results, setResults] = useState<Record<string, PluginInstallResult>>({});
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  /** What the running download covers, so rows left out of it do not say "Waiting…". */
+  const [queued, setQueued] = useState<Set<string>>(new Set());
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
@@ -50,11 +52,13 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, catalog = false, 
   const pending = downloadable.filter((n) => !results[n.id]?.ok);
   const done = downloadable.length > 0 && pending.length === 0;
 
-  const download = async () => {
+  /** Installs the given plugins: one row's button passes its own id, "Download all" passes every pending one. */
+  const download = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    setQueued(new Set(ids));
     setBusy(true);
     setError(null);
     try {
-      const ids = pending.map((n) => n.id);
       const out = await (catalog ? vcsApi.installCatalogPlugins(ids) : vcsApi.installPlugins(ids));
       setResults((cur) => ({ ...cur, ...Object.fromEntries(out.map((r) => [r.id, r])) }));
       if (out.some((r) => r.ok)) await onInstalled();
@@ -81,7 +85,7 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, catalog = false, 
     if (r && !r.ok) return { text: "Failed", tone: "bad" };
     const p = progress[n.id];
     if (busy && p) return { text: p.total ? `${Math.round((p.downloaded / p.total) * 100)}%` : mb(p.downloaded), tone: "dim" };
-    if (busy && n.status === "downloadable") return { text: "Waiting…", tone: "dim" };
+    if (busy && n.status === "downloadable" && queued.has(n.id)) return { text: "Waiting…", tone: "dim" };
     return n.status === "downloadable" ? { text: "Can download", tone: "dim" } : { text: "Install yourself", tone: "dim" };
   };
 
@@ -129,10 +133,22 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, catalog = false, 
                         {[n.kind?.toUpperCase(), n.version && `v${n.version}`].filter(Boolean).join(" · ") || n.id}
                       </span>
                     </div>
-                    <span className={`plugreq-status ${st.tone}`}>
-                      {st.tone === "ok" && <Check size={12} />}
-                      {st.text}
-                    </span>
+                    {n.status === "downloadable" && !results[n.id]?.ok && !(busy && queued.has(n.id)) ? (
+                      <button
+                        className="gitreq-btn plugreq-install"
+                        onClick={() => void download([n.id])}
+                        disabled={busy}
+                        title={`Download and install ${n.name}`}
+                      >
+                        <Download size={12} />
+                        {r && !r.ok ? "Retry" : "Install"}
+                      </button>
+                    ) : (
+                      <span className={`plugreq-status ${st.tone}`}>
+                        {st.tone === "ok" && <Check size={12} />}
+                        {st.text}
+                      </span>
+                    )}
                     {note && <div className={`plugreq-note ${r && !r.ok ? "bad" : ""}`}>{note}</div>}
                     {n.status === "manual" && n.link && (
                       <div className="plugreq-link">
@@ -162,9 +178,14 @@ export const MissingPluginsDialog: React.FC<Props> = ({ needs, catalog = false, 
             {done || catalog ? "Close" : "Not Now"}
           </button>
           {pending.length > 0 && (
-            <button className="gitreq-btn default" onClick={download} disabled={busy} autoFocus>
+            <button
+              className={`gitreq-btn ${catalog ? "" : "default"}`}
+              onClick={() => void download(pending.map((n) => n.id))}
+              disabled={busy}
+              autoFocus={!catalog}
+            >
               <Download size={12} />
-              {busy ? "Downloading…" : pending.length === 1 ? "Download" : `Download ${pending.length}`}
+              {busy ? "Downloading…" : pending.length === 1 ? "Install" : `Install all ${pending.length}`}
             </button>
           )}
         </div>
