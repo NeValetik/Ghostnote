@@ -762,6 +762,128 @@ impl DspfPlugin for SaturatorFx {
 }
 
 // ===========================================================================
+// 5b. GHOSTNOTE SOFT CLIP (`org.depeche.fx.softclip`)
+// ===========================================================================
+//
+// A waveshaper whose transfer curve is the thing you edit. Up to the knee the level passes
+// untouched; past it the curve bends smoothly and settles at the ceiling, so peaks are rounded
+// off instead of chopped. The UI draws the same curve (`ui/src/softClip.ts`), keep them in sync.
+
+pub const SOFT_CLIP_ID: &str = "org.depeche.fx.softclip";
+
+const SOFT_CLIP_PARAMS: &[ParamSpec] = &[
+    ParamSpec::new(0, "Drive", "dB", 0.0, 24.0, 6.0),
+    ParamSpec::new(1, "Ceiling", "dB", -12.0, 0.0, -1.0),
+    ParamSpec::new(2, "Knee", "%", 0.0, 100.0, 60.0),
+    ParamSpec::new(3, "Output", "dB", -12.0, 12.0, 0.0),
+    ParamSpec::new(4, "Mix", "%", 0.0, 100.0, 100.0),
+];
+
+/// The soft-clip transfer curve: `x` in, level out.
+///
+/// `ceiling` is the linear level the output never exceeds. `knee` (0..=1) is how early the curve
+/// starts to bend: 0 clips hard right at the ceiling, 1 starts bending at 5% of it. Below the
+/// knee the curve is the identity; above it, a tanh with the same slope at the join, so there is
+/// no corner there.
+pub fn soft_clip_curve(x: f32, ceiling: f32, knee: f32) -> f32 {
+    let t = ceiling * (1.0 - 0.95 * knee.clamp(0.0, 1.0));
+    let a = x.abs();
+    if a <= t {
+        return x;
+    }
+    let w = ceiling - t;
+    let y = if w <= 1e-6 { ceiling } else { t + w * ((a - t) / w).tanh() };
+    y.copysign(x)
+}
+
+pub struct SoftClipFx {
+    sr: f32,
+    drive_db: f32,
+    ceiling_db: f32,
+    knee: f32,
+    out_db: f32,
+    mix: f32,
+    /// Smoothed linear gains, so turning a knob does not click.
+    drive_s: f32,
+    out_s: f32,
+}
+
+impl DspfPlugin for SoftClipFx {
+    fn metadata() -> PluginMetadata {
+        PluginMetadata {
+            id: SOFT_CLIP_ID.into(),
+            name: "Ghostnote Soft Clip".into(),
+            vendor: "Ghostnote".into(),
+            version: "1.0.0".into(),
+            category: DspfCategory::Effect,
+        }
+    }
+
+    fn create(sample_rate: f32) -> Self {
+        Self {
+            sr: sample_rate,
+            drive_db: 6.0,
+            ceiling_db: -1.0,
+            knee: 0.6,
+            out_db: 0.0,
+            mix: 100.0,
+            drive_s: db_to_gain(6.0),
+            out_s: 1.0,
+        }
+    }
+
+    fn reset(&mut self, sample_rate: f32) {
+        self.sr = sample_rate;
+        self.drive_s = db_to_gain(self.drive_db);
+        self.out_s = db_to_gain(self.out_db);
+    }
+
+    fn params(&self) -> &'static [ParamSpec] {
+        SOFT_CLIP_PARAMS
+    }
+
+    fn get_param(&self, id: u32) -> f32 {
+        match id {
+            0 => self.drive_db,
+            1 => self.ceiling_db,
+            2 => self.knee * 100.0,
+            3 => self.out_db,
+            4 => self.mix,
+            _ => 0.0,
+        }
+    }
+
+    fn set_param(&mut self, id: u32, value: f32) {
+        match id {
+            0 => self.drive_db = value.clamp(0.0, 24.0),
+            1 => self.ceiling_db = value.clamp(-12.0, 0.0),
+            2 => self.knee = (value * 0.01).clamp(0.0, 1.0),
+            3 => self.out_db = value.clamp(-12.0, 12.0),
+            4 => self.mix = value.clamp(0.0, 100.0),
+            _ => {}
+        }
+    }
+
+    fn process(&mut self, left: &mut [f32], right: &mut [f32], _events: &[DspfEvent], _host: &DspfHostInfo) {
+        let drive_t = db_to_gain(self.drive_db);
+        let out_t = db_to_gain(self.out_db);
+        let ceiling = db_to_gain(self.ceiling_db);
+        let knee = self.knee;
+        let wet = self.mix * 0.01;
+        // ~5 ms glide towards the target gains.
+        let k = 1.0 - (-1.0 / (0.005 * self.sr.max(8000.0))).exp();
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            self.drive_s += (drive_t - self.drive_s) * k;
+            self.out_s += (out_t - self.out_s) * k;
+            let wl = soft_clip_curve(*l * self.drive_s, ceiling, knee);
+            let wr = soft_clip_curve(*r * self.drive_s, ceiling, knee);
+            *l = (*l * (1.0 - wet) + wl * wet) * self.out_s;
+            *r = (*r * (1.0 - wet) + wr * wet) * self.out_s;
+        }
+    }
+}
+
+// ===========================================================================
 // 6. STEREO CHORUS (`org.depeche.fx.chorus`)
 // ===========================================================================
 const CHORUS_PARAMS: &[ParamSpec] = &[
@@ -1060,5 +1182,54 @@ impl DspfPlugin for MasterToneFx {
             *l = (mid + side) * trim;
             *r = (mid - side) * trim;
         }
+    }
+}
+
+#[cfg(test)]
+mod soft_clip_tests {
+    use super::*;
+
+    #[test]
+    fn identity_below_the_knee_and_never_above_the_ceiling() {
+        let ceiling = db_to_gain(-1.0);
+        for knee in [0.0, 0.3, 0.6, 1.0] {
+            let t = ceiling * (1.0 - 0.95 * knee);
+            assert_eq!(soft_clip_curve(t * 0.5, ceiling, knee), t * 0.5);
+            assert_eq!(soft_clip_curve(-t * 0.5, ceiling, knee), -t * 0.5);
+            for i in 0..=400 {
+                let x = i as f32 * 0.05;
+                assert!(soft_clip_curve(x, ceiling, knee) <= ceiling + 1e-6, "knee {knee} x {x}");
+                assert!(soft_clip_curve(-x, ceiling, knee) >= -ceiling - 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn curve_is_monotonic_odd_and_has_no_jump_at_the_knee() {
+        let ceiling = 0.8;
+        for knee in [0.0, 0.5, 1.0] {
+            let mut prev = 0.0;
+            for i in 0..=2000 {
+                let x = i as f32 * 0.002;
+                let y = soft_clip_curve(x, ceiling, knee);
+                assert!(y >= prev - 1e-6, "not monotonic at {x} (knee {knee})");
+                assert!((soft_clip_curve(-x, ceiling, knee) + y).abs() < 1e-6);
+                assert!(y - prev < 0.0021, "jump at {x} (knee {knee})");
+                prev = y;
+            }
+        }
+    }
+
+    #[test]
+    fn effect_limits_a_hot_signal_to_the_ceiling() {
+        let mut fx = SoftClipFx::create(44100.0);
+        fx.set_param(0, 12.0);
+        fx.set_param(1, -6.0);
+        let mut l: Vec<f32> = (0..4096).map(|i| (i as f32 * 0.05).sin() * 1.5).collect();
+        let mut r = l.clone();
+        let host = DspfHostInfo { sample_rate: 44100.0, bpm: 120.0, is_playing: true };
+        fx.process(&mut l, &mut r, &[], &host);
+        let peak = l.iter().fold(0.0_f32, |a, &s| a.max(s.abs()));
+        assert!(peak <= db_to_gain(-6.0) + 1e-3 && peak > 0.4, "peak {peak}");
     }
 }

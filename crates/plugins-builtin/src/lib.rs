@@ -9,7 +9,8 @@ pub mod wave_synth;
 
 pub use drums::{ClapSynth, HiHatSynth, KickSynth, SnareSynth};
 pub use effects::{
-    ChorusFx, CompressorFx, DelayFx, Eq3Fx, LimiterFx, MasterToneFx, ReverbFx, SaturatorFx,
+    ChorusFx, CompressorFx, DelayFx, Eq3Fx, LimiterFx, MasterToneFx, ReverbFx, SOFT_CLIP_ID,
+    SaturatorFx, SoftClipFx, soft_clip_curve,
 };
 pub use equalizer::{DEPECHE_EQ_ID, DepecheEqualizer};
 pub use sampler::{SAMPLER_ID, SampleData, SamplerInstance, decode_file, sampler_params};
@@ -37,6 +38,7 @@ pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register_builtin::<ReverbFx>();
     registry.register_builtin::<DelayFx>();
     registry.register_builtin::<SaturatorFx>();
+    registry.register_builtin::<SoftClipFx>();
     registry.register_builtin::<ChorusFx>();
     registry.register_builtin::<LimiterFx>();
     registry.register_builtin::<MasterToneFx>();
@@ -121,7 +123,7 @@ mod tests {
                 entry.metadata.id
             );
         }
-        assert_eq!(count, 9, "expected 9 built-in mixing/mastering effects");
+        assert_eq!(count, 10, "expected 10 built-in mixing/mastering effects");
     }
 
     #[test]
