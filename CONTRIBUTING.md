@@ -57,6 +57,7 @@ If you touched the interface, please attach a screenshot or short recording to t
 | `crates/dspf-api`, `crates/dspf-host` | Plugin format SDK and loader |
 | `crates/plugins-builtin` | Built-in instruments and effects |
 | `crates/vst-host` | VST2 / VST3 hosting |
+| `crates/guitar-vst` | Ghostnote Guitar, our own VST3 plugin |
 | `crates/project` | `.gnote` project files and their built-in version history |
 
 ## Conventions

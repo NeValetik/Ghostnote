@@ -255,6 +255,7 @@ Ghostnote is a Cargo workspace plus a web UI.
 | `crates/vst-host` | VST2 and VST3 plugin hosting |
 | `crates/project` | `.gnote` project files with built-in version history, the plugin registry and downloads |
 | `crates/cli` | The `ghostnote` command-line tool and MCP server |
+| `crates/guitar-vst` | Ghostnote Guitar, a VST3 guitar and bass ([docs](docs/GUITAR.md)) |
 | `crates/example-plugin` | `FM Bell`, an external DSPF plugin proving dynamic loading end to end |
 | `crates/app` | Early `egui` frontend (the workspace default member, not the main app) |
 

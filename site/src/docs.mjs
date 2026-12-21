@@ -12,7 +12,7 @@ export const DOC_GROUPS = [
   { title: "Get started", slugs: ["", "getting-started"] },
   { title: "Using Ghostnote", slugs: ["features", "shortcuts", "plugins"] },
   { title: "Projects", slugs: ["project-files"] },
-  { title: "Extending", slugs: ["cli", "dspf", "architecture"] },
+  { title: "Extending", slugs: ["cli", "guitar", "dspf", "architecture"] },
   { title: "Community", slugs: ["contributing"] },
 ];
 
@@ -24,6 +24,7 @@ export const DOCS = [
   { slug: "plugins", title: "Plugin compatibility", desc: "VST3, VST2 and DSPF plugins as instruments and mixer effects.", file: "README.md", section: "Plugin compatibility" },
   { slug: "project-files", title: "Project files", desc: "One .gnote file per song, with version history built in.", file: "docs/PROJECT_FORMAT.md" },
   { slug: "cli", title: "Command line & MCP", desc: "Render, export and check projects from a terminal, and run an MCP server for agents.", file: "docs/CLI.md" },
+  { slug: "guitar", title: "Ghostnote Guitar", desc: "A VST3 instrument for electric, acoustic and bass guitars.", file: "docs/GUITAR.md" },
   { slug: "dspf", title: "Plugin format (DSPF)", desc: "The open C-ABI plugin format for instruments and effects.", file: "docs/DSPF_SPEC.md" },
   { slug: "architecture", title: "Architecture", desc: "The Cargo workspace and the web UI, crate by crate.", file: "README.md", section: "Architecture" },
   { slug: "contributing", title: "Contributing", desc: "Setup, checks, conventions and how releases work.", file: "CONTRIBUTING.md" },
@@ -36,6 +37,7 @@ const FILE_TO_ROUTE = {
   "docs/DSPF_SPEC.md": "/docs/dspf/",
   "docs/PROJECT_FORMAT.md": "/docs/project-files/",
   "docs/CLI.md": "/docs/cli/",
+  "docs/GUITAR.md": "/docs/guitar/",
   "CONTRIBUTING.md": "/docs/contributing/",
   "README.md": "/docs/",
 };
