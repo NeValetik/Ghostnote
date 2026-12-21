@@ -142,6 +142,8 @@ whole song to `ghostnote_compose`. The description *is* the song, so to change i
   Drive for an electric sound.
 - **Buses.** Channels with the same `bus` share one mixer track, its volume and its effects, such as a
   drum kit behind one compressor. A bus also saves tracks: the mixer has 16.
+- **Humanize** (0 to 1, per channel) moves every note a little in time and strength, by up to 15% of a
+  16th note and 15% of its velocity at 1. The same song always comes out the same.
 - **Automation** moves a volume, a pan or a parameter of an instrument. `points` are
   `[bars after "bar", value]` pairs; `shape` is `linear`, `smooth` or `step`. The names `volume` and `pan`
   always mean the channel's own. After its last point a value stays where it is.
@@ -151,10 +153,10 @@ Together, for a band:
 ```json
 {
   "channels": [
-    { "name": "Guitar", "instrument": "Ghostnote Guitar", "preset": "Crunch Rhythm",
+    { "name": "Guitar", "instrument": "Ghostnote Guitar", "preset": "Crunch Rhythm", "humanize": 0.4,
       "params": { "Amp Gain": "58", "Soft Notes Palm Muted": "On" } },
-    { "name": "Kick",  "sample": "Kick 09", "bus": "Drums" },
-    { "name": "Snare", "sample": "Snare 04", "bus": "Drums" }
+    { "name": "Kick",  "sample": "Kick 09", "bus": "Drums", "humanize": 0.3 },
+    { "name": "Snare", "sample": "Snare 04", "bus": "Drums", "humanize": 0.3 }
   ],
   "buses": [{ "name": "Drums", "volume": 0.9, "effects": [{ "plugin": "compressor", "mix": 0.6 }] }],
   "automation": [

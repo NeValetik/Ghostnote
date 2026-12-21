@@ -585,6 +585,23 @@ fn eighths(dir: &Path, name: &str, channel: Value, more: Value) -> (Value, PathB
 }
 
 #[test]
+fn humanize_moves_notes_the_same_way_every_time() {
+    let t = tempfile::tempdir().unwrap();
+    let mut m = Mcp::start();
+    let mut render = |name: &str, channel: Value| {
+        let (song, wav) = eighths(t.path(), name, channel, json!({}));
+        let r = m.tool("ghostnote_compose", song);
+        assert_eq!(r["isError"], false, "{r}");
+        fs::read(wav).unwrap()
+    };
+    let exact = render("exact", json!({}));
+    assert_eq!(render("zero", json!({ "humanize": 0 })), exact, "0 leaves the notes alone");
+    let human = render("human", json!({ "humanize": 0.5 }));
+    assert_ne!(human, exact);
+    assert_eq!(render("again", json!({ "humanize": 0.5 })), human);
+}
+
+#[test]
 fn automation_fades_a_channel_a_bus_and_the_master() {
     let t = tempfile::tempdir().unwrap();
     let mut m = Mcp::start();

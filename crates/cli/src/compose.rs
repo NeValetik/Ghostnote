@@ -142,6 +142,9 @@ pub struct ChannelSpec {
     /// Plays through this bus (see [`Request::buses`]) instead of a mixer track of its own.
     #[serde(default)]
     pub bus: Option<String>,
+    /// 0 (exact, the default) to 1: small differences in the timing and strength of every note.
+    #[serde(default)]
+    pub humanize: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -689,6 +692,20 @@ fn hit_steps(h: &Hits, total: f32) -> Result<Vec<(f32, f32)>> {
 
 /* ================================================================= composing */
 
+/// Two repeatable random numbers from -1 to 1 (0 is likeliest) for the notes a channel starts at `start`.
+fn wobble(channel: u32, pattern: usize, start: f32) -> (f32, f32) {
+    let mut x = (channel as u64 + 1) << 40 ^ (pattern as u64 + 1) << 32 ^ start.to_bits() as u64;
+    let mut next = || {
+        // SplitMix64.
+        x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = x;
+        z = (z ^ z >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ z >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (z ^ z >> 31) as u32 as f32 / u32::MAX as f32
+    };
+    (next() + next() - 1.0, next() + next() - 1.0)
+}
+
 fn key(name: &str) -> String {
     name.trim().to_lowercase()
 }
@@ -843,6 +860,7 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
     let mut bars_of = Vec::new();
     let mut pattern_index: BTreeMap<String, usize> = BTreeMap::new();
     let mut total_notes = 0usize;
+    let human: BTreeMap<u32, f32> = req.channels.iter().zip(&ids).map(|(c, id)| (*id, c.humanize.clamp(0.0, 1.0))).collect();
     project.patterns.clear();
     for spec in &req.patterns {
         let who = format!("pattern `{}`", spec.name);
@@ -856,8 +874,14 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
         let total = bars as f32 * 16.0;
         let mut pat = Pattern::new(spec.name.clone(), (bars as usize * 16).min(64), &ids);
         let mut count = 0usize;
-        let mut add = |pat: &mut Pattern, project: &mut Project, ch: u32, pitch: u8, start: f32, len: f32, vel: f32| {
+        let index = project.patterns.len();
+        let add = |pat: &mut Pattern, project: &mut Project, ch: u32, pitch: u8, at: f32, start: f32, len: f32, vel: f32| {
             let id = project.alloc_note_id();
+            // `at` is where the whole chord starts, so its notes move together.
+            let amount = human.get(&ch).copied().unwrap_or(0.0);
+            let (time, force) = if amount > 0.0 { wobble(ch, index, at) } else { (0.0, 0.0) };
+            let start = (start + 0.15 * amount * time).clamp(0.0, total - 0.01);
+            let vel = (vel * (1.0 + 0.15 * amount * force)).clamp(0.05, 1.0);
             pat.tracks
                 .iter_mut()
                 .find(|t: &&mut ChannelPattern| t.channel_id == ch)
@@ -880,7 +904,7 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
                 if start >= total {
                     return Err(format!("{at}: starts at step {start}, after the pattern ends at {total}"));
                 }
-                add(&mut pat, &mut project, ch, *p, start, len.min(total - start).max(0.25), vel);
+                add(&mut pat, &mut project, ch, *p, n.start, start, len.min(total - start).max(0.25), vel);
                 count += 1;
             }
         }
@@ -888,7 +912,7 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
             let at = format!("{who}, hits of `{name}`");
             let ch = *by_name.get(&key(name)).ok_or_else(|| format!("{at}: no channel with that name"))?;
             for (start, vel) in hit_steps(hits, total).map_err(|e| format!("{at}: {e}"))? {
-                add(&mut pat, &mut project, ch, 60, start, 0.5, vel);
+                add(&mut pat, &mut project, ch, 60, start, start, 0.5, vel);
                 count += 1;
             }
         }

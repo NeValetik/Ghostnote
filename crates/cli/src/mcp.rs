@@ -20,7 +20,7 @@ notes. VST plugins work like built-in instruments: give a `preset` and set `para
 ({\"Amp\":\"Crunch\",\"Gain\":\"65\"}); ghostnote_plugin lists both. For guitars prefer the VST `Ghostnote Guitar` if it is \
 installed (electric, acoustic and bass presets, plays chords by itself), else the built-in `pluck` with strum: 0.4. \
 Put repeated sections on the arrangement rather than copying patterns. Effects go on a channel, a bus or master by \
-name (reverb, delay, compressor...). To glue a \
+name (reverb, delay, compressor...). To sound less mechanical set `humanize` (0.3-0.6) on played instruments; to glue a \
 drum kit, give its channels the same `bus`; for swells and fades use `automation`. Example: {\"project\":\"song.gnote\",\"bpm\":96,\"channels\":[\
 {\"name\":\"Guitar\",\"instrument\":\"pluck\",\"effects\":[{\"plugin\":\"reverb\"}]},{\"name\":\"Kick\",\"instrument\":\"kick\"}],\
 \"patterns\":[{\"name\":\"A\",\"bars\":2,\"notes\":[{\"channel\":\"Guitar\",\"pitch\":[\"E3\",\"B3\",\"E4\"],\"start\":0,\"length\":8,\"strum\":0.4}],\
@@ -118,6 +118,7 @@ const COMPOSE_SCHEMA: &str = r#"{
                     "params": { "type": "object", "additionalProperties": { "type": ["number", "string"] }, "description": "Parameter name -> value. Built-in: a number in the unit ghostnote_instruments lists. VST: text as the plugin writes it (see ghostnote_plugin), such as \"Crunch\" or \"65\", or a number from 0 to 1." },
                     "preset": { "type": "string", "description": "VST only: a preset name from ghostnote_plugin to start from; params then change it." },
                     "bus": { "type": "string", "description": "Play through this shared mixer track (declared in buses) instead of an own one." },
+                    "humanize": { "type": "number", "minimum": 0, "maximum": 1, "description": "Small repeatable differences in timing and strength. 0 is exact (default), 0.3-0.6 sounds played." },
                     "effects": { "type": "array", "items": { "type": "object", "properties": {
                         "plugin": { "type": "string" }, "preset": { "type": "string" }, "mix": { "type": "number", "minimum": 0, "maximum": 1, "description": "How much of the effect is heard, 0 to 1 (default 1)." }, "params": { "type": "object", "additionalProperties": { "type": ["number", "string"] } } }, "required": ["plugin"] } }
                 }, "required": ["name"] } },
