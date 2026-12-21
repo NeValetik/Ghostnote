@@ -6,4 +6,7 @@
 
 pub mod dsp;
 pub mod params;
+pub mod plugin;
 pub mod presets;
+pub mod shared;
+pub mod ui;
