@@ -9,6 +9,7 @@
 ### Fixed
 
 - The playlist is as long as the song, and has as many tracks as it needs. It stopped at 32 bars and 8 tracks: the playhead jumped back to the start while the song played on, and clips further along couldn't be edited. While the song plays, the view now follows the playhead.
+- Plugins that print messages while loading (Dexed, for one) no longer end up in the middle of `--json` output or the MCP protocol.
 
 ## [1.0.0]
 

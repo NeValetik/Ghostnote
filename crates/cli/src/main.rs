@@ -7,8 +7,16 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use ghostnote_cli::ops::{self, Headless, RenderOptions};
-use ghostnote_cli::mcp;
+use ghostnote_cli::{mcp, output};
 use serde::Serialize;
+
+/// `println!` to the output we kept for ourselves (see [`output`]).
+macro_rules! say {
+    ($($arg:tt)*) => {
+        // A closed pipe, as in `ghostnote info x | head -1`, is no reason to fail.
+        writeln!(output::writer(), $($arg)*).unwrap_or(())
+    };
+}
 
 #[derive(Parser)]
 #[command(name = "ghostnote", version, about = "Render, export and check Ghostnote projects without opening the app", long_about = None)]
@@ -109,6 +117,9 @@ enum MidiCmd {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Err(e) = output::claim() {
+        eprintln!("warning: plugins may write into this program's output: {e}");
+    }
     match run(&cli) {
         Ok(code) => code,
         Err(message) => {
@@ -136,7 +147,7 @@ fn progress(cli: &Cli, label: &'static str) -> impl FnMut(f32) {
 }
 
 fn print_json<T: Serialize>(v: &T) {
-    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+    say!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
 }
 
 fn lufs(v: Option<f32>) -> String {
@@ -160,12 +171,12 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             if cli.json {
                 print_json(&info);
             } else {
-                println!("{}  {} BPM", info.name, info.bpm);
-                println!("{} channels, {} patterns, {} clips, {} automation clips", info.channels.len(), info.patterns.len(), info.clips, info.automation_clips);
-                println!("song: {:.1} bars, {:.0} s", info.bars, info.seconds);
+                say!("{}  {} BPM", info.name, info.bpm);
+                say!("{} channels, {} patterns, {} clips, {} automation clips", info.channels.len(), info.patterns.len(), info.clips, info.automation_clips);
+                say!("song: {:.1} bars, {:.0} s", info.bars, info.seconds);
                 for c in &info.channels {
                     let flags = format!("{}{}", if c.muted { " muted" } else { "" }, if c.solo { " solo" } else { "" });
-                    println!("  {:>2}  {:<18} {}{}", c.id, c.name, c.plugin, flags);
+                    say!("  {:>2}  {:<18} {}{}", c.id, c.name, c.plugin, flags);
                 }
                 warn(cli, &info.warnings);
             }
@@ -176,12 +187,12 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             if cli.json {
                 print_json(&v);
             } else if v.issues.is_empty() {
-                println!("ok: nothing to fix");
+                say!("ok: nothing to fix");
             } else {
                 for i in &v.issues {
-                    println!("{}: {}", i.level, i.message);
+                    say!("{}: {}", i.level, i.message);
                 }
-                println!("{}", if v.ok { "ok, with warnings" } else { "not ready to render" });
+                say!("{}", if v.ok { "ok, with warnings" } else { "not ready to render" });
             }
             return Ok(if v.ok { ExitCode::SUCCESS } else { ExitCode::from(1) });
         }
@@ -192,8 +203,8 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             if cli.json {
                 print_json(&s);
             } else {
-                println!("wrote {} ({:.1} s, {} Hz)", s.file, s.seconds, s.sample_rate);
-                println!("loudness {}, peak {}", lufs(s.loudness.integrated_lufs), s.loudness.peak_dbfs.map_or("-inf dBFS".into(), |p| format!("{p:.1} dBFS")));
+                say!("wrote {} ({:.1} s, {} Hz)", s.file, s.seconds, s.sample_rate);
+                say!("loudness {}, peak {}", lufs(s.loudness.integrated_lufs), s.loudness.peak_dbfs.map_or("-inf dBFS".into(), |p| format!("{p:.1} dBFS")));
                 warn(cli, &s.warnings);
             }
         }
@@ -203,9 +214,9 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             if cli.json {
                 print_json(&s);
             } else {
-                println!("wrote {} stems to {} ({:.1} s each)", s.stems.len(), s.folder, s.seconds);
+                say!("wrote {} stems to {} ({:.1} s each)", s.stems.len(), s.folder, s.seconds);
                 for st in &s.stems {
-                    println!("  {}", st.file);
+                    say!("  {}", st.file);
                 }
                 warn(cli, &s.warnings);
             }
@@ -216,10 +227,10 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             if cli.json {
                 print_json(&serde_json::json!({ "loudness": r, "warnings": warnings }));
             } else {
-                println!("integrated  {}", lufs(r.integrated_lufs));
-                println!("momentary   {:.1} LUFS max", r.momentary_max_lufs);
-                println!("short-term  {:.1} LUFS max", r.short_term_max_lufs);
-                println!("peak        {}", r.peak_dbfs.map_or("-inf dBFS".into(), |p| format!("{p:.1} dBFS")));
+                say!("integrated  {}", lufs(r.integrated_lufs));
+                say!("momentary   {:.1} LUFS max", r.momentary_max_lufs);
+                say!("short-term  {:.1} LUFS max", r.short_term_max_lufs);
+                say!("peak        {}", r.peak_dbfs.map_or("-inf dBFS".into(), |p| format!("{p:.1} dBFS")));
                 warn(cli, &warnings);
             }
         }
@@ -229,7 +240,7 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             if cli.json {
                 print_json(&s);
             } else {
-                println!("wrote {} ({} bytes)", s.file, s.bytes);
+                say!("wrote {} ({} bytes)", s.file, s.bytes);
             }
         }
         Cmd::Midi(MidiCmd::Import { project, file, dry_run }) => {
@@ -238,7 +249,7 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             if cli.json {
                 print_json(&s);
             } else {
-                println!("{} pattern {} with {} instrument(s): {}", if s.saved { "added" } else { "would add" }, s.pattern, s.channels.len(), s.channels.join(", "));
+                say!("{} pattern {} with {} instrument(s): {}", if s.saved { "added" } else { "would add" }, s.pattern, s.channels.len(), s.channels.join(", "));
                 warn(cli, &s.warnings);
             }
         }
@@ -250,7 +261,7 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             } else {
                 for n in &needs {
                     let status = format!("{:?}", n.status).to_lowercase();
-                    println!("{:<12} {:<34} {}", status, n.id, n.note.as_deref().unwrap_or(""));
+                    say!("{:<12} {:<34} {}", status, n.id, n.note.as_deref().unwrap_or(""));
                 }
             }
             let missing = needs.iter().any(|n| n.status != ghostnote_project::resolve::Status::Installed);
@@ -269,7 +280,7 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
                 ids.clone()
             };
             if wanted.is_empty() {
-                println!("nothing to download");
+                say!("nothing to download");
                 return Ok(ExitCode::SUCCESS);
             }
             let show = !cli.quiet && !cli.json;
@@ -283,8 +294,8 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
             } else {
                 for o in &out {
                     match (&o.path, &o.error) {
-                        (Some(p), _) => println!("\ninstalled {} -> {p}", o.name),
-                        (_, Some(e)) => println!("\nfailed {}: {e}", o.name),
+                        (Some(p), _) => say!("\ninstalled {} -> {p}", o.name),
+                        (_, Some(e)) => say!("\nfailed {}: {e}", o.name),
                         _ => {}
                     }
                 }
@@ -293,7 +304,7 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
         }
         Cmd::Mcp => {
             let stdin = std::io::stdin();
-            mcp::serve(stdin.lock(), std::io::stdout().lock(), Path::new(plugins)).map_err(|e| e.to_string())?;
+            mcp::serve(stdin.lock(), output::writer(), Path::new(plugins)).map_err(|e| e.to_string())?;
         }
     }
     Ok(ExitCode::SUCCESS)

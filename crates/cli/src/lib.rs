@@ -4,3 +4,4 @@
 pub mod compose;
 pub mod mcp;
 pub mod ops;
+pub mod output;
