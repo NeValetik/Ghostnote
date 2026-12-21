@@ -140,3 +140,19 @@ whole song to `ghostnote_compose`. The description *is* the song, so to change i
 - **Guitar.** [Ghostnote Guitar](GUITAR.md) plays electric, acoustic and bass guitars and strums chords
   by itself, so it needs no `strum`. Without it, the built-in `pluck` works for guitar and bass: raise
   Drive for an electric sound.
+- **Buses.** Channels with the same `bus` share one mixer track, its volume and its effects, such as a
+  drum kit behind one compressor. A bus also saves tracks: the mixer has 16.
+
+Together, for a band:
+
+```json
+{
+  "channels": [
+    { "name": "Guitar", "instrument": "Ghostnote Guitar", "preset": "Crunch Rhythm",
+      "params": { "Amp Gain": "58", "Soft Notes Palm Muted": "On" } },
+    { "name": "Kick",  "sample": "Kick 09", "bus": "Drums" },
+    { "name": "Snare", "sample": "Snare 04", "bus": "Drums" }
+  ],
+  "buses": [{ "name": "Drums", "volume": 0.9, "effects": [{ "plugin": "compressor", "mix": 0.6 }] }]
+}
+```

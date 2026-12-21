@@ -584,6 +584,33 @@ fn eighths(dir: &Path, name: &str, channel: Value, more: Value) -> (Value, PathB
     (song, wav)
 }
 
+#[test]
+fn channels_on_a_bus_share_its_mixer_track_and_effects() {
+    let t = tempfile::tempdir().unwrap();
+    let mut m = Mcp::start();
+    let song = |effects: Value, kick_fx: Value| {
+        json!({
+            "project": t.path().join("kit.gnote"),
+            "overwrite": true,
+            "channels": [
+                { "name": "Kick", "instrument": "kick", "bus": "Drums", "effects": kick_fx },
+                { "name": "Lead", "instrument": "pluck" },
+                { "name": "Snare", "instrument": "snare", "bus": "drums" },
+            ],
+            "buses": [{ "name": "Drums", "volume": 0.7, "effects": effects }],
+            "patterns": [{ "name": "P", "hits": { "Kick": "x...", "Snare": "....x...", "Lead": "x" } }],
+        })
+    };
+    let r = m.tool("ghostnote_compose", song(json!([{ "plugin": "compressor" }]), json!([])));
+    assert_eq!(r["isError"], false, "{r}");
+    let info = m.tool("ghostnote_info", json!({ "project": t.path().join("kit.gnote") }));
+    let track = |i: usize| info["structuredContent"]["channels"][i]["mixer_track"].as_u64().unwrap();
+    assert_eq!(track(0), track(2));
+    assert_ne!(track(0), track(1));
+    let clash = m.tool("ghostnote_compose", song(json!([]), json!([{ "plugin": "reverb" }])));
+    assert!(clash["content"][0]["text"].as_str().unwrap().contains("on the bus"), "{clash}");
+}
+
 /// Runs against the real Ghostnote Guitar, so build that first: `npm run build-guitar` in `ui/`,
 /// then `cargo test -p ghostnote-cli -- --ignored`.
 #[test]

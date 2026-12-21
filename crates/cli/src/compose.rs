@@ -63,6 +63,9 @@ pub struct Request {
     pub arrangement: Vec<ClipSpec>,
     #[serde(default)]
     pub master_effects: Vec<EffectSpec>,
+    /// Mixer tracks shared by several channels, such as a whole drum kit.
+    #[serde(default)]
+    pub buses: Vec<BusSpec>,
 }
 
 /// A parameter's value: a number, or text the way the plugin writes it (`"Crunch"`, `"65 %"`).
@@ -71,6 +74,18 @@ pub struct Request {
 pub enum Setting {
     Number(f32),
     Text(String),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BusSpec {
+    pub name: String,
+    #[serde(default)]
+    pub volume: Option<f32>,
+    #[serde(default)]
+    pub pan: Option<f32>,
+    #[serde(default)]
+    pub effects: Vec<EffectSpec>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,6 +114,9 @@ pub struct ChannelSpec {
     /// Effects on this channel's mixer track, in order.
     #[serde(default)]
     pub effects: Vec<EffectSpec>,
+    /// Plays through this bus (see [`Request::buses`]) instead of a mixer track of its own.
+    #[serde(default)]
+    pub bus: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -689,7 +707,14 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
     }
     let mut warnings = Vec::new();
 
-    // Channels, each on its own mixer track while there are tracks to give.
+    let mut buses: BTreeMap<String, Option<u32>> = BTreeMap::new();
+    for b in &req.buses {
+        if buses.insert(key(&b.name), None).is_some() {
+            return Err(format!("bus `{}`: two buses share this name", b.name));
+        }
+    }
+
+    // Channels, each on its own mixer track (or its bus's) while there are tracks to give.
     let mut by_name: BTreeMap<String, u32> = BTreeMap::new();
     let mut channels_out = Vec::new();
     for spec in &req.channels {
@@ -718,6 +743,19 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
         if let Some(e) = &instrument.problem {
             warnings.push(format!("{who} uses the VST plugin {}, which is silent in renders made here: {e}", found.name));
         }
+        let mixer_track = match &spec.bus {
+            None => project.free_mixer_track(),
+            Some(_) if !spec.effects.is_empty() => {
+                return Err(format!("{who}: it plays through a bus, so put its effects on the bus"));
+            }
+            Some(name) => {
+                let track = buses.get_mut(&key(name)).ok_or_else(|| format!("{who}: no bus named `{name}`"))?;
+                if track.is_none() {
+                    *track = Some(project.free_mixer_track().ok_or_else(|| format!("{who}: no free mixer track for bus `{name}` (16 tracks)"))?);
+                }
+                *track
+            }
+        };
         project.channels.push(Channel {
             id,
             name: spec.name.clone(),
@@ -728,7 +766,7 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
             muted: spec.muted,
             solo: false,
             param_values: instrument.values,
-            mixer_track: project.free_mixer_track(),
+            mixer_track,
             sample_path,
             plugin_path: found.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
         });
@@ -748,6 +786,21 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
                 return Err(format!("channel `{}`: at most {FX_SLOTS} effects", spec.name));
             }
             slots[slot] = Some(effect_slot(&h, &known, fx, &format!("channel `{}` effect", spec.name), &mut warnings)?);
+        }
+    }
+    for b in &req.buses {
+        let who = format!("bus `{}`", b.name);
+        let Some(track) = buses[&key(&b.name)] else {
+            return Err(format!("{who}: no channel plays through it (set `bus` on a channel)"));
+        };
+        if b.effects.len() > FX_SLOTS {
+            return Err(format!("{who}: at most {FX_SLOTS} effects"));
+        }
+        let insert = track as usize - 1;
+        project.mixer[insert].volume = b.volume.unwrap_or(1.0).clamp(0.0, 1.5);
+        project.mixer[insert].pan = b.pan.unwrap_or(0.0).clamp(-1.0, 1.0);
+        for (slot, fx) in b.effects.iter().enumerate() {
+            project.mixer[insert].effects[slot] = Some(effect_slot(&h, &known, fx, &format!("{who} effect"), &mut warnings)?);
         }
     }
     if req.master_effects.len() > FX_SLOTS {
