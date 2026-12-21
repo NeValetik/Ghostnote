@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri:dev": "node run-tauri.mjs dev",
     "tauri:build": "node run-tauri.mjs build",
-    "fetch-plugins": "node scripts/fetch-plugins.mjs"
+    "fetch-plugins": "node scripts/fetch-plugins.mjs",
+    "build-guitar": "node scripts/build-guitar.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",
