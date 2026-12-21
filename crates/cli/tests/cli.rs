@@ -560,3 +560,79 @@ fn folders_the_user_added_are_searched_for_plugins() {
     fs::write(config.join("plugin-folders.txt"), "").unwrap();
     assert!(!ids(&mut Mcp::start_with_config(Some(&config))).contains(&"ext.vst3.zed-synth".to_string()));
 }
+
+/// Loudness of the first and last quarter of a 24-bit stereo WAV this tool wrote.
+fn ends(wav: &Path) -> (f32, f32) {
+    let bytes = fs::read(wav).unwrap();
+    let s: Vec<f32> = bytes[44..].chunks_exact(3).map(|b| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0).collect();
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    (rms(&s[..s.len() / 4]), rms(&s[s.len() * 3 / 4..]))
+}
+
+/// Two bars of eighth notes on one channel, with whatever else a test adds.
+fn eighths(dir: &Path, name: &str, channel: Value, more: Value) -> (Value, PathBuf) {
+    let wav = dir.join(format!("{name}.wav"));
+    let mut ch = json!({ "name": "A", "instrument": "pluck" });
+    ch.as_object_mut().unwrap().extend(channel.as_object().unwrap().clone());
+    let mut song = json!({
+        "project": dir.join(format!("{name}.gnote")),
+        "render_to": wav,
+        "channels": [ch],
+        "patterns": [{ "name": "P", "bars": 2, "notes": (0..16).map(|i| json!({ "channel": "A", "pitch": "E3", "start": i * 2, "length": 1.5 })).collect::<Vec<_>>() }],
+    });
+    song.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    (song, wav)
+}
+
+/// Runs against the real Ghostnote Guitar, so build that first: `npm run build-guitar` in `ui/`,
+/// then `cargo test -p ghostnote-cli -- --ignored`.
+#[test]
+#[ignore = "needs plugins/vst3/Ghostnote Guitar.vst3 (npm run build-guitar)"]
+fn a_vst_is_described_set_up_and_rendered() {
+    let t = tempfile::tempdir().unwrap();
+    let mut cmd = bin();
+    cmd.env("GHOSTNOTE_PLUGINS", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins"));
+    let mut child = cmd.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let out = BufReader::new(child.stdout.take().unwrap());
+    let mut m = Mcp { child, out, next: 1 };
+
+    let r = m.tool("ghostnote_plugin", json!({ "plugin": "ghostnote guitar" }));
+    assert_eq!(r["isError"], false, "{r}");
+    let about = &r["structuredContent"];
+    assert_eq!(about["kind"], "instrument");
+    assert!(about["presets"].as_array().unwrap().contains(&json!("Crunch Rhythm")));
+    let amp = about["params"].as_array().unwrap().iter().find(|p| p["name"] == "Amp").unwrap();
+    assert_eq!(amp["choices"], json!(["Direct", "Clean", "Crunch", "Lead"]));
+
+    let guitar = |over: Value| {
+        let mut ch = json!({ "instrument": "Ghostnote Guitar" });
+        ch.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+        ch
+    };
+    let mut level = |name: &str, over: Value, more: Value| {
+        let (song, wav) = eighths(t.path(), name, guitar(over), more);
+        let r = m.tool("ghostnote_compose", song);
+        assert_eq!(r["isError"], false, "{name}: {r}");
+        assert_eq!(r["structuredContent"]["warnings"], json!([]));
+        assert_eq!(r["structuredContent"]["channels"][0]["renders_here"], true);
+        (fs::read(&wav).unwrap(), ends(&wav))
+    };
+    let (crunch, (loud, _)) = level("crunch", json!({ "preset": "Crunch Rhythm" }), json!({}));
+    assert!(loud > 0.005, "the VST is silent: {loud}");
+    assert_ne!(level("clean", json!({ "preset": "Clean Chime" }), json!({})).0, crunch, "the preset makes no difference");
+    // Text and the same value as a number are one and the same; text in the plugin's own unit works too.
+    let word = level("word", json!({ "params": { "Amp": "Lead" } }), json!({})).0;
+    assert_eq!(level("number", json!({ "params": { "Amp": 1.0 } }), json!({})).0, word);
+    let (_, (quiet, _)) = level("quiet", json!({ "preset": "Crunch Rhythm", "params": { "Volume": "-30" } }), json!({}));
+    assert!(quiet < loud * 0.1, "{quiet} vs {loud}");
+
+    for (over, says) in [
+        (json!({ "preset": "Kazoo" }), "no preset `Kazoo`"),
+        (json!({ "params": { "Amp Gain": 65 } }), "write it as text"),
+        (json!({ "params": { "Amp": "Loud" } }), "one of: Direct"),
+    ] {
+        let (song, _) = eighths(t.path(), "bad", guitar(over), json!({}));
+        let r = m.tool("ghostnote_compose", song);
+        assert!(r["content"][0]["text"].as_str().unwrap().contains(says), "{r}");
+    }
+}

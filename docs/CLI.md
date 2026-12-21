@@ -74,6 +74,7 @@ For Claude Code: `claude mcp add ghostnote -- ghostnote mcp`.
 | Tool | Reads or writes |
 | --- | --- |
 | `ghostnote_instruments` | reads (no `project`) |
+| `ghostnote_plugin` | reads (takes `plugin`, no `project`): one plugin's presets, parameters and their choices |
 | `ghostnote_compose` | **creates a project** (and optionally one audio file) |
 | `ghostnote_info` | reads |
 | `ghostnote_validate` | reads |
@@ -85,7 +86,7 @@ For Claude Code: `claude mcp add ghostnote -- ghostnote mcp`.
 | `ghostnote_midi_import` | **changes the project** (adds a pattern and instruments) |
 | `ghostnote_install_plugins` | downloads into the plugins folder (uses the network) |
 
-Every tool but `ghostnote_instruments` takes `project`. Tools that write files refuse to replace one unless the call says
+Every tool but `ghostnote_instruments` and `ghostnote_plugin` takes `project`. Tools that write files refuse to replace one unless the call says
 `overwrite: true`, and tool failures come back as `isError` results with a plain explanation.
 The server has no access beyond what the user who started it has, so point it only at projects
 you want an agent to touch.
@@ -132,5 +133,10 @@ whole song to `ghostnote_compose`. The description *is* the song, so to change i
   messages that say what was wrong and what the choices are, such as the parameter names of that plugin.
 - **Effects** take an optional `mix` from 0 to 1 (default 1): how much of the effect is heard, the same
   for every effect, like the mix knob on a slot in a mixer. `0` is the untouched signal.
-- **Guitar.** `pluck` is a plucked string that works for guitar and bass: raise Drive for an electric
-  sound. The VST guitars (GRM Guitar, Kars, ScorchCrafter) can be named too.
+- **VSTs** are named like built-in instruments and effects. Ask `ghostnote_plugin` what one offers, then
+  start from a `preset` and change `params`. Write values as the plugin does (`"Amp": "Crunch"`,
+  `"Amp Gain": "65"`), or as a number from 0 to 1 across the whole range. Presets work for plugins that
+  list them to their host; many only show them in their own window.
+- **Guitar.** [Ghostnote Guitar](GUITAR.md) plays electric, acoustic and bass guitars and strums chords
+  by itself, so it needs no `strum`. Without it, the built-in `pluck` works for guitar and bass: raise
+  Drive for an electric sound.

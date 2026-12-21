@@ -18,7 +18,7 @@ use plugins_builtin::{SAMPLER_ID, sampler_params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::ops::{self, Headless, Result};
+use crate::ops::{self, Headless, LoadedVst, Result};
 
 const RATE: f32 = 44_100.0;
 const MAX_BARS_PER_PATTERN: u32 = 4;
@@ -65,6 +65,14 @@ pub struct Request {
     pub master_effects: Vec<EffectSpec>,
 }
 
+/// A parameter's value: a number, or text the way the plugin writes it (`"Crunch"`, `"65 %"`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Setting {
+    Number(f32),
+    Text(String),
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChannelSpec {
@@ -81,9 +89,13 @@ pub struct ChannelSpec {
     pub pan: Option<f32>,
     #[serde(default)]
     pub muted: bool,
-    /// Parameter overrides by name (or number), in the parameter's own unit.
+    /// A preset of the plugin to start from, by name (see `ghostnote_plugin`).
     #[serde(default)]
-    pub params: BTreeMap<String, f32>,
+    pub preset: Option<String>,
+    /// Parameter overrides by name (or number), in the parameter's own unit. A VST's take a number
+    /// from 0 to 1 or text.
+    #[serde(default)]
+    pub params: BTreeMap<String, Setting>,
     /// Effects on this channel's mixer track, in order.
     #[serde(default)]
     pub effects: Vec<EffectSpec>,
@@ -97,7 +109,9 @@ pub struct EffectSpec {
     #[serde(default)]
     pub mix: Option<f32>,
     #[serde(default)]
-    pub params: BTreeMap<String, f32>,
+    pub preset: Option<String>,
+    #[serde(default)]
+    pub params: BTreeMap<String, Setting>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -198,7 +212,7 @@ pub struct Composed {
 pub struct ChannelOut {
     pub name: String,
     pub sound: String,
-    /// False for VST plugins: they play in the app but are left out of command-line renders.
+    /// False when the plugin could not be loaded here, so renders leave it out.
     pub renders_here: bool,
 }
 
@@ -232,8 +246,8 @@ fn candidates(h: &Headless) -> Vec<Found> {
         })
         .collect();
     let mut seen: HashSet<String> = out.iter().map(|f| f.id.clone()).collect();
-    for f in vst_host::scan_all(h.plugins_dir()) {
-        let id = vst_host::plugin_id(&f);
+    for f in h.vst_files() {
+        let id = vst_host::plugin_id(f);
         if seen.insert(id.clone()) {
             out.push(Found { id, name: f.name.clone(), path: Some(f.path.clone()), effect: None });
         }
@@ -293,28 +307,118 @@ fn params_of(h: &Headless, f: &Found) -> Vec<ParamInfo> {
     h.registry().instantiate(&f.id, RATE).map(|i: Box<dyn PluginInstance>| i.params().to_vec()).unwrap_or_default()
 }
 
-/// Defaults of every parameter with the caller's overrides on top.
-fn param_values(params: &[ParamInfo], over: &BTreeMap<String, f32>, who: &str) -> Result<Vec<(u32, f32)>> {
-    let mut values: Vec<(u32, f32)> = params.iter().map(|p| (p.id, p.default_value)).collect();
-    for (key, v) in over {
-        let k = key.trim().to_lowercase();
-        let p = params
-            .iter()
-            .find(|p| p.name.to_lowercase() == k || p.id.to_string() == k)
-            .ok_or_else(|| {
-                let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
-                if names.is_empty() {
-                    format!("{who}: this plugin's parameters cannot be set from here (`{key}`)")
-                } else {
-                    format!("{who}: no parameter `{key}`. It has: {}", names.join(", "))
+fn find_param<'a>(params: &'a [ParamInfo], key: &str, who: &str) -> Result<&'a ParamInfo> {
+    let k = key.trim().to_lowercase();
+    params.iter().find(|p| p.name.to_lowercase() == k || p.id.to_string() == k).ok_or_else(|| {
+        let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+        if names.is_empty() {
+            format!("{who}: this plugin's parameters cannot be set from here (`{key}`)")
+        } else {
+            format!("{who}: no parameter `{key}`. It has: {}", names.join(", "))
+        }
+    })
+}
+
+/// The number a plugin wants for what the caller wrote.
+fn read_setting(p: &ParamInfo, v: &Setting, vst: Option<&LoadedVst>, who: &str) -> Result<f32> {
+    match (v, vst) {
+        (Setting::Number(n), None) => Ok(n.clamp(p.min, p.max)),
+        // The leading number of `65 %` or `-3 dB`.
+        (Setting::Text(t), None) => {
+            let t = t.trim();
+            let end = t.find(|c: char| !(c.is_ascii_digit() || "+-.".contains(c))).unwrap_or(t.len());
+            let n: f32 = t[..end].parse().map_err(|_| format!("{who}: `{}` needs a number ({} to {} {}), not `{t}`", p.name, p.min, p.max, p.unit))?;
+            Ok(n.clamp(p.min, p.max))
+        }
+        (Setting::Number(n), Some(_)) if (0.0..=1.0).contains(n) => Ok(*n),
+        (Setting::Number(n), Some(vst)) => Err(format!(
+            "{who}: a number for `{}` goes from 0 to 1. To use the plugin's own unit, write it as text: \"{n}\" ({})",
+            p.name,
+            describe(p, vst)
+        )),
+        (Setting::Text(t), Some(vst)) => {
+            vst.handle.param_from_text(p.id, t).ok_or_else(|| format!("{who}: `{}` cannot be `{t}` ({})", p.name, describe(p, vst)))
+        }
+    }
+}
+
+/// What a VST parameter can be, in words.
+fn describe(p: &ParamInfo, vst: &LoadedVst) -> String {
+    let choices = vst.handle.param_choices(p.id);
+    if !choices.is_empty() {
+        return format!("one of: {}", choices.join(", "));
+    }
+    let text = |v| vst.handle.param_text(p.id, v).unwrap_or_else(|| format!("{v}"));
+    format!("{} to {} {}", text(0.0), text(1.0), p.unit).trim_end().to_string()
+}
+
+/// A plugin as a song will use it.
+struct Sound {
+    params: Vec<ParamInfo>,
+    values: Vec<(u32, f32)>,
+    /// Kept to read values in the plugin's own words.
+    vst: Option<LoadedVst>,
+    /// Why it won't be heard in renders made here.
+    problem: Option<String>,
+}
+
+/// Loads the plugin's parameters, then a preset, then the caller's overrides.
+fn set_up(h: &Headless, found: &Found, preset: Option<&str>, over: &BTreeMap<String, Setting>, instrument: bool, who: &str) -> Result<Sound> {
+    let mut sound = Sound { params: Vec::new(), values: Vec::new(), vst: None, problem: None };
+    if found.path.is_none() {
+        if preset.is_some() {
+            return Err(format!("{who}: {} has no presets; set its params instead", found.name));
+        }
+        sound.params = params_of(h, found);
+        sound.values = sound.params.iter().map(|p| (p.id, p.default_value)).collect();
+    } else {
+        let saved = found.path.as_ref().map(|p| p.to_string_lossy());
+        match h.load_vst(&found.id, saved.as_deref(), RATE) {
+            Ok(mut vst) => {
+                if instrument && !vst.info.is_instrument {
+                    return Err(format!("{who}: {} is an effect, but an instrument is needed here", found.name));
                 }
-            })?;
-        let value = v.clamp(p.min, p.max);
-        if let Some(e) = values.iter_mut().find(|(id, _)| *id == p.id) {
+                if let Some(name) = preset {
+                    load_preset(&mut vst, name, &found.name, who)?;
+                }
+                sound.params = vst.plugin.params().to_vec();
+                let now = |id| vst.handle.param_value(id).unwrap_or_else(|| vst.plugin.get_param(id));
+                sound.values = sound.params.iter().map(|p| (p.id, now(p.id))).collect();
+                sound.vst = Some(vst);
+            }
+            // The song can still be written: it will play where the plugin works.
+            Err(e) if preset.is_none() && over.is_empty() => sound.problem = Some(e),
+            Err(e) => return Err(format!("{who}: {e}")),
+        }
+    }
+    for (key, v) in over {
+        let p = find_param(&sound.params, key, who)?;
+        let value = read_setting(p, v, sound.vst.as_ref(), who)?;
+        if let Some(e) = sound.values.iter_mut().find(|(id, _)| *id == p.id) {
             e.1 = value;
         }
     }
-    Ok(values)
+    Ok(sound)
+}
+
+fn load_preset(vst: &mut LoadedVst, name: &str, plugin: &str, who: &str) -> Result<()> {
+    let Some((id, names)) = vst.handle.presets() else {
+        return Err(format!("{who}: {plugin} does not list its presets to other programs; set its params instead"));
+    };
+    let wanted = name.trim();
+    let i = names
+        .iter()
+        .position(|n| n.eq_ignore_ascii_case(wanted))
+        .ok_or_else(|| format!("{who}: {plugin} has no preset `{name}`. It has: {}", names.join(", ")))?;
+    let value = i as f32 / (names.len() - 1).max(1) as f32;
+    // The half that makes sound picks it up while processing, the half with the values from the handle.
+    vst.plugin.set_param(id, value);
+    let host = dspf_api::DspfHostInfo { sample_rate: RATE, bpm: 120.0, is_playing: false };
+    let (mut l, mut r) = ([0.0; 512], [0.0; 512]);
+    vst.plugin.process(&mut l, &mut r, &[], &host);
+    vst.handle.set_param(id, value);
+    vst_host::pump_messages();
+    Ok(())
 }
 
 const AUDIO: [&str; 6] = ["wav", "mp3", "flac", "ogg", "aif", "aiff"];
@@ -404,7 +508,8 @@ pub fn instruments(plugins_dir: &Path) -> Value {
         "note": "Used automatically by a channel's `sample`; do not name it as an instrument.",
         "params": sampler_params().iter().map(param_json).collect::<Vec<_>>(),
     }));
-    let vst: Vec<Value> = vst_host::scan_all(plugins_dir)
+    let vst: Vec<Value> = h
+        .vst_files()
         .iter()
         .map(|f| json!({ "id": vst_host::plugin_id(f), "name": f.name, "format": f.format.as_str() }))
         .collect();
@@ -417,10 +522,47 @@ pub fn instruments(plugins_dir: &Path) -> Value {
         "instruments": inst,
         "effects": fx,
         "vst_plugins": vst,
-        "vst_note": "VST2/VST3 plugins (guitars, synths, amps) can be named as an instrument or effect and play in the app, but the command-line tool cannot render them yet, so they are silent in ghostnote_render.",
+        "vst_note": "VST2/VST3 plugins (guitars, synths, amps) can be named as an instrument or effect. Call ghostnote_plugin with an id to see one's presets and parameters.",
         "sample_root": root.to_string_lossy(),
         "samples": samples,
     })
+}
+
+/// One plugin in detail: presets, and every parameter with the values it takes.
+pub fn plugin(args: &Value, plugins_dir: &Path) -> Result<Value> {
+    let query = args.get("plugin").and_then(Value::as_str).ok_or("`plugin` is required (an id or a name)")?;
+    let h = Headless::new(plugins_dir);
+    let known = candidates(&h);
+    let found = find_plugin(&known, query, false).or_else(|e| find_plugin(&known, query, true).map_err(|_| e))?;
+    if found.path.is_none() {
+        let params: Vec<Value> = params_of(&h, &found).iter().map(param_json).collect();
+        return Ok(json!({ "id": found.id, "name": found.name, "kind": if found.effect == Some(true) { "effect" } else { "instrument" }, "presets": [], "params": params }));
+    }
+    let vst = h.load_vst(&found.id, found.path.as_ref().map(|p| p.to_string_lossy()).as_deref(), RATE).map_err(|e| format!("{}: {e}", found.name))?;
+    let text = |p: &ParamInfo, v: f32| vst.handle.param_text(p.id, v).unwrap_or_else(|| format!("{v:.3}"));
+    let params: Vec<Value> = vst
+        .plugin
+        .params()
+        .iter()
+        .map(|p| {
+            let choices = vst.handle.param_choices(p.id);
+            let default = text(p, p.default_value);
+            if choices.is_empty() {
+                json!({ "name": p.name, "unit": p.unit, "from": text(p, 0.0), "to": text(p, 1.0), "default": default })
+            } else {
+                json!({ "name": p.name, "choices": choices, "default": default })
+            }
+        })
+        .collect();
+    Ok(json!({
+        "id": found.id,
+        "name": vst.info.name,
+        "vendor": vst.info.vendor,
+        "kind": if vst.info.is_instrument { "instrument" } else { "effect" },
+        "presets": vst.handle.presets().map(|(_, names)| names).unwrap_or_default(),
+        "params": params,
+        "note": "Give a value as text in these units (\"Crunch\", \"65\"), or as a number from 0 to 1 across the whole range.",
+    }))
 }
 
 /* ================================================================= parsing music */
@@ -570,12 +712,11 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
                 (f, Some(file.to_string_lossy().into_owned()), sound)
             }
         };
-        let params = params_of(&h, &found);
-        let param_values = param_values(&params, &spec.params, &who)?;
+        let instrument = set_up(&h, &found, spec.preset.as_deref(), &spec.params, true, &who)?;
         let id = project.alloc_channel_id();
-        let renders_here = found.path.is_none();
-        if !renders_here {
-            warnings.push(format!("{who} uses the VST plugin {}: it plays in the app but is silent in command-line renders", found.name));
+        let renders_here = instrument.problem.is_none();
+        if let Some(e) = &instrument.problem {
+            warnings.push(format!("{who} uses the VST plugin {}, which is silent in renders made here: {e}", found.name));
         }
         project.channels.push(Channel {
             id,
@@ -586,7 +727,7 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
             pan: spec.pan.unwrap_or(0.0).clamp(-1.0, 1.0),
             muted: spec.muted,
             solo: false,
-            param_values,
+            param_values: instrument.values,
             mixer_track: project.free_mixer_track(),
             sample_path,
             plugin_path: found.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
@@ -753,15 +894,15 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
 
 fn effect_slot(h: &Headless, known: &[Found], fx: &EffectSpec, who: &str, warnings: &mut Vec<String>) -> Result<EffectSlot> {
     let found = find_plugin(known, &fx.plugin, true).map_err(|e| format!("{who}: {e}"))?;
-    let params = params_of(h, &found);
-    if found.path.is_some() {
-        warnings.push(format!("{who} {} is a VST plugin: it plays in the app but is skipped by command-line renders", found.name));
+    let effect = set_up(h, &found, fx.preset.as_deref(), &fx.params, false, &format!("{who} {}", found.name))?;
+    if let Some(e) = &effect.problem {
+        warnings.push(format!("{who} uses the VST plugin {}, which is skipped in renders made here: {e}", found.name));
     }
     Ok(EffectSlot {
         plugin_id: found.id.clone(),
         name: found.name.clone(),
         enabled: true,
-        param_values: param_values(&params, &fx.params, &format!("{who} {}", found.name))?,
+        param_values: effect.values,
         plugin_path: found.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
         mix: fx.mix.unwrap_or(1.0).clamp(0.0, 1.0),
     })

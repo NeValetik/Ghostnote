@@ -16,9 +16,11 @@ The description is the complete song, so to change it send it again with overwri
 notes inside a pattern (4 = a beat, 16 = a bar; patterns are 1-4 bars) and in bars on the arrangement. Pitches are \
 MIDI numbers or names (C4 = 60; E2 is the low string of a guitar). A channel has an `instrument` (id or name from \
 ghostnote_instruments) or a `sample`. Drums: use `hits` strings such as \"x...x...x...x...\" instead of listing \
-notes. A guitar is `pluck` with notes or chords (pitch: [\"E3\",\"B3\",\"E4\"], strum: 0.4); raise its Drive for an \
-electric sound. Put repeated sections on the arrangement rather than copying patterns. Effects go on a channel or on \
-master by name (reverb, delay, compressor...). Example: {\"project\":\"song.gnote\",\"bpm\":96,\"channels\":[\
+notes. VST plugins work like built-in instruments: give a `preset` and set `params` as text in the plugin's own units \
+({\"Amp\":\"Crunch\",\"Gain\":\"65\"}); ghostnote_plugin lists both. For guitars prefer the VST `Ghostnote Guitar` if it is \
+installed (electric, acoustic and bass presets, plays chords by itself), else the built-in `pluck` with strum: 0.4. \
+Put repeated sections on the arrangement rather than copying patterns. Effects go on a channel or on master by \
+name (reverb, delay, compressor...). Example: {\"project\":\"song.gnote\",\"bpm\":96,\"channels\":[\
 {\"name\":\"Guitar\",\"instrument\":\"pluck\",\"effects\":[{\"plugin\":\"reverb\"}]},{\"name\":\"Kick\",\"instrument\":\"kick\"}],\
 \"patterns\":[{\"name\":\"A\",\"bars\":2,\"notes\":[{\"channel\":\"Guitar\",\"pitch\":[\"E3\",\"B3\",\"E4\"],\"start\":0,\"length\":8,\"strum\":0.4}],\
 \"hits\":{\"Kick\":\"x...x...x...x...\"}}],\"arrangement\":[{\"pattern\":\"A\",\"bar\":0,\"bars\":8}],\"render_to\":\"song.wav\"}. Replaces nothing unless overwrite is true.";
@@ -29,11 +31,11 @@ const INSTRUCTIONS: &str = "Ghostnote is a DAW whose projects are single .gnote 
 ghostnote_instruments to see the sounds (built-in instruments such as the plucked-string guitar `pluck`, drums, \
 synths, effects, installed VSTs, and the sample pack), then ghostnote_compose with the whole song as one description \
 (channels, patterns of notes, an arrangement, effects); send it again with overwrite: true to revise it. Set \
-`render_to` to hear it as a .wav. To INSPECT or EXPORT a project: every other tool takes `project` (the .gnote \
+`render_to` to hear it as a .wav. ghostnote_plugin shows the presets and parameters of one plugin. To INSPECT or EXPORT a project: every other tool takes `project` (the .gnote \
 path): ghostnote_info, ghostnote_validate, ghostnote_render / ghostnote_stems / ghostnote_loudness for audio, \
 ghostnote_midi_export and ghostnote_midi_import for MIDI, ghostnote_plugins / ghostnote_install_plugins for plugins \
-the project needs. VST2/VST3 plugins play in the app but are not rendered by this server yet; channels that use them \
-are reported as warnings, so use built-in instruments when you need to render here.";
+the project needs. Installed VST2/VST3 plugins render here too; one that cannot be loaded is left out and reported as a \
+warning.";
 
 /// Runs the server until the input closes.
 pub fn serve(input: impl BufRead, mut output: impl Write, plugins_dir: &Path) -> std::io::Result<()> {
@@ -112,9 +114,10 @@ const COMPOSE_SCHEMA: &str = r#"{
                     "volume": { "type": "number", "minimum": 0, "maximum": 1.5 },
                     "pan": { "type": "number", "minimum": -1, "maximum": 1 },
                     "muted": { "type": "boolean" },
-                    "params": { "type": "object", "additionalProperties": { "type": "number" }, "description": "Parameter name -> value, in the unit ghostnote_instruments lists." },
+                    "params": { "type": "object", "additionalProperties": { "type": ["number", "string"] }, "description": "Parameter name -> value. Built-in: a number in the unit ghostnote_instruments lists. VST: text as the plugin writes it (see ghostnote_plugin), such as \"Crunch\" or \"65\", or a number from 0 to 1." },
+                    "preset": { "type": "string", "description": "VST only: a preset name from ghostnote_plugin to start from; params then change it." },
                     "effects": { "type": "array", "items": { "type": "object", "properties": {
-                        "plugin": { "type": "string" }, "mix": { "type": "number", "minimum": 0, "maximum": 1, "description": "How much of the effect is heard, 0 to 1 (default 1)." }, "params": { "type": "object", "additionalProperties": { "type": "number" } } }, "required": ["plugin"] } }
+                        "plugin": { "type": "string" }, "preset": { "type": "string" }, "mix": { "type": "number", "minimum": 0, "maximum": 1, "description": "How much of the effect is heard, 0 to 1 (default 1)." }, "params": { "type": "object", "additionalProperties": { "type": ["number", "string"] } } }, "required": ["plugin"] } }
                 }, "required": ["name"] } },
                 "patterns": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
                     "name": { "type": "string" },
@@ -136,7 +139,7 @@ const COMPOSE_SCHEMA: &str = r#"{
                     "track": { "type": "integer", "minimum": 0 }
                 }, "required": ["pattern", "bar"] } },
                 "master_effects": { "type": "array", "items": { "type": "object", "properties": {
-                    "plugin": { "type": "string" }, "mix": { "type": "number", "minimum": 0, "maximum": 1, "description": "How much of the effect is heard, 0 to 1 (default 1)." }, "params": { "type": "object", "additionalProperties": { "type": "number" } } }, "required": ["plugin"] } }
+                    "plugin": { "type": "string" }, "preset": { "type": "string" }, "mix": { "type": "number", "minimum": 0, "maximum": 1, "description": "How much of the effect is heard, 0 to 1 (default 1)." }, "params": { "type": "object", "additionalProperties": { "type": ["number", "string"] } } }, "required": ["plugin"] } }
   }
 }"#;
 
@@ -158,6 +161,12 @@ fn tools() -> Value {
             "name": "ghostnote_instruments",
             "description": "List every sound a song can use: built-in instruments and effects with their parameters (name, unit, range, default), installed VST plugins, and the audio files of the sample pack. Call this before ghostnote_compose.",
             "inputSchema": schema(json!({}), &[]),
+            "annotations": { "readOnlyHint": true, "idempotentHint": true }
+        },
+        {
+            "name": "ghostnote_plugin",
+            "description": "Show one plugin in detail: its presets and its parameters with their choices, ranges and defaults. Use it before setting a VST's `preset` or `params` in ghostnote_compose. Loads the plugin.",
+            "inputSchema": schema(json!({ "plugin": { "type": "string", "description": "Id or name, e.g. ext.vst3.ghostnote-guitar or Ghostnote Guitar." } }), &["plugin"]),
             "annotations": { "readOnlyHint": true, "idempotentHint": true }
         },
         {
@@ -285,6 +294,7 @@ fn to_json<T: serde::Serialize>(v: T) -> Result<Value, String> {
 fn run(name: &str, args: &Value, plugins_dir: &Path) -> Result<Value, String> {
     match name {
         "ghostnote_instruments" => return Ok(compose::instruments(plugins_dir)),
+        "ghostnote_plugin" => return compose::plugin(args, plugins_dir),
         "ghostnote_compose" => return compose::compose(args, plugins_dir),
         _ => {}
     }
