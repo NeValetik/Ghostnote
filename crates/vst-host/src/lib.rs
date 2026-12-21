@@ -100,6 +100,46 @@ impl EditorHandle {
         // VST2 editors read parameters from the plugin itself.
     }
 
+    /// The current value of a parameter, 0 to 1, as the plugin's own window shows it.
+    pub fn param_value(&self, id: u32) -> Option<f32> {
+        match self {
+            EditorHandle::Vst3(ed) => ed.param_value(id),
+            _ => None,
+        }
+    }
+
+    /// A 0 to 1 value the way the plugin writes it (`Crunch`, `65`). VST3 only.
+    pub fn param_text(&self, id: u32, value: f32) -> Option<String> {
+        match self {
+            EditorHandle::Vst3(ed) => ed.param_text(id, value),
+            _ => None,
+        }
+    }
+
+    /// The opposite of [`param_text`](Self::param_text): `None` if the plugin can't read it.
+    pub fn param_from_text(&self, id: u32, text: &str) -> Option<f32> {
+        match self {
+            EditorHandle::Vst3(ed) => ed.param_from_text(id, text),
+            _ => None,
+        }
+    }
+
+    /// The names a list parameter switches between; empty for a continuous one.
+    pub fn param_choices(&self, id: u32) -> Vec<String> {
+        match self {
+            EditorHandle::Vst3(ed) => ed.param_choices(id),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The presets the plugin offers to hosts, with the parameter that selects them.
+    pub fn presets(&self) -> Option<(u32, Vec<String>)> {
+        match self {
+            EditorHandle::Vst3(ed) => ed.presets(),
+            _ => None,
+        }
+    }
+
     /// Opens the plugin's editor in a native window owned by `owner` (a window handle). `tag`
     /// identifies the window to the key forwarder (see [`set_key_forwarder`]).
     pub fn open_editor(&self, title: &str, owner: isize, tag: u32) -> Result<EditorWindow, String> {
@@ -125,6 +165,25 @@ pub fn load(
             let info = plugin.info().clone();
             let editor = EditorHandle::Vst2(plugin.editor_handle());
             Ok((Box::new(plugin), info, editor))
+        }
+    }
+}
+
+/// Lets plugins finish what they posted to this thread's window message loop. For programs that
+/// host plugins without running a loop, such as the command line; call it on the thread that
+/// loads them.
+pub fn pump_messages() {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
+        let mut msg: MSG = std::mem::zeroed();
+        // Bounded, so a plugin that keeps posting to itself can't hold us here.
+        for _ in 0..1000 {
+            if PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) == 0 {
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
     }
 }

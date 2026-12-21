@@ -690,6 +690,61 @@ impl Vst3Editor {
             }
         }
     }
+
+    /// The controller's current value of a parameter, 0 to 1.
+    pub fn param_value(&self, id: u32) -> Option<f32> {
+        Some(unsafe { self.controller.as_ref()?.getParamNormalized(id) } as f32)
+    }
+
+    /// A value as the plugin writes it, without the unit.
+    pub fn param_text(&self, id: u32, value: f32) -> Option<String> {
+        let mut out: String128 = [0; 128];
+        let res = unsafe { self.controller.as_ref()?.getParamStringByValue(id, value as f64, &mut out) };
+        (res == kResultOk).then(|| utf16_to_string(&out)).filter(|s| !s.is_empty())
+    }
+
+    /// Reads a value written the way the plugin writes it: one of the choices of a list, or
+    /// whatever the plugin itself can parse.
+    pub fn param_from_text(&self, id: u32, text: &str) -> Option<f32> {
+        let choices = self.param_choices(id);
+        if !choices.is_empty() {
+            let i = choices.iter().position(|c| c.eq_ignore_ascii_case(text.trim()))?;
+            return Some(i as f32 / (choices.len() - 1) as f32);
+        }
+        let mut wide: Vec<TChar> = text.trim().encode_utf16().map(|c| c as TChar).take(127).chain([0]).collect();
+        let mut value = 0.0;
+        let res = unsafe { self.controller.as_ref()?.getParamValueByString(id, wide.as_mut_ptr(), &mut value) };
+        (res == kResultOk && value.is_finite()).then_some(value.clamp(0.0, 1.0) as f32)
+    }
+
+    /// The names a list parameter switches between; empty for a continuous one.
+    pub fn param_choices(&self, id: u32) -> Vec<String> {
+        self.find_param(|p| p.id == id).map(|p| self.step_names(&p)).unwrap_or_default()
+    }
+
+    /// The presets the plugin offers to hosts, with the parameter that selects them. Many plugins
+    /// only list their presets in their own window; those have none here.
+    pub fn presets(&self) -> Option<(u32, Vec<String>)> {
+        let p = self.find_param(|p| p.flags & PARAM_PROGRAM_CHANGE != 0)?;
+        let names = self.step_names(&p);
+        (!names.is_empty()).then_some((p.id, names))
+    }
+
+    fn find_param(&self, wanted: impl Fn(&ParameterInfo) -> bool) -> Option<ParameterInfo> {
+        let ctrl = self.controller.as_ref()?;
+        (0..unsafe { ctrl.getParameterCount() }).find_map(|i| {
+            let mut p: ParameterInfo = unsafe { std::mem::zeroed() };
+            (unsafe { ctrl.getParameterInfo(i, &mut p) } == kResultOk && wanted(&p)).then_some(p)
+        })
+    }
+
+    fn step_names(&self, p: &ParameterInfo) -> Vec<String> {
+        // Past this it is a number with many steps, not a list to choose from.
+        if !(1..=255).contains(&p.stepCount) {
+            return Vec::new();
+        }
+        (0..=p.stepCount).map(|i| self.param_text(p.id, i as f32 / p.stepCount as f32).unwrap_or_default()).collect()
+    }
 }
 
 // --------------------------------------------------------------------------------------------
