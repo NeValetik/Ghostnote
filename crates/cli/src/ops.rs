@@ -1,10 +1,12 @@
 //! Headless operations on Ghostnote projects. Each returns plain data that serializes to JSON, so
 //! the command line can print it and the MCP server can hand it to an agent unchanged.
 //!
-//! Limits: instruments and effects that are built in, DSPF plugins found in the plugins folder,
-//! and samplers render here. VST2/VST3 plugins are **not** rendered by this tool yet (they need
-//! the app's main thread); channels that use them are left out and reported as warnings.
+//! Everything a project can use renders here: built-in instruments and effects, samplers, DSPF
+//! plugins from the plugins folder and VST2/VST3 plugins. What cannot be loaded is left out and
+//! reported as a warning. VSTs are loaded, run and dropped on the calling thread, which should be
+//! the program's main one (many plugins insist on it).
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,6 +19,7 @@ use engine::{
 use ghostnote_project as gp;
 use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance};
 use serde::Serialize;
+use vst_host::{EditorHandle, VstFile, VstInfo};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -72,6 +75,15 @@ pub struct Headless {
     registry: PluginRegistry,
     plugins_dir: PathBuf,
     samples: HashMap<String, SampleData>,
+    /// VSTs on this machine; looked up once, on first use, because it means reading many folders.
+    vsts: OnceCell<Vec<VstFile>>,
+}
+
+/// A loaded VST. The handle comes first so that it is dropped before the plugin it belongs to.
+pub struct LoadedVst {
+    pub handle: EditorHandle,
+    pub info: VstInfo,
+    pub plugin: Box<dyn PluginInstance>,
 }
 
 impl Headless {
@@ -80,7 +92,7 @@ impl Headless {
         let mut registry = PluginRegistry::new();
         plugins_builtin::register_builtins(&mut registry);
         let _ = registry.scan_directory(plugins_dir);
-        Headless { registry, plugins_dir: plugins_dir.to_path_buf(), samples: HashMap::new() }
+        Headless { registry, plugins_dir: plugins_dir.to_path_buf(), samples: HashMap::new(), vsts: OnceCell::new() }
     }
 
     pub fn registry(&self) -> &PluginRegistry {
@@ -95,7 +107,31 @@ impl Headless {
     pub fn has_plugin(&self, id: &str) -> bool {
         id == SAMPLER_ID
             || self.registry.find(id).is_some()
-            || vst_host::scan_all(&self.plugins_dir).iter().any(|f| vst_host::plugin_id(f) == id)
+            || self.vst_files().iter().any(|f| vst_host::plugin_id(f) == id)
+    }
+
+    /// Every VST found on this machine, not loaded.
+    pub fn vst_files(&self) -> &[VstFile] {
+        self.vsts.get_or_init(|| vst_host::scan_all(&self.plugins_dir))
+    }
+
+    /// Loads a VST by its id, from the place the project saw it last if it is still there.
+    pub fn load_vst(&self, id: &str, saved_path: Option<&str>, sr: f32) -> Result<LoadedVst> {
+        let format = match id {
+            _ if id.starts_with("ext.vst3.") => vst_host::VstFormat::Vst3,
+            _ if id.starts_with("ext.vst2.") => vst_host::VstFormat::Vst2,
+            _ => return Err(format!("{id} is not a VST plugin")),
+        };
+        let path = match saved_path.map(Path::new).filter(|p| p.exists()) {
+            Some(p) => p,
+            None => {
+                let file = self.vst_files().iter().find(|f| vst_host::plugin_id(f) == id);
+                &file.ok_or("this VST plugin is not installed")?.path
+            }
+        };
+        let (plugin, info, handle) = vst_host::load(format, path, sr).map_err(|e| format!("this VST plugin could not be loaded: {e}"))?;
+        vst_host::pump_messages();
+        Ok(LoadedVst { handle, info, plugin })
     }
 
     fn sample(&mut self, path: &str) -> Result<SampleData> {
@@ -108,10 +144,9 @@ impl Headless {
     }
 
     fn instrument(&mut self, ch: &Channel, sr: f32) -> Result<Box<dyn PluginInstance>> {
-        if ch.plugin_id.starts_with("ext.") {
-            return Err("VST plugins are not rendered by the command-line tool yet".into());
-        }
-        let mut inst: Box<dyn PluginInstance> = if ch.plugin_id == SAMPLER_ID {
+        let mut inst: Box<dyn PluginInstance> = if ch.plugin_id.starts_with("ext.") {
+            self.load_vst(&ch.plugin_id, ch.plugin_path.as_deref(), sr)?.plugin
+        } else if ch.plugin_id == SAMPLER_ID {
             let path = ch.sample_path.as_deref().ok_or("the sampler has no sample")?;
             Box::new(SamplerInstance::new(self.sample(path)?, sr))
         } else {
@@ -124,10 +159,11 @@ impl Headless {
     }
 
     fn effect(&self, fx: &EffectSlot, sr: f32) -> Result<Box<dyn PluginInstance>> {
-        if fx.plugin_id.starts_with("ext.") {
-            return Err("VST plugins are not rendered by the command-line tool yet".into());
-        }
-        let mut inst = self.registry.instantiate(&fx.plugin_id, sr).map_err(|e| e.to_string())?;
+        let mut inst = if fx.plugin_id.starts_with("ext.") {
+            self.load_vst(&fx.plugin_id, fx.plugin_path.as_deref(), sr)?.plugin
+        } else {
+            self.registry.instantiate(&fx.plugin_id, sr).map_err(|e| e.to_string())?
+        };
         for &(id, v) in &fx.param_values {
             inst.set_param(id, v);
         }
@@ -304,8 +340,9 @@ pub fn validate(l: &Loaded, h: &Headless) -> Validation {
                 _ => {}
             }
         } else if ch.plugin_id.starts_with("ext.") {
-            let kind = if h.has_plugin(&ch.plugin_id) { "installed, but not rendered by this tool yet" } else { "not installed" };
-            add("warning", format!("{}: VST plugin {} is {kind}", ch.name, ch.plugin_id));
+            if !h.has_plugin(&ch.plugin_id) {
+                add("warning", format!("{}: VST plugin {} is not installed", ch.name, ch.plugin_id));
+            }
         } else if !h.has_plugin(&ch.plugin_id) {
             add("error", format!("{}: plugin {} is not available", ch.name, ch.plugin_id));
         }
@@ -313,8 +350,9 @@ pub fn validate(l: &Loaded, h: &Headless) -> Validation {
     let slots = l.project.mixer.iter().flat_map(|m| m.effects.iter()).chain(l.project.master_effects.iter());
     for fx in slots.flatten() {
         if fx.plugin_id.starts_with("ext.") {
-            let kind = if h.has_plugin(&fx.plugin_id) { "installed, but not rendered by this tool yet" } else { "not installed" };
-            add("warning", format!("effect {}: VST plugin {} is {kind}", fx.name, fx.plugin_id));
+            if !h.has_plugin(&fx.plugin_id) {
+                add("warning", format!("effect {}: VST plugin {} is not installed", fx.name, fx.plugin_id));
+            }
         } else if !h.has_plugin(&fx.plugin_id) {
             add("error", format!("effect {}: plugin {} is not available", fx.name, fx.plugin_id));
         }
@@ -585,7 +623,7 @@ pub fn midi_import(l: &mut Loaded, h: &mut Headless, midi: &Path, save: bool) ->
 pub fn plugin_needs(l: &Loaded, h: &Headless) -> Result<Vec<gp::resolve::PluginNeed>> {
     let dir = &l.dir;
     let installed: std::collections::HashSet<String> =
-        vst_host::scan_all(h.plugins_dir()).iter().map(vst_host::plugin_id).collect();
+        h.vst_files().iter().map(vst_host::plugin_id).collect();
     gp::resolve::plan(dir, &|id| h.has_builtin_or(id, &installed), &gp::registry::current_platform()).map_err(|e| e.to_string())
 }
 

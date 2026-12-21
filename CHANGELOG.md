@@ -5,6 +5,7 @@
 ### Added
 
 - Ghostnote Guitar, a VST3 instrument for electric, hollow-body, steel, nylon, 12-string and bass guitars. Every string is modelled, nothing is sampled; it has its own amp, cabinets, effects, 21 presets, tunings down to Drop A and a playable fretboard. Build it with `npm run build-guitar` (see `docs/GUITAR.md`).
+- The command-line tool and the MCP server render VST2 and VST3 plugins instead of leaving them out.
 
 ### Fixed
 

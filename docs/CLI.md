@@ -45,10 +45,16 @@ ghostnote loudness ~/Music/my-song --json | jq .loudness.integrated_lufs
 
 ### What renders
 
-Built-in instruments and effects, samplers (with the sample inside the project) and DSPF plugins
-from the plugins folder render. **VST2 and VST3 plugins are not rendered by the command line
-yet**: their channels are left out and listed as warnings, so a `validate` run tells you before
-you render. Use the app to export a project that depends on them.
+Everything a project uses: built-in instruments and effects, samplers (with the sample inside the
+project), DSPF plugins from the plugins folder, and VST2 and VST3 plugins. A plugin that is not
+installed or does not load is left out and listed as a warning; `validate` names the ones that are
+not installed before you render.
+
+VSTs run inside the `ghostnote` process, without a window, set to the parameter values saved in the
+project. Two things follow. Settings a plugin keeps outside its parameters (a loaded sample or amp
+model, for example) are at their defaults, and a plugin that crashes takes the command, or the MCP
+server, down with it. Some plugins print messages while loading; those go to standard error, so
+`--json` output and the MCP protocol stay clean.
 
 ## MCP server
 
@@ -127,5 +133,4 @@ whole song to `ghostnote_compose`. The description *is* the song, so to change i
 - **Effects** take an optional `mix` from 0 to 1 (default 1): how much of the effect is heard, the same
   for every effect, like the mix knob on a slot in a mixer. `0` is the untouched signal.
 - **Guitar.** `pluck` is a plucked string that works for guitar and bass: raise Drive for an electric
-  sound. The VST guitars (GRM Guitar, Kars, ScorchCrafter) can be named too and play in the app, but the
-  command line cannot render VSTs yet, so they are silent in renders and listed as warnings.
+  sound. The VST guitars (GRM Guitar, Kars, ScorchCrafter) can be named too.
