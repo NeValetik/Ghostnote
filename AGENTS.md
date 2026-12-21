@@ -72,6 +72,7 @@ cargo test -p ghostnote-project     # .gnote project files + built-in version hi
   (checked against pinned sha256) into those folders. They're gitignored; don't commit plugin binaries.
 - Ghostnote Guitar (`crates/guitar-vst`) is our own VST3. `npm run build-guitar` (from `ui/`) builds it into `plugins/vst3`; restart the app to load a new build.
   Its parameter ids and class id are saved in projects, so never change or reorder them.
+  With it built, `cargo test -p ghostnote-cli -- --ignored` checks VST rendering through the MCP server.
 - To smoke-test a VST outside the app: `cargo run -p vst-host --example probe -- "plugins/vst3/Dexed.vst3"`.
 
 ## GIT
