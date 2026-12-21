@@ -1,0 +1,9 @@
+[package]
+name = "ghostnote-guitar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ghostnote Guitar: a VST3 instrument that models electric, acoustic and bass guitars"
+
+[lib]
+crate-type = ["cdylib", "rlib"]

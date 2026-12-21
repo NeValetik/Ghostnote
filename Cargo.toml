@@ -9,6 +9,7 @@ members = [
     "crates/example-plugin",
     "crates/tauri-app",
     "crates/vst-host",
+    "crates/guitar-vst",
     "crates/project",
     "crates/cli",
 ]
