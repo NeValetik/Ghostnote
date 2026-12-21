@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 
 use dspf_host::{ParamInfo, PluginInstance};
 use engine::{
-    ArrangementClip, Channel, ChannelPattern, EffectSlot, FX_SLOTS, PianoNote, Pattern, Project,
+    ArrangementClip, AutomationClip, AutomationPoint, AutomationShape, AutomationTarget, Channel, ChannelPattern,
+    EffectSlot, FX_SLOTS, PianoNote, Pattern, Project,
 };
 use ghostnote_project as gp;
 use plugins_builtin::{SAMPLER_ID, sampler_params};
@@ -66,6 +67,9 @@ pub struct Request {
     /// Mixer tracks shared by several channels, such as a whole drum kit.
     #[serde(default)]
     pub buses: Vec<BusSpec>,
+    /// Volumes, pans and instrument parameters that move during the song.
+    #[serde(default)]
+    pub automation: Vec<AutomationSpec>,
 }
 
 /// A parameter's value: a number, or text the way the plugin writes it (`"Crunch"`, `"65 %"`).
@@ -86,6 +90,27 @@ pub struct BusSpec {
     pub pan: Option<f32>,
     #[serde(default)]
     pub effects: Vec<EffectSpec>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutomationSpec {
+    /// The channel to move. Leave out `channel` and `bus` for the master volume.
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub bus: Option<String>,
+    /// `volume` (the default), `pan`, or a parameter of the channel's instrument.
+    #[serde(default)]
+    pub param: Option<String>,
+    /// Where it starts, in bars from the beginning.
+    #[serde(default)]
+    pub bar: f64,
+    /// `[bars after the start, value]` pairs, in order.
+    pub points: Vec<(f64, Setting)>,
+    /// How it moves between points: `linear` (default), `smooth` or `step`.
+    #[serde(default)]
+    pub shape: AutomationShape,
 }
 
 #[derive(Debug, Deserialize)]
@@ -374,7 +399,7 @@ fn describe(p: &ParamInfo, vst: &LoadedVst) -> String {
 struct Sound {
     params: Vec<ParamInfo>,
     values: Vec<(u32, f32)>,
-    /// Kept to read values in the plugin's own words.
+    /// Kept so that automation can read values in the plugin's own words.
     vst: Option<LoadedVst>,
     /// Why it won't be heard in renders made here.
     problem: Option<String>,
@@ -715,6 +740,7 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
     }
 
     // Channels, each on its own mixer track (or its bus's) while there are tracks to give.
+    let mut sounds: Vec<Sound> = Vec::new();
     let mut by_name: BTreeMap<String, u32> = BTreeMap::new();
     let mut channels_out = Vec::new();
     for spec in &req.channels {
@@ -765,13 +791,14 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
             pan: spec.pan.unwrap_or(0.0).clamp(-1.0, 1.0),
             muted: spec.muted,
             solo: false,
-            param_values: instrument.values,
+            param_values: instrument.values.clone(),
             mixer_track,
             sample_path,
             plugin_path: found.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
         });
         by_name.insert(key(&spec.name), id);
         channels_out.push(ChannelOut { name: spec.name.clone(), sound, renders_here });
+        sounds.push(instrument);
     }
 
     // Effects: on the channel's mixer track, then on master.
@@ -908,6 +935,54 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
             push_clip(&mut project, c.track.unwrap_or(0), c.bar, pat, c.bars.unwrap_or(bars_of[pat] as f64));
         }
     }
+    let row = project.arrangement.iter().map(|c| c.track + 1).max().unwrap_or(0);
+    for (i, a) in req.automation.iter().enumerate() {
+        let who = format!("automation {}", i + 1);
+        let track = |b: &str| buses.get(&key(b)).copied().flatten().ok_or_else(|| format!("{who}: no bus named `{b}`"));
+        let param = a.param.as_deref().unwrap_or("volume").trim();
+        let (volume, pan) = (param.eq_ignore_ascii_case("volume"), param.eq_ignore_ascii_case("pan"));
+        // What it moves; a parameter also brings the instrument that explains its values.
+        let mut of_sound: Option<(&Sound, &ParamInfo)> = None;
+        let target = match (&a.channel, &a.bus) {
+            (Some(_), Some(_)) => return Err(format!("{who}: give `channel` or `bus`, not both")),
+            (None, None) if volume => AutomationTarget::MasterVolume,
+            (None, None) => return Err(format!("{who}: `{param}` needs a `channel`; only the volume can be moved on the master")),
+            (None, Some(b)) if volume => AutomationTarget::InsertVolume { insert: track(b)? },
+            (None, Some(b)) if pan => AutomationTarget::InsertPan { insert: track(b)? },
+            (None, Some(_)) => return Err(format!("{who}: on a bus only `volume` and `pan` can move")),
+            (Some(c), None) => {
+                let channel = *by_name.get(&key(c)).ok_or_else(|| format!("{who}: no channel named `{c}`"))?;
+                if volume {
+                    AutomationTarget::ChannelVolume { channel }
+                } else if pan {
+                    AutomationTarget::ChannelPan { channel }
+                } else {
+                    let at = ids.iter().position(|id| *id == channel).unwrap_or(0);
+                    let p = find_param(&sounds[at].params, param, &who)?;
+                    of_sound = Some((&sounds[at], p));
+                    AutomationTarget::ChannelParam { channel, param: p.id }
+                }
+            }
+        };
+        let (min, max) = target.fixed_range().or(of_sound.map(|(_, p)| (p.min, p.max))).unwrap_or((0.0, 1.0));
+        let length = a.points.last().map_or(0.0, |p| p.0);
+        let in_order = a.points.windows(2).all(|w| w[0].0 <= w[1].0) && a.points.first().is_some_and(|p| p.0 >= 0.0);
+        if !(a.bar >= 0.0) || !(length > 0.0) || !in_order {
+            return Err(format!("{who}: `points` are [bars after `bar`, value] pairs in order of time, the last one after 0"));
+        }
+        let mut points = Vec::new();
+        for (t, v) in &a.points {
+            let value = match (of_sound, v) {
+                (Some((s, p)), v) => read_setting(p, v, s.vst.as_ref(), &who)?,
+                (None, Setting::Number(n)) => n.clamp(min, max),
+                (None, Setting::Text(t)) => return Err(format!("{who}: `{param}` needs numbers from {min} to {max}, not `{t}`")),
+            };
+            points.push(AutomationPoint { t: t / length, v: (value - min) / (max - min).max(1e-9), shape: a.shape });
+        }
+        project.automation.push(AutomationClip { id: i as u32 + 1, track: row + i as u32, bar: a.bar, length_bars: length, target, min, max, points, muted: false });
+    }
+    // The plugins were only needed for their values; a render loads its own.
+    drop(sounds);
     project.normalize();
 
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {

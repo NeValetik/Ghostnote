@@ -21,7 +21,7 @@ notes. VST plugins work like built-in instruments: give a `preset` and set `para
 installed (electric, acoustic and bass presets, plays chords by itself), else the built-in `pluck` with strum: 0.4. \
 Put repeated sections on the arrangement rather than copying patterns. Effects go on a channel, a bus or master by \
 name (reverb, delay, compressor...). To glue a \
-drum kit, give its channels the same `bus`. Example: {\"project\":\"song.gnote\",\"bpm\":96,\"channels\":[\
+drum kit, give its channels the same `bus`; for swells and fades use `automation`. Example: {\"project\":\"song.gnote\",\"bpm\":96,\"channels\":[\
 {\"name\":\"Guitar\",\"instrument\":\"pluck\",\"effects\":[{\"plugin\":\"reverb\"}]},{\"name\":\"Kick\",\"instrument\":\"kick\"}],\
 \"patterns\":[{\"name\":\"A\",\"bars\":2,\"notes\":[{\"channel\":\"Guitar\",\"pitch\":[\"E3\",\"B3\",\"E4\"],\"start\":0,\"length\":8,\"strum\":0.4}],\
 \"hits\":{\"Kick\":\"x...x...x...x...\"}}],\"arrangement\":[{\"pattern\":\"A\",\"bar\":0,\"bars\":8}],\"render_to\":\"song.wav\"}. Replaces nothing unless overwrite is true.";
@@ -148,7 +148,15 @@ const COMPOSE_SCHEMA: &str = r#"{
                     "pan": { "type": "number", "minimum": -1, "maximum": 1 },
                     "effects": { "type": "array", "items": { "type": "object", "properties": {
                     "plugin": { "type": "string" }, "preset": { "type": "string" }, "mix": { "type": "number", "minimum": 0, "maximum": 1, "description": "How much of the effect is heard, 0 to 1 (default 1)." }, "params": { "type": "object", "additionalProperties": { "type": ["number", "string"] } } }, "required": ["plugin"] } }
-                }, "required": ["name"] } }
+                }, "required": ["name"] } },
+                "automation": { "type": "array", "description": "Moves a volume, a pan or an instrument parameter during the song. After the last point the value stays.", "items": { "type": "object", "properties": {
+                    "channel": { "type": "string", "description": "Leave out channel and bus for the master volume." },
+                    "bus": { "type": "string" },
+                    "param": { "type": "string", "description": "volume (default, 0-1.5), pan (-1 to 1) or a parameter of the channel's instrument." },
+                    "bar": { "type": "number", "minimum": 0, "description": "Start, in bars from the beginning. Default 0." },
+                    "points": { "type": "array", "minItems": 1, "description": "[bars after the start, value] pairs in order, e.g. [[0, 0.2], [4, 0.9]].", "items": { "type": "array", "minItems": 2, "maxItems": 2 } },
+                    "shape": { "type": "string", "enum": ["linear", "smooth", "step"] }
+                }, "required": ["points"] } }
   }
 }"#;
 

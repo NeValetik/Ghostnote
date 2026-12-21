@@ -585,6 +585,47 @@ fn eighths(dir: &Path, name: &str, channel: Value, more: Value) -> (Value, PathB
 }
 
 #[test]
+fn automation_fades_a_channel_a_bus_and_the_master() {
+    let t = tempfile::tempdir().unwrap();
+    let mut m = Mcp::start();
+    let cases = [
+        ("channel", json!({}), json!({ "automation": [{ "channel": "A", "points": [[0, 0.05], [2, 1.0]] }] })),
+        ("master", json!({}), json!({ "automation": [{ "points": [[0, 0.05], [2, 1.0]] }] })),
+        ("bus", json!({ "bus": "Band" }), json!({ "buses": [{ "name": "Band" }], "automation": [{ "bus": "Band", "points": [[0, 0.05], [2, 1.0]] }] })),
+    ];
+    for (name, channel, more) in cases {
+        let (song, wav) = eighths(t.path(), name, channel, more);
+        let r = m.tool("ghostnote_compose", song);
+        assert_eq!(r["isError"], false, "{name}: {r}");
+        let (start, end) = ends(&wav);
+        assert!(end > start * 3.0, "{name}: {start} to {end}");
+        let info = m.tool("ghostnote_info", json!({ "project": t.path().join(format!("{name}.gnote")) }));
+        assert_eq!(info["structuredContent"]["automation_clips"], 1);
+    }
+    // A parameter of the instrument, in its own unit.
+    let mut tone = |name: &str, more: Value| {
+        let (song, wav) = eighths(t.path(), name, json!({ "params": { "Tone": 8000 } }), more);
+        let r = m.tool("ghostnote_compose", song);
+        assert_eq!(r["isError"], false, "{r}");
+        fs::read(wav).unwrap()
+    };
+    let still = tone("still", json!({}));
+    let to = |hz: f32| json!({ "automation": [{ "channel": "A", "param": "Tone", "points": [[0, 8000], [2, hz]], "shape": "smooth" }] });
+    assert!(tone("darker", to(500.0)) != still, "the tone did not move");
+    for (more, says) in [
+        (json!({ "automation": [{ "channel": "Nobody", "points": [[0, 0], [1, 1]] }] }), "no channel named"),
+        (json!({ "automation": [{ "channel": "A", "param": "Wobble", "points": [[0, 0], [1, 1]] }] }), "no parameter `Wobble`"),
+        (json!({ "automation": [{ "channel": "A", "points": [[2, 0], [1, 1]] }] }), "in order"),
+        (json!({ "automation": [{ "param": "pan", "points": [[0, 0], [1, 1]] }] }), "needs a `channel`"),
+    ] {
+        let (song, _) = eighths(t.path(), "bad", json!({}), more);
+        let r = m.tool("ghostnote_compose", song);
+        assert_eq!(r["isError"], true);
+        assert!(r["content"][0]["text"].as_str().unwrap().contains(says), "{r}");
+    }
+}
+
+#[test]
 fn channels_on_a_bus_share_its_mixer_track_and_effects() {
     let t = tempfile::tempdir().unwrap();
     let mut m = Mcp::start();
@@ -652,6 +693,9 @@ fn a_vst_is_described_set_up_and_rendered() {
     assert_eq!(level("number", json!({ "params": { "Amp": 1.0 } }), json!({})).0, word);
     let (_, (quiet, _)) = level("quiet", json!({ "preset": "Crunch Rhythm", "params": { "Volume": "-30" } }), json!({}));
     assert!(quiet < loud * 0.1, "{quiet} vs {loud}");
+    // The plugin's parameters can move, written its way.
+    let (_, (start, end)) = level("swell", json!({}), json!({ "automation": [{ "channel": "A", "param": "Amp Level", "points": [[0, "-24"], [2, "0"]] }] }));
+    assert!(end > start * 3.0, "{start} to {end}");
 
     for (over, says) in [
         (json!({ "preset": "Kazoo" }), "no preset `Kazoo`"),
