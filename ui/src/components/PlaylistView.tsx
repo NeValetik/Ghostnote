@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useOsFileDrop, fileName } from "../osDrop";
 import { AutomationClipBox, AutomationEditor, AutomationPicker } from "./AutomationLayer";
 import { targetLabel, targetParts } from "../automation";
+import { playlistBars, playlistTracks } from "../playlistSize";
 import {
   Play,
   Pause,
@@ -106,8 +107,6 @@ const TOOLS: { id: Tool; label: string; hint: string; icon: React.ReactNode }[] 
   { id: "select", label: "Select", hint: "Click to select · Shift adds · drag to move · Delete removes", icon: <MousePointer2 size={13} /> },
 ];
 
-const TOTAL_TRACKS = 8;
-const TOTAL_BARS = 32;
 const HEADER_W = 80;
 const ROW_H = 50;
 const ZOOM_MIN = 16;
@@ -200,6 +199,16 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const clipsRef = useRef(clips);
   clipsRef.current = clips;
 
+  // The grid is as big as the song needs. It doesn't shrink in the middle of a drag, which would
+  // pull the view away from the pointer.
+  const songEnd = Math.max(0, ...clips.map((c) => c.bar + c.lengthBars), ...automation.map((c) => c.bar + c.length_bars));
+  const lastTrack = Math.max(-1, ...clips.map((c) => c.track), ...automation.map((c) => c.track));
+  const sizeRef = useRef({ bars: 0, tracks: 0 });
+  const least = dragRef.current ? sizeRef.current : { bars: 0, tracks: 0 };
+  const totalBars = Math.max(least.bars, playlistBars(songEnd));
+  const totalTracks = Math.max(least.tracks, playlistTracks(lastTrack));
+  sizeRef.current = { bars: totalBars, tracks: totalTracks };
+
   // The project owns the arrangement. Local edits are sent up (debounced); a different
   // arrangement coming down (e.g. a project was opened) replaces the local one.
   const syncedRef = useRef(JSON.stringify([project.arrangement, project.muted_tracks]));
@@ -226,15 +235,27 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     return () => window.clearTimeout(t);
   }, [clips, mutedTracks]);
 
-  // Playhead
+  // Playhead. While the song plays the view turns the page when the playhead leaves it, but not
+  // when it was the user who scrolled away.
   useEffect(() => {
     let raf = 0;
+    let wasVisible = false;
+    let lastScroll = -1;
     const tick = () => {
       const t = telemetryRef.current;
       const ph = playheadRef.current;
       if (ph) {
-        const barPos = (t.playhead_step / 16) % TOTAL_BARS;
-        ph.style.transform = `translateX(${barPos * barPx}px)`;
+        const x = (t.playhead_step / 16) * barPx;
+        ph.style.transform = `translateX(${x}px)`;
+        const view = scrollRef.current;
+        if (view) {
+          const visible = x >= view.scrollLeft && x < view.scrollLeft + view.clientWidth - HEADER_W;
+          if (t.is_playing && t.song_mode && wasVisible && !visible && view.scrollLeft === lastScroll && !dragRef.current) {
+            view.scrollLeft = Math.max(0, x - barPx);
+          }
+          wasVisible = visible;
+          lastScroll = view.scrollLeft;
+        }
         ph.classList.toggle("playing", t.is_playing && t.song_mode);
         // In pattern mode the playhead is a pattern position, not a song one.
         ph.classList.toggle("hidden", !t.song_mode);
@@ -307,7 +328,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     const raw = (x - el.getBoundingClientRect().left) / barPx;
     if (raw < 0) return null;
     const bar = altRef.current ? freeRound(raw) : Math.floor(raw);
-    return bar < TOTAL_BARS ? { track, bar } : null;
+    return bar < totalBars ? { track, bar } : null;
   };
   const dropRef = useDropTarget<HTMLDivElement>({
     accepts: ["pattern", "sample", "plugin"],
@@ -394,7 +415,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       let placed = 0;
       paths.forEach((path, i) => {
         const track = cell.track + i;
-        if (track >= TOTAL_TRACKS || clipAt(track, cell.bar)) return;
+        if (track >= totalTracks || clipAt(track, cell.bar)) return;
         setSelected(new Set());
         onDropSample?.(path, fileName(path), track, cell.bar);
         placed++;
@@ -407,11 +428,11 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     list.find((c) => c.track === track && bar >= c.bar && bar < c.bar + c.lengthBars);
 
   const placeClip = (track: number, bar: number, patternIndex = project.active_pattern) => {
-    if (bar < 0 || bar >= TOTAL_BARS || clipAt(track, bar)) return false;
+    if (bar < 0 || bar >= totalBars || clipAt(track, bar)) return false;
     // Shorten the new clip if it would run into the next one on this track.
     const nextStart = clipsRef.current
       .filter((c) => c.track === track && c.bar > bar)
-      .reduce((m, c) => Math.min(m, c.bar), TOTAL_BARS);
+      .reduce((m, c) => Math.min(m, c.bar), totalBars);
     const clip: PlaylistClip = {
       id: nextIdRef.current++,
       track,
@@ -537,7 +558,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     if (e.clientX > rect.right - 7) {
       const maxLen = others
         .filter((c) => c.bar > clip.bar)
-        .reduce((m, c) => Math.min(m, c.bar - clip.bar), TOTAL_BARS - clip.bar);
+        .reduce((m, c) => Math.min(m, c.bar - clip.bar), totalBars - clip.bar);
       dragRef.current = { type: "resize", clipId: clip.id, startX: e.clientX, startLen: clip.lengthBars, audio, maxLen };
       return;
     }
@@ -599,8 +620,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           const bar = free ? freeRound(o.bar + raw) : Math.round(o.bar + raw);
           return {
             ...c,
-            bar: Math.max(0, Math.min(TOTAL_BARS - c.lengthBars, bar)),
-            track: Math.max(0, Math.min(TOTAL_TRACKS - 1, o.track + dTrack)),
+            bar: Math.max(0, Math.min(totalBars - c.lengthBars, bar)),
+            track: Math.max(0, Math.min(totalTracks - 1, o.track + dTrack)),
           };
         })
       );
@@ -610,7 +631,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         ? Math.min(drag.maxLen, Math.max(1 / 16, cropSnap(raw, free)))
         : free ? Math.max(1 / 16, freeRound(raw)) : Math.max(1, Math.round(raw));
       setClips((prev) =>
-        prev.map((c) => (c.id === drag.clipId ? { ...c, lengthBars: Math.min(TOTAL_BARS - c.bar, len) } : c))
+        prev.map((c) => (c.id === drag.clipId ? { ...c, lengthBars: Math.min(totalBars - c.bar, len) } : c))
       );
     } else if (drag.type === "trim") {
       // The sound stays put on the timeline: the clip's start and its offset move together.
@@ -652,7 +673,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     });
   };
 
-  const gridW = TOTAL_BARS * barPx;
+  const gridW = totalBars * barPx;
   const ghostBar = hover
     ? tool === "paint"
       ? Math.floor(hover.bar / newClipLen) * newClipLen
@@ -864,7 +885,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
               }}
             >
               <div className="pl-corner" />
-              {Array.from({ length: TOTAL_BARS }, (_, bar) => (
+              {Array.from({ length: totalBars }, (_, bar) => (
                 <div
                   key={bar}
                   className={`ruler-bar-num ${bar % 4 === 0 ? "major" : ""}`}
@@ -876,7 +897,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
             </div>
 
             <div className="playlist-rows">
-              {Array.from({ length: TOTAL_TRACKS }, (_, trIdx) => {
+              {Array.from({ length: totalTracks }, (_, trIdx) => {
                 const muted = mutedTracks.has(trIdx);
                 const rowClips = clips.filter((c) => c.track === trIdx);
                 return (
@@ -902,7 +923,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                           className="pl-ghost pl-drop-ghost"
                           style={{
                             left: dropAt.bar * barPx,
-                            width: Math.min(dropAt.widthBars, TOTAL_BARS - dropAt.bar) * barPx,
+                            width: Math.min(dropAt.widthBars, totalBars - dropAt.bar) * barPx,
                           }}
                         >
                           {dropAt.label}
@@ -913,7 +934,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                           className="pl-ghost"
                           style={{
                             left: ghostBar * barPx,
-                            width: Math.min(newClipLen, TOTAL_BARS - ghostBar) * barPx,
+                            width: Math.min(newClipLen, totalBars - ghostBar) * barPx,
                           }}
                         />
                       )}
@@ -974,7 +995,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                             label={autoLabel(c)}
                             parts={autoParts(c)}
                             barPx={barPx}
-                            totalBars={TOTAL_BARS}
+                            totalBars={totalBars}
                             selected={editingAuto === c.id}
                             onSelect={() => setEditingAuto(c.id)}
                             onChange={changeAuto}
