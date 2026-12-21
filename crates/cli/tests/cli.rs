@@ -334,7 +334,12 @@ fn the_mcp_server_survives_garbage_input() {
 
 /// A 16-bit mono WAV of a short decaying tone, so a sample channel can be tested without the pack.
 fn tone_wav(path: &Path) {
-    let n = 2000u32;
+    let n = 2000;
+    write_wav(path, 44_100, (0..n).map(|i| ((i as f32 * 0.2).sin() * (1.0 - i as f32 / n as f32) * 20000.0) as i16).collect());
+}
+
+fn write_wav(path: &Path, rate: u32, samples: Vec<i16>) {
+    let n = samples.len() as u32;
     let mut b = Vec::new();
     b.extend(b"RIFF");
     b.extend((36 + n * 2).to_le_bytes());
@@ -342,14 +347,13 @@ fn tone_wav(path: &Path) {
     b.extend(16u32.to_le_bytes());
     b.extend(1u16.to_le_bytes());
     b.extend(1u16.to_le_bytes());
-    b.extend(44100u32.to_le_bytes());
-    b.extend((44100u32 * 2).to_le_bytes());
+    b.extend(rate.to_le_bytes());
+    b.extend((rate * 2).to_le_bytes());
     b.extend(2u16.to_le_bytes());
     b.extend(16u16.to_le_bytes());
     b.extend(b"data");
     b.extend((n * 2).to_le_bytes());
-    for i in 0..n {
-        let v = ((i as f32 * 0.2).sin() * (1.0 - i as f32 / n as f32) * 20000.0) as i16;
+    for v in samples {
         b.extend(v.to_le_bytes());
     }
     fs::write(path, b).unwrap();
@@ -639,6 +643,46 @@ fn automation_fades_a_channel_a_bus_and_the_master() {
         let r = m.tool("ghostnote_compose", song);
         assert_eq!(r["isError"], true);
         assert!(r["content"][0]["text"].as_str().unwrap().contains(says), "{r}");
+    }
+}
+
+#[test]
+fn a_recording_is_placed_as_an_audio_clip_whole_or_from_an_offset() {
+    let t = tempfile::tempdir().unwrap();
+    let mut m = Mcp::start();
+    // Three bars at 120 bpm, longer than a pattern's notes can be: silence, a tone, silence.
+    let file = t.path().join("voice.wav");
+    write_wav(&file, 8000, (0..48_000).map(|i| if (16_000..32_000).contains(&i) { ((i as f32 * 0.35).sin() * 12_000.0) as i16 } else { 0 }).collect());
+    let mut song = |name: &str, clips: Value| {
+        let wav = t.path().join(format!("{name}.wav.out.wav"));
+        let r = m.tool("ghostnote_compose", json!({
+            "project": t.path().join(format!("{name}.gnote")), "render_to": wav, "bpm": 120,
+            "channels": [{ "name": "Voice", "sample": file }, { "name": "Pluck", "instrument": "pluck" }], "patterns": [], "arrangement": clips,
+        }));
+        (r, wav)
+    };
+    // Level of each bar, as heard or not.
+    let heard = |wav: &Path, bars: usize| -> Vec<bool> {
+        let bytes = fs::read(wav).unwrap();
+        let s: Vec<f32> = bytes[44..].chunks_exact(6).map(|b| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0).collect();
+        (0..bars).map(|b| s[b * 88_200 + 4410..(b + 1) * 88_200 - 4410].iter().map(|v| v.abs()).fold(0.0, f32::max) > 0.05).collect()
+    };
+    let (r, wav) = song("whole", json!([{ "channel": "Voice", "bar": 1 }]));
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(r["structuredContent"]["bars"], 4.0, "one empty bar and the whole file");
+    assert_eq!(heard(&wav, 4), [false, false, true, false]);
+    let (r, wav) = song("parts", json!([{ "channel": "voice", "bar": 0, "offset": 1, "bars": 1 }, { "channel": "Voice", "bar": 2, "offset": 1.5 }]));
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(heard(&wav, 3), [true, false, true]);
+    for (clip, says) in [
+        (json!({ "channel": "Voice", "bar": 0, "offset": 3 }), "inside the file"),
+        (json!({ "channel": "Pluck", "bar": 0 }), "no `sample`"),
+        (json!({ "channel": "Nobody", "bar": 0 }), "no channel named"),
+        (json!({ "channel": "Voice", "pattern": "P", "bar": 0 }), "give a `pattern`"),
+    ] {
+        let (r, _) = song("wrong", json!([clip]));
+        assert_eq!(r["isError"], true);
+        assert!(r.to_string().contains(says), "{r}");
     }
 }
 

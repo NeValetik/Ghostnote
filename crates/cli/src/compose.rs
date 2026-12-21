@@ -23,7 +23,7 @@ use crate::ops::{self, Headless, LoadedVst, Result};
 
 const RATE: f32 = 44_100.0;
 const MAX_BARS_PER_PATTERN: u32 = 4;
-const MAX_PATTERNS: usize = 64;
+const MAX_PATTERNS: usize = 128;
 const MAX_NOTES: usize = 40_000;
 const PALETTE: [[u8; 3]; 8] = [
     [198, 93, 71],
@@ -220,10 +220,18 @@ pub enum PitchOne {
 #[serde(deny_unknown_fields)]
 pub struct ClipSpec {
     /// A pattern name, or its number (1 is the first).
-    pub pattern: PatternRef,
+    #[serde(default)]
+    pub pattern: Option<PatternRef>,
+    /// Instead of a pattern: a `sample` channel, whose file plays here once as an audio clip.
+    #[serde(default)]
+    pub channel: Option<String>,
+    /// For an audio clip: how many bars into the file it starts.
+    #[serde(default)]
+    pub offset: f64,
     /// Where it starts, in bars from the beginning (0 is the first bar).
     pub bar: f64,
-    /// How many bars it plays, looping the pattern if longer. Default: the pattern's length.
+    /// How many bars it plays, looping the pattern if longer. Default: the pattern's length, or
+    /// the rest of the file.
     #[serde(default)]
     pub bars: Option<f64>,
     /// Playlist row, 0 is the top. Default 0.
@@ -710,6 +718,22 @@ fn key(name: &str) -> String {
     name.trim().to_lowercase()
 }
 
+/// The pattern that holds a sample channel's whole file as one long note, the way the app stores
+/// audio dropped on the playlist, and the file's length in bars.
+fn audio_pattern(project: &mut Project, channel: u32) -> Result<(usize, f64)> {
+    let ch = project.channels.iter().find(|c| c.id == channel).ok_or("no such channel")?;
+    let name = ch.name.clone();
+    let path = ch.sample_path.clone().ok_or_else(|| format!("channel `{name}` has no `sample`, so it can't be an audio clip"))?;
+    let sample = plugins_builtin::decode_file(Path::new(&path))?;
+    let steps = (sample.len() as f64 / sample.sample_rate.max(1.0) as f64 * project.bpm as f64 / 60.0 * 4.0).max(1.0);
+    let ids: Vec<u32> = project.channels.iter().map(|c| c.id).collect();
+    let mut pat = Pattern::new(name, ((steps / 16.0).ceil() as usize * 16).clamp(16, 64), &ids);
+    let id = project.alloc_note_id();
+    pat.ensure_track(channel).notes.push(PianoNote { id, pitch: 60, start_step: 0.0, duration_steps: steps as f32, velocity: 1.0 });
+    project.patterns.push(pat);
+    Ok((project.patterns.len() - 1, steps / 16.0))
+}
+
 pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
     let req: Request = serde_json::from_value(args.clone()).map_err(|e| format!("the song description is not valid: {e}"))?;
     let path = PathBuf::from(&req.project);
@@ -722,7 +746,7 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
     if req.channels.is_empty() {
         return Err("`channels` needs at least one sound".into());
     }
-    if req.patterns.is_empty() {
+    if req.patterns.is_empty() && !req.arrangement.iter().any(|c| c.channel.is_some()) {
         return Err("`patterns` needs at least one pattern".into());
     }
     if req.patterns.len() > MAX_PATTERNS {
@@ -934,29 +958,54 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
     project.arrangement.clear();
     let mut next_id = 1u32;
     let mut end_bar = 0.0f64;
-    let mut push_clip = |project: &mut Project, track: u32, bar: f64, pattern: usize, len: f64| {
-        project.arrangement.push(ArrangementClip { id: next_id, track, bar, pattern, length_bars: len, muted: false, offset_bars: 0.0 });
+    // The pattern and length in bars of each file already used as an audio clip.
+    let mut audio: BTreeMap<u32, (usize, f64)> = BTreeMap::new();
+    let mut push_clip = |project: &mut Project, track: u32, bar: f64, pattern: usize, len: f64, offset_bars: f64| {
+        project.arrangement.push(ArrangementClip { id: next_id, track, bar, pattern, length_bars: len, muted: false, offset_bars });
         next_id += 1;
         end_bar = end_bar.max(bar + len);
     };
     if req.arrangement.is_empty() {
         let mut bar = 0.0;
         for (i, b) in bars_of.iter().enumerate() {
-            push_clip(&mut project, 0, bar, i, *b as f64);
+            push_clip(&mut project, 0, bar, i, *b as f64, 0.0);
             bar += *b as f64;
         }
     } else {
         for (i, c) in req.arrangement.iter().enumerate() {
             let at = format!("arrangement clip {}", i + 1);
-            let pat = match &c.pattern {
+            if !(c.bar >= 0.0) || c.bars.is_some_and(|b| !(b > 0.0)) {
+                return Err(format!("{at}: `bar` must be 0 or more and `bars` above 0"));
+            }
+            let pattern = match (&c.pattern, &c.channel) {
+                (Some(p), None) if c.offset == 0.0 => p,
+                (Some(_), None) => return Err(format!("{at}: `offset` is for audio clips, which name a `channel`")),
+                (None, Some(name)) => {
+                    let ch = *by_name.get(&key(name)).ok_or_else(|| format!("{at}: no channel named `{name}`"))?;
+                    let (pat, whole) = match audio.get(&ch) {
+                        Some(known) => *known,
+                        None => {
+                            let made = audio_pattern(&mut project, ch).map_err(|e| format!("{at}: {e}"))?;
+                            patterns_out.push(PatternOut { name: name.clone(), bars: made.1.ceil() as u32, notes: 1 });
+                            audio.insert(ch, made);
+                            made
+                        }
+                    };
+                    if !(0.0..whole).contains(&c.offset) {
+                        return Err(format!("{at}: `offset` must be inside the file, which is {whole:.2} bars long"));
+                    }
+                    let len = c.bars.unwrap_or(f64::MAX).min(whole - c.offset);
+                    push_clip(&mut project, c.track.unwrap_or(0), c.bar, pat, len, c.offset);
+                    continue;
+                }
+                _ => return Err(format!("{at}: give a `pattern`, or a `channel` that plays a sample")),
+            };
+            let pat = match pattern {
                 PatternRef::Name(n) => *pattern_index.get(&key(n)).ok_or_else(|| format!("{at}: no pattern named `{n}`"))?,
                 PatternRef::Number(n) if (1..=bars_of.len() as u32).contains(n) => *n as usize - 1,
                 PatternRef::Number(n) => return Err(format!("{at}: there is no pattern number {n}")),
             };
-            if !(c.bar >= 0.0) || c.bars.is_some_and(|b| !(b > 0.0)) {
-                return Err(format!("{at}: `bar` must be 0 or more and `bars` above 0"));
-            }
-            push_clip(&mut project, c.track.unwrap_or(0), c.bar, pat, c.bars.unwrap_or(bars_of[pat] as f64));
+            push_clip(&mut project, c.track.unwrap_or(0), c.bar, pat, c.bars.unwrap_or(bars_of[pat] as f64), 0.0);
         }
     }
     let row = project.arrangement.iter().map(|c| c.track + 1).max().unwrap_or(0);

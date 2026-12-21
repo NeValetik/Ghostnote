@@ -123,6 +123,9 @@ whole song to `ghostnote_compose`. The description *is* the song, so to change i
 
 - **Time** is in 16th notes inside a pattern (4 = a beat, 16 = a bar) and in bars on the arrangement.
   A pattern is 1 to 4 bars; repeat it, or loop it for longer, on the arrangement.
+- **Audio clips.** A recording of any length, such as a vocal, is a `sample` channel placed on the
+  arrangement by name: `{ "channel": "Vocal", "bar": 8 }`. It plays once at its own speed. `offset` starts it
+  that many bars into the file and `bars` cuts it short, so one file can be split into several clips.
 - **Pitch** is a MIDI number or a name such as `E3`, `F#4`, `Bb2` (C4 = 60). A list makes a chord, and
   `strum` spreads its notes by that many 16ths.
 - **Hits** are for drums: a string with one character per 16th note (`x` hit, `X` accent, `o` ghost,

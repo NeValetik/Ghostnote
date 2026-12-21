@@ -19,7 +19,7 @@ ghostnote_instruments) or a `sample`. Drums: use `hits` strings such as \"x...x.
 notes. VST plugins work like built-in instruments: give a `preset` and set `params` as text in the plugin's own units \
 ({\"Amp\":\"Crunch\",\"Gain\":\"65\"}); ghostnote_plugin lists both. For guitars prefer the VST `Ghostnote Guitar` if it is \
 installed (electric, acoustic and bass presets, plays chords by itself), else the built-in `pluck` with strum: 0.4. \
-Put repeated sections on the arrangement rather than copying patterns. Effects go on a channel, a bus or master by \
+Put repeated sections on the arrangement rather than copying patterns. A recording (a vocal, a loop) is a sample channel placed on the arrangement by `channel`. Effects go on a channel, a bus or master by \
 name (reverb, delay, compressor...). To sound less mechanical set `humanize` (0.3-0.6) on played instruments; to glue a \
 drum kit, give its channels the same `bus`; for swells and fades use `automation`. Example: {\"project\":\"song.gnote\",\"bpm\":96,\"channels\":[\
 {\"name\":\"Guitar\",\"instrument\":\"pluck\",\"effects\":[{\"plugin\":\"reverb\"}]},{\"name\":\"Kick\",\"instrument\":\"kick\"}],\
@@ -137,10 +137,12 @@ const COMPOSE_SCHEMA: &str = r#"{
                 }, "required": ["name"] } },
                 "arrangement": { "type": "array", "description": "Which pattern plays when. Omit to play every pattern once in order.", "items": { "type": "object", "properties": {
                     "pattern": { "description": "Pattern name, or its number (1 is the first)." },
+                    "channel": { "type": "string", "description": "Instead of a pattern: a sample channel, whose file plays here once as an audio clip (a vocal, a loop, a recording of any length)." },
+                    "offset": { "type": "number", "minimum": 0, "description": "Audio clips: how many bars into the file to start." },
                     "bar": { "type": "number", "minimum": 0, "description": "Start, in bars from the beginning." },
-                    "bars": { "type": "number", "minimum": 0, "description": "How many bars it plays (loops the pattern if longer). Default: the pattern's length." },
+                    "bars": { "type": "number", "minimum": 0, "description": "How many bars it plays (loops the pattern if longer). Default: the pattern's length, or the rest of the file." },
                     "track": { "type": "integer", "minimum": 0 }
-                }, "required": ["pattern", "bar"] } },
+                }, "required": ["bar"] } },
                 "master_effects": { "type": "array", "items": { "type": "object", "properties": {
                     "plugin": { "type": "string" }, "preset": { "type": "string" }, "mix": { "type": "number", "minimum": 0, "maximum": 1, "description": "How much of the effect is heard, 0 to 1 (default 1)." }, "params": { "type": "object", "additionalProperties": { "type": ["number", "string"] } } }, "required": ["plugin"] } },
                 "buses": { "type": "array", "description": "Mixer tracks shared by several channels, e.g. a drum kit with one compressor and room.", "items": { "type": "object", "properties": {
