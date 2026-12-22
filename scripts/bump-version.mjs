@@ -48,7 +48,7 @@ function readVersions() {
   const crates = Object.fromEntries(
     workspaceCrateNames().map((n) => [
       n,
-      new RegExp(`name = "${n}"\\nversion = "([^"]+)"`).exec(cargoLock)?.[1],
+      new RegExp(`name = "${n}"\\r?\\nversion = "([^"]+)"`).exec(cargoLock)?.[1],
     ])
   );
   return {
@@ -100,7 +100,7 @@ function apply(version) {
 
   let lock = read("Cargo.lock");
   for (const n of workspaceCrateNames()) {
-    lock = replaceOnce(lock, new RegExp(`(name = "${n}"\\nversion = ")[^"]+(")`), `$1${version}$2`, `Cargo.lock (${n})`);
+    lock = replaceOnce(lock, new RegExp(`(name = "${n}"\\r?\\nversion = ")[^"]+(")`), `$1${version}$2`, `Cargo.lock (${n})`);
   }
   write(["Cargo.lock"], lock);
 
