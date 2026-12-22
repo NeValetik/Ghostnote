@@ -134,6 +134,7 @@ whole song to `ghostnote_compose`. The description *is* the song, so to change i
   (`pluck`). `sample` takes a path or part of a name from the sample pack in `packs/` (or `GHOSTNOTE_SAMPLES`).
 - **Parameters** are set by name in the unit `ghostnote_instruments` lists. Mistakes come back as plain
   messages that say what was wrong and what the choices are, such as the parameter names of that plugin.
+  Parameters listed with `choices` take one of them by name.
 - **Effects** take an optional `mix` from 0 to 1 (default 1): how much of the effect is heard, the same
   for every effect, like the mix knob on a slot in a mixer. `0` is the untouched signal.
 - **VSTs** are named like built-in instruments and effects. Ask `ghostnote_plugin` what one offers, then

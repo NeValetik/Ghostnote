@@ -375,6 +375,15 @@ fn find_param<'a>(params: &'a [ParamInfo], key: &str, who: &str) -> Result<&'a P
 
 /// The number a plugin wants for what the caller wrote.
 fn read_setting(p: &ParamInfo, v: &Setting, vst: Option<&LoadedVst>, who: &str) -> Result<f32> {
+    if let (Setting::Text(t), None) = (v, vst) {
+        let choices = p.choices();
+        if let Some(i) = choices.iter().position(|c| c.eq_ignore_ascii_case(t.trim())) {
+            return Ok(i as f32);
+        }
+        if !choices.is_empty() {
+            return Err(format!("{who}: `{}` cannot be `{t}`. It is one of: {}", p.name, choices.join(", ")));
+        }
+    }
     match (v, vst) {
         (Setting::Number(n), None) => Ok(n.clamp(p.min, p.max)),
         // The leading number of `65 %` or `-3 dB`.
@@ -536,6 +545,11 @@ fn find_sample(query: &str, root: &Path) -> Result<PathBuf> {
 /* ================================================================= listing */
 
 fn param_json(p: &ParamInfo) -> Value {
+    let choices = p.choices();
+    if !choices.is_empty() {
+        let default = choices.get(p.default_value as usize);
+        return json!({ "name": p.name, "choices": choices, "default": default });
+    }
     json!({ "name": p.name, "unit": p.unit, "min": p.min, "max": p.max, "default": p.default_value })
 }
 
@@ -1124,6 +1138,21 @@ mod tests {
         assert!(parse_pitch("H4").is_err());
         assert!(parse_pitch("C").is_err());
         assert!(parse_pitch("G10").is_err());
+    }
+
+    #[test]
+    fn choices_are_set_by_name() {
+        let h = Headless::new(Path::new("no-plugins"));
+        let tune = Found { id: "org.depeche.fx.tune".into(), name: String::new(), path: None, effect: Some(true) };
+        let params = params_of(&h, &tune);
+        let key = find_param(&params, "key", "Tune").unwrap();
+        let set = |v: &str| read_setting(key, &Setting::Text(v.into()), None, "Tune");
+        assert_eq!(set("A").unwrap(), 9.0);
+        assert_eq!(set(" f# ").unwrap(), 6.0);
+        assert!(set("H").unwrap_err().contains("one of: C, C#"));
+        assert_eq!(param_json(key)["choices"][9], "A");
+        // Numbers keep working, as parameters and automation curves use them.
+        assert_eq!(read_setting(key, &Setting::Number(9.0), None, "Tune").unwrap(), 9.0);
     }
 
     #[test]
