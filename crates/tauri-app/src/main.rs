@@ -525,14 +525,18 @@ impl DawState {
         self.editors.remove(&channel_id);
     }
 
-    fn release_all_editors(&mut self) {
+    fn close_editor_windows(&mut self) {
         for (_, win) in self.editor_windows.drain() {
             win.close();
         }
-        self.editors.clear();
         for (_, win) in self.fx_editor_windows.drain() {
             win.close();
         }
+    }
+
+    fn release_all_editors(&mut self) {
+        self.close_editor_windows();
+        self.editors.clear();
         self.fx_editors.clear();
     }
 
@@ -2017,6 +2021,27 @@ fn move_fx_slot(
 }
 
 /// Opens (or brings to front) the native GUI editor window for a VST effect slot.
+/// The app's window, for plugin windows to stay above. 0 where they do that without knowing it.
+fn native_window(window: &tauri::WebviewWindow) -> isize {
+    #[cfg(windows)]
+    return window.hwnd().map_or(0, |h| h.0 as isize);
+    #[cfg(target_os = "linux")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        match window.window_handle().map(|h| h.as_raw()) {
+            Ok(RawWindowHandle::Xlib(h)) => h.window as isize,
+            Ok(RawWindowHandle::Xcb(h)) => h.window.get() as isize,
+            // Wayland, where the window has no name others could use.
+            _ => 0,
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = window;
+        0
+    }
+}
+
 #[tauri::command]
 fn open_fx_editor(
     window: tauri::WebviewWindow,
@@ -2046,14 +2071,7 @@ fn open_fx_editor(
         .get(&(bus, slot))
         .ok_or("This effect has no native VST window")?;
 
-    #[cfg(windows)]
-    let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
-    #[cfg(not(windows))]
-    let owner = {
-        let _ = &window;
-        0
-    };
-    let win = editor.open_editor(&title, owner, 0)?;
+    let win = editor.open_editor(&title, native_window(&window), 0)?;
     daw.fx_editor_windows.insert((bus, slot), win);
     Ok(())
 }
@@ -2287,14 +2305,7 @@ fn open_plugin_editor(
         .get(&channel_id)
         .ok_or("This channel's plugin has no editor")?;
 
-    #[cfg(windows)]
-    let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
-    #[cfg(not(windows))]
-    let owner = {
-        let _ = &window;
-        0
-    };
-    let win = editor.open_editor(&title, owner, channel_id)?;
+    let win = editor.open_editor(&title, native_window(&window), channel_id)?;
     daw.editor_windows.insert(channel_id, win);
     Ok(())
 }
@@ -3061,6 +3072,10 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = &event {
                 recovery::flush(&app.state::<AppState>());
+                // Plugins expect their windows to be closed before the program ends.
+                if let Ok(mut daw) = app.state::<AppState>().daw.lock() {
+                    daw.close_editor_windows();
+                }
                 agents::stop(app);
             }
             // macOS hands a double-clicked file over as an event, not as an argument.

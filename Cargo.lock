@@ -1421,6 +1421,7 @@ dependencies = [
  "log",
  "midir",
  "plugins-builtin",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
