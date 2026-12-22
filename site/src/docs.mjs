@@ -90,7 +90,7 @@ function dropFirstH1(md) {
 }
 
 export function loadDocMarkdown(doc) {
-  const raw = readFileSync(resolve(ROOT, doc.file), "utf8");
+  const raw = readFileSync(resolve(ROOT, doc.file), "utf8").replace(/\r\n/g, "\n");
   return doc.section ? sectionOf(raw, doc.section) : dropFirstH1(raw);
 }
 
