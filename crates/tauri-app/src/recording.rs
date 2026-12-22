@@ -258,6 +258,8 @@ fn add_take(
         param_values,
         mixer_track: insert,
         sample_path: Some(take.path.to_string_lossy().into_owned()),
+        stretch: None,
+        slices: Vec::new(),
         plugin_path: None,
     });
     for pat in &mut project.patterns {
@@ -413,6 +415,7 @@ pub fn apply_vocal_chain(state: State<AppState>, bus: usize, chain: Option<Strin
             param_values: daw.params_for_plugin(e.plugin_id).iter().map(|p| (p.id, p.default_value)).collect(),
             plugin_path: None,
             mix: 1.0,
+            sidechain: None,
         };
         e.values.iter().for_each(|(id, v)| fx.set_param_value(*id, *v));
         if [TUNE_ID, HARMONY_ID].contains(&e.plugin_id) {
@@ -442,6 +445,7 @@ pub fn apply_vocal_chain(state: State<AppState>, bus: usize, chain: Option<Strin
         daw.engine.send(EngineCommand::SetFxSlot { bus, slot, plugin, enabled, mix });
     }
     daw.project.mixer[bus - 1].effects = chain;
+    daw.sync_routing();
     Ok(daw.project.clone())
 }
 

@@ -763,7 +763,20 @@ fn head_tree(conn: &Connection) -> Result<Tree> {
     tree_of(conn, head_id(conn)?.as_deref())
 }
 
+/// The name chosen in the app; empty means the computer's user name.
+static AUTHOR: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+/// Sets the author of versions made from now on. An empty name goes back to the computer's user name.
+pub fn set_author(name: &str) {
+    if let Ok(mut author) = AUTHOR.write() {
+        *author = name.trim().chars().take(80).collect();
+    }
+}
+
 fn author() -> String {
+    if let Some(name) = AUTHOR.read().ok().filter(|n| !n.is_empty()) {
+        return name.clone();
+    }
     ["USERNAME", "USER"]
         .iter()
         .find_map(|key| std::env::var(key).ok().filter(|v| !v.trim().is_empty()))

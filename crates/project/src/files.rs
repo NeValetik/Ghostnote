@@ -108,6 +108,12 @@ pub struct ChannelFile {
     pub mixer_track: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample: Option<SampleRef>,
+    /// How the sample is stretched. Absent when it is played as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stretch: Option<engine::SampleStretch>,
+    /// Where the sample is cut, in seconds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slices: Vec<f32>,
     /// Plugin parameters, sorted by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,
@@ -212,6 +218,21 @@ pub struct InsertFile {
     /// Occupied effect slots only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<EffectFile>,
+    /// These three are left out unless used, so older files stay as they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The insert it goes into (1-based) instead of the master.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<SendFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendFile {
+    /// The insert it goes to (1-based).
+    pub target: u32,
+    pub level: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -223,6 +244,9 @@ pub struct EffectFile {
     /// Wet/dry, 0..=1. Left out of the file at its default of 1, so older files stay as they were.
     #[serde(default = "full_mix", skip_serializing_if = "is_full_mix")]
     pub mix: f32,
+    /// The insert (1-based) this effect listens to, if it isn't its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidechain: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,
 }

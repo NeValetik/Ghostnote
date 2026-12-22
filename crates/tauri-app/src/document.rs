@@ -19,10 +19,11 @@ fn err(e: impl Display) -> String {
 const NO_FILE: &str = "This project is not saved as a .gnote file yet.";
 
 /// Replaces the open project and tells the audio engine about it.
-fn install_project(state: &AppState, daw: &mut DawState, project: Project) {
+pub(crate) fn install_project(state: &AppState, daw: &mut DawState, project: Project) {
     daw.project = project;
     // Another version of the project can have different audio under the same sample path.
     daw.sample_cache.clear();
+    daw.samples.clear();
     daw.engine.send(EngineCommand::Stop);
     daw.engine.send(EngineCommand::SetBpm(daw.project.bpm));
     daw.engine.send(EngineCommand::SetSwing(daw.project.swing));
@@ -30,6 +31,7 @@ fn install_project(state: &AppState, daw: &mut DawState, project: Project) {
     daw.engine.send(EngineCommand::SetMetronome(daw.project.metronome));
     daw.sync_all_channels_to_engine();
     update_channel_ids(state, &daw.project);
+    daw.mark_clean();
 }
 
 /* ================================================================== DTOs */
@@ -250,7 +252,9 @@ pub fn project_save(state: State<AppState>) -> Result<Option<String>, String> {
     let DawState { document, project, .. } = &mut *daw;
     let Some(doc) = document else { return Ok(None) };
     doc.save(project).map_err(err)?;
-    Ok(Some(doc.path().to_string_lossy().into_owned()))
+    let file = doc.path().to_string_lossy().into_owned();
+    daw.mark_clean();
+    Ok(Some(file))
 }
 
 /* ================================================================== source control */
@@ -300,7 +304,10 @@ pub fn vcs_discard(state: State<AppState>, path: Option<String>) -> Result<VcsAc
 
 #[tauri::command]
 pub fn vcs_commit(state: State<AppState>, message: String) -> Result<VcsActionResult, String> {
-    with_document(&state, |d| d.commit(&message).map(|_| None))
+    let done = with_document(&state, |d| d.commit(&message).map(|_| None))?;
+    // Committing writes the project as it is on screen into the file.
+    state.daw.lock().map_err(err)?.mark_clean();
+    Ok(done)
 }
 
 #[tauri::command]
@@ -358,7 +365,11 @@ pub fn vcs_save_version(state: State<AppState>, message: String, dir: Option<Str
         None if !created => return Err("Nothing has changed since the last version.".into()),
         None => None,
     };
-    Ok(SavedVersionDto { state: state_dto(Some(doc))?, created, copy })
+    let state = state_dto(Some(doc))?;
+    if created {
+        daw.mark_clean();
+    }
+    Ok(SavedVersionDto { state, created, copy })
 }
 
 #[tauri::command]

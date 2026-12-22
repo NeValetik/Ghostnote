@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use engine::{EffectSlot, Project};
+use engine::{EffectSlot, InsertSend, Project};
 use ghostnote_project::files::{FORMAT_VERSION, MANIFEST};
 use ghostnote_project::{ProjectError, is_project_dir, load, save};
 
@@ -18,6 +18,7 @@ fn rich_project() -> Project {
         param_values: vec![(7, 0.25), (2, 0.5)],
         plugin_path: Some("/some/where/Dexed.vst3".into()),
         mix: 0.35,
+        sidechain: None,
     });
     p.master_effects[0] = Some(EffectSlot {
         plugin_id: "org.depeche.limiter".into(),
@@ -26,6 +27,7 @@ fn rich_project() -> Project {
         param_values: vec![],
         plugin_path: None,
         mix: 1.0,
+        sidechain: None,
     });
     p.channels[4].plugin_path = Some("/another/path/Bass.vst3".into());
     p
@@ -582,4 +584,47 @@ mod resolve {
         let n = needs.iter().find(|n| n.id == "ext.vst3.dexed").unwrap();
         assert!(n.note.as_deref().unwrap().contains("1.0.2") && n.note.as_deref().unwrap().contains("1.1.1"), "{n:?}");
     }
+}
+
+#[test]
+fn a_stretched_and_sliced_sample_survives_saving() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Project::starter();
+    let stretch = engine::SampleStretch { mode: engine::StretchMode::FollowTempo, source_bpm: 92.5, ratio: 1.0 };
+    p.channels[0].stretch = Some(stretch);
+    p.channels[0].slices = vec![0.0, 0.25, 1.125];
+    save(&mut p, dir.path()).unwrap();
+    let (back, _) = load(dir.path()).unwrap();
+    assert_eq!((back.channels[0].stretch, &back.channels[0].slices), (Some(stretch), &p.channels[0].slices));
+    assert!(back.channels[1].stretch.is_none() && back.channels[1].slices.is_empty());
+}
+
+#[test]
+fn groups_sends_and_sidechains_are_kept_and_only_written_when_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = rich_project();
+    p.normalize();
+    save(&mut p, dir.path()).unwrap();
+    let text = fs::read_to_string(dir.path().join("mixer.json")).unwrap();
+    for field in ["output", "sends", "sidechain"] {
+        assert!(!text.contains(field), "{field} in a file that doesn't use it");
+    }
+
+    p.mixer[0].output = Some(16);
+    p.mixer[15].name = Some("Drums".into());
+    p.mixer[1].sends = vec![InsertSend { target: 9, level: 0.3 }];
+    p.mixer[4].effects[2] = Some(EffectSlot {
+        plugin_id: "org.depeche.fx.compressor".into(),
+        name: "Compressor".into(),
+        enabled: true,
+        param_values: vec![],
+        plugin_path: None,
+        mix: 1.0,
+        sidechain: Some(1),
+    });
+    save(&mut p, dir.path()).unwrap();
+    let (loaded, _) = load(dir.path()).unwrap();
+    assert_eq!((loaded.mixer[0].output, loaded.mixer[15].name.as_deref()), (Some(16), Some("Drums")));
+    assert_eq!(loaded.mixer[1].sends, p.mixer[1].sends);
+    assert_eq!(loaded.mixer[4].effects[2].as_ref().unwrap().sidechain, Some(1));
 }

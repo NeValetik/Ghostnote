@@ -1,6 +1,7 @@
 //! Audio engine, sequencer, and project model for Ghostnote.
 
 pub mod audio;
+mod bus;
 pub mod delay;
 pub mod key;
 pub mod loudness;
@@ -8,7 +9,9 @@ pub mod midi;
 pub mod model;
 pub mod record;
 pub mod render;
+pub mod routing;
 pub mod stems;
+pub mod stretch;
 pub mod takes;
 
 pub use audio::{
@@ -22,9 +25,11 @@ pub use render::{
     ExportFormat, RenderChannel, RenderFxSlot, RenderedAudio, SongSchedule, render_song,
     render_song_with_fx, write_audio,
 };
-pub use stems::{StemGroup, conform_length, stem_file_stem, stem_groups, stem_length_samples, stem_project};
+pub use stems::{StemGroup, conform_length, stem_file_stem, stem_groups, stem_needs, StemNeeds, stem_length_samples, stem_project};
+pub use stretch::{SampleStretch, StretchMode};
+pub use routing::{Routing, check as check_routing, takes_sidechain};
 pub use takes::{RECORDING_PREFIX, is_recording, place_passes, recording_insert};
 pub use model::{
-    ArrangementClip, AutomationClip, AutomationPoint, AutomationShape, AutomationTarget, Channel, ChannelPattern, EffectSlot, MixerInsert, Pattern, PianoNote, Project,
+    ArrangementClip, AutomationClip, AutomationPoint, AutomationShape, AutomationTarget, Channel, ChannelPattern, EffectSlot, InsertSend, MixerInsert, Pattern, PianoNote, Project,
     StepCell, FX_SLOTS, MIXER_INSERTS,
 };

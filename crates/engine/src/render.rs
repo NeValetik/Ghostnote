@@ -11,8 +11,10 @@ use dspf_api::{DspfEvent, DspfHostInfo};
 use dspf_host::PluginInstance;
 
 use crate::audio::soft_limit;
+use crate::bus::{Block, Buses, Effect, Strip, chain_latency, inserts_latency};
 use crate::delay::DelayLine;
 use crate::model::{AutomationClip, AutomationShape, AutomationTarget, MIXER_INSERTS, Project};
+use crate::routing::Routing;
 
 /// Steps (16th notes) per bar on the playlist.
 pub const STEPS_PER_BAR: u32 = 16;
@@ -43,35 +45,50 @@ impl RenderFxSlot {
     }
 }
 
-fn chain_latency(chain: &[RenderFxSlot]) -> usize {
-    chain.iter().map(|fx| fx.plugin.latency() as usize).sum()
+impl Effect for RenderFxSlot {
+    fn slot(&self, _place: usize) -> usize {
+        self.slot
+    }
+    fn is_on(&self) -> bool {
+        true
+    }
+    fn latency(&self) -> usize {
+        self.plugin.latency() as usize
+    }
+    fn run(&mut self, block: &mut Block, (dry_l, dry_r): (&mut [f32], &mut [f32]), host: &DspfHostInfo) {
+        process_with_mix(&mut *self.plugin, self.mix, block, dry_l, dry_r, &mut self.dry, host);
+    }
 }
 
 /// Runs an effect on a bus and blends the result with what went in. At 0 the effect still runs,
 /// so reverb and delay tails are alive when the knob comes back up. `dry_*` are scratch buffers
 /// at least as long as the block; `dry_line` holds the untouched signal back for as long as the
 /// effect takes.
-pub fn process_with_mix(
+pub(crate) fn process_with_mix(
     plugin: &mut dyn PluginInstance,
     mix: f32,
-    left: &mut [f32],
-    right: &mut [f32],
+    block: &mut Block,
     dry_left: &mut [f32],
     dry_right: &mut [f32],
     dry_line: &mut DelayLine,
     host: &DspfHostInfo,
 ) {
-    let frames = left.len().min(right.len());
     let latency = plugin.latency() as usize;
+    let (left, right) = (&mut *block.left, &mut *block.right);
+    let mut run = |left: &mut [f32], right: &mut [f32]| match block.key {
+        Some(key) => plugin.process_keyed(left, right, key, &[], host),
+        None => plugin.process(left, right, &[], host),
+    };
+    let frames = left.len().min(right.len());
     if mix >= 0.999 && latency == 0 {
-        plugin.process(left, right, &[], host);
+        run(left, right);
         return;
     }
     dry_left[..frames].copy_from_slice(&left[..frames]);
     dry_right[..frames].copy_from_slice(&right[..frames]);
     // Kept going at 100 % too, so turning the knob down doesn't bring back old sound.
     dry_line.process(&mut dry_left[..frames], &mut dry_right[..frames], latency);
-    plugin.process(left, right, &[], host);
+    run(left, right);
     if mix >= 0.999 {
         return;
     }
@@ -352,8 +369,8 @@ pub fn render_song_with_fx(
     let steps_per_sample = (bpm / 60.0) * 4.0 / sample_rate as f64;
     let song_samples = (song_steps / steps_per_sample).ceil() as usize;
     let max_samples = song_samples + (MAX_TAIL_SECONDS * sample_rate) as usize;
-    let mut align: Vec<DelayLine> = (0..MIXER_INSERTS).map(|_| DelayLine::default()).collect();
-    let mut align_direct = DelayLine::default();
+    let routing = Routing::new(project);
+    let mut buses = Buses::new(BLOCK, false);
 
     let notes = song.events;
     let mut cursors: HashMap<u32, usize> = HashMap::new();
@@ -361,7 +378,6 @@ pub fn render_song_with_fx(
     let settings: HashMap<u32, &crate::model::Channel> =
         project.channels.iter().map(|c| (c.id, c)).collect();
     let any_solo = project.channels.iter().any(|c| c.solo);
-    let any_insert_solo = project.mixer.iter().any(|m| m.solo);
 
     for ch in channels.iter_mut() {
         ch.plugin.reset(sample_rate);
@@ -382,12 +398,14 @@ pub fn render_song_with_fx(
     };
 
     // Effects that look ahead make everything come out late. The file starts when the song does.
-    let slowest = insert_fx.iter().map(|c| chain_latency(c)).max().unwrap_or(0);
-    let skip = slowest + chain_latency(master_fx);
+    let skip = inserts_latency(&routing, insert_fx) + chain_latency(master_fx);
 
     // Faders and pans as automation moves them while rendering.
     let mut chan_mix: HashMap<u32, (f32, f32)> = project.channels.iter().map(|c| (c.id, (c.volume, c.pan))).collect();
-    let mut insert_mix: Vec<(f32, f32)> = project.mixer.iter().map(|m| (m.volume, m.pan)).collect();
+    let mut strips: [Strip; MIXER_INSERTS] = std::array::from_fn(|b| match project.mixer.get(b) {
+        Some(m) => Strip { volume: m.volume, pan: m.pan, muted: m.muted, solo: m.solo },
+        None => Strip { volume: 1.0, pan: 0.0, muted: true, solo: false },
+    });
     let mut master_volume = project.master_volume;
     let lanes = song.lanes;
 
@@ -395,10 +413,6 @@ pub fn render_song_with_fx(
     let mut right = Vec::with_capacity(max_samples);
     let (mut ch_l, mut ch_r) = (vec![0.0f32; BLOCK], vec![0.0f32; BLOCK]);
     let (mut mix_l, mut mix_r) = (vec![0.0f32; BLOCK], vec![0.0f32; BLOCK]);
-    let mut dry_l = vec![0.0f32; BLOCK];
-    let mut dry_r = vec![0.0f32; BLOCK];
-    let mut bus_l = vec![vec![0.0f32; BLOCK]; MIXER_INSERTS];
-    let mut bus_r = vec![vec![0.0f32; BLOCK]; MIXER_INSERTS];
     let mut events: Vec<DspfEvent> = Vec::new();
     let mut last_loud = 0usize;
     let mut pos = 0usize;
@@ -429,13 +443,13 @@ pub fn render_song_with_fx(
                     }
                 }
                 AutomationTarget::InsertVolume { insert } => {
-                    if let Some(m) = insert_mix.get_mut((insert as usize).wrapping_sub(1)) {
-                        m.0 = v.clamp(0.0, 1.5);
+                    if let Some(m) = strips.get_mut((insert as usize).wrapping_sub(1)) {
+                        m.volume = v.clamp(0.0, 1.5);
                     }
                 }
                 AutomationTarget::InsertPan { insert } => {
-                    if let Some(m) = insert_mix.get_mut((insert as usize).wrapping_sub(1)) {
-                        m.1 = v.clamp(-1.0, 1.0);
+                    if let Some(m) = strips.get_mut((insert as usize).wrapping_sub(1)) {
+                        m.pan = v.clamp(-1.0, 1.0);
                     }
                 }
                 AutomationTarget::FxParam { bus, slot, param } => {
@@ -449,7 +463,7 @@ pub fn render_song_with_fx(
 
         mix_l[..frames].fill(0.0);
         mix_r[..frames].fill(0.0);
-        let mut bus_used = [false; MIXER_INSERTS];
+        buses.begin(frames);
 
         for ch in channels.iter_mut() {
             events.clear();
@@ -483,15 +497,8 @@ pub fn render_song_with_fx(
             let pan_l = ((1.0 - pan) * 0.5).sqrt() * volume;
             let pan_r = ((1.0 + pan) * 0.5).sqrt() * volume;
             let (out_l, out_r) = match set.mixer_track.map(|t| t as usize - 1) {
-                Some(b) if b < MIXER_INSERTS => {
-                    if !bus_used[b] {
-                        bus_l[b][..frames].fill(0.0);
-                        bus_r[b][..frames].fill(0.0);
-                        bus_used[b] = true;
-                    }
-                    (&mut bus_l[b], &mut bus_r[b])
-                }
-                _ => (&mut mix_l, &mut mix_r),
+                Some(b) if b < MIXER_INSERTS => buses.insert(b, frames),
+                _ => (&mut mix_l[..frames], &mut mix_r[..frames]),
             };
             for i in 0..frames {
                 out_l[i] += ch_l[i] * pan_l;
@@ -502,38 +509,7 @@ pub fn render_song_with_fx(
             released = true;
         }
 
-        align_direct.process(&mut mix_l[..frames], &mut mix_r[..frames], slowest);
-        for b in 0..MIXER_INSERTS {
-            let Some(ins) = project.mixer.get(b) else { continue };
-            let audible = if any_insert_solo { ins.solo } else { !ins.muted };
-            let has_fx = insert_fx.get(b).is_some_and(|v| !v.is_empty());
-            if (!bus_used[b] && !has_fx && !align[b].is_busy()) || !audible {
-                continue;
-            }
-            if !bus_used[b] {
-                bus_l[b][..frames].fill(0.0);
-                bus_r[b][..frames].fill(0.0);
-            }
-            let mut late = 0;
-            if let Some(slots) = insert_fx.get_mut(b) {
-                late = chain_latency(slots);
-                for fx in slots.iter_mut() {
-                    process_with_mix(&mut *fx.plugin, fx.mix, &mut bus_l[b][..frames], &mut bus_r[b][..frames], &mut dry_l, &mut dry_r, &mut fx.dry, &host);
-                }
-            }
-            align[b].process(&mut bus_l[b][..frames], &mut bus_r[b][..frames], slowest.saturating_sub(late));
-            let (ins_volume, ins_pan) = insert_mix.get(b).copied().unwrap_or((ins.volume, ins.pan));
-            let gain_l = ((1.0 - ins_pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins_volume;
-            let gain_r = ((1.0 + ins_pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins_volume;
-            for i in 0..frames {
-                mix_l[i] += bus_l[b][i] * gain_l;
-                mix_r[i] += bus_r[b][i] * gain_r;
-            }
-        }
-
-        for fx in master_fx.iter_mut() {
-            process_with_mix(&mut *fx.plugin, fx.mix, &mut mix_l[..frames], &mut mix_r[..frames], &mut dry_l, &mut dry_r, &mut fx.dry, &host);
-        }
+        buses.mix(&routing, &strips, insert_fx, master_fx, (&mut mix_l[..frames], &mut mix_r[..frames]), None, &host);
 
         for i in skip.saturating_sub(pos).min(frames)..frames {
             let l = soft_limit(mix_l[i] * master_volume);

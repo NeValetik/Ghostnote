@@ -849,6 +849,8 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
             param_values: instrument.values.clone(),
             mixer_track,
             sample_path,
+            stretch: None,
+            slices: Vec::new(),
             plugin_path: found.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
         });
         by_name.insert(key(&spec.name), id);
@@ -1120,6 +1122,7 @@ fn effect_slot(h: &Headless, known: &[Found], fx: &EffectSpec, who: &str, warnin
         param_values: effect.values,
         plugin_path: found.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
         mix: fx.mix.unwrap_or(1.0).clamp(0.0, 1.0),
+        sidechain: None,
     })
 }
 

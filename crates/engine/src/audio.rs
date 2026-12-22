@@ -10,6 +10,7 @@ use dspf_api::{DspfEvent, DspfEventKind, DspfHostInfo};
 use dspf_host::PluginInstance;
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::bus::{Block, Buses, Effect, Strip, chain_latency, inserts_latency};
 use crate::delay::DelayLine;
 use crate::loudness::{LUFS_FLOOR, LoudnessMeter};
 use crate::model::{AutomationTarget, FX_SLOTS, MIXER_INSERTS, MixerInsert, Pattern};
@@ -17,6 +18,7 @@ use crate::record::{
     AudioInput, InputConfig, Mark, Monitor, MonitorFeed, Take, TakeWriter, clock, line_up, measure_clicks,
 };
 use crate::render::SongSchedule;
+use crate::routing::Routing;
 
 pub const SCOPE_LEN: usize = 128;
 pub const SPECTRUM_BINS: usize = 64;
@@ -254,6 +256,8 @@ pub enum EngineCommand {
         index: usize,
         insert: MixerInsert,
     },
+    /// What goes where in the mixer: groups, sends and sidechains.
+    SetRouting(Arc<Routing>),
     /// Load or clear an effect slot. `bus == 0` is Master; `1..=MIXER_INSERTS` are mixer inserts.
     SetFxSlot {
         bus: usize,
@@ -400,9 +404,21 @@ impl FxSlotRuntime {
     }
 }
 
-/// How late the output of a chain of effects is, in samples.
-fn chain_latency(chain: &[Option<FxSlotRuntime>]) -> usize {
-    chain.iter().flatten().map(FxSlotRuntime::latency).sum()
+impl Effect for Option<FxSlotRuntime> {
+    fn slot(&self, place: usize) -> usize {
+        place
+    }
+    fn is_on(&self) -> bool {
+        self.as_ref().is_some_and(|fx| fx.enabled)
+    }
+    fn latency(&self) -> usize {
+        self.as_ref().map_or(0, FxSlotRuntime::latency)
+    }
+    fn run(&mut self, block: &mut Block, (dry_l, dry_r): (&mut [f32], &mut [f32]), host: &DspfHostInfo) {
+        if let Some(fx) = self {
+            crate::render::process_with_mix(&mut *fx.plugin, fx.mix, block, dry_l, dry_r, &mut fx.dry, host);
+        }
+    }
 }
 
 struct AudioState {
@@ -427,12 +443,9 @@ struct AudioState {
     ch_right: Vec<f32>,
     mix_left: Vec<f32>,
     mix_right: Vec<f32>,
-    /// Scratch copy of a bus before an effect, for the wet/dry blend.
-    dry_left: Vec<f32>,
-    dry_right: Vec<f32>,
-    inserts: [MixerInsert; MIXER_INSERTS],
-    bus_left: Vec<Vec<f32>>,
-    bus_right: Vec<Vec<f32>>,
+    strips: [Strip; MIXER_INSERTS],
+    routing: Arc<Routing>,
+    buses: Buses,
     insert_fx: Vec<Vec<Option<FxSlotRuntime>>>,
     master_fx: Vec<Option<FxSlotRuntime>>,
     /// The finished block, put together from the stretches [`AudioState::render`] was cut into.
@@ -440,10 +453,6 @@ struct AudioState {
     out_right: Vec<f32>,
     /// Clicks to come: frames from now, and whether it is the first beat of a bar.
     clicks: Vec<(u32, bool)>,
-    /// Holds back every mixer track until the slowest one is done.
-    align: Vec<DelayLine>,
-    /// The same for channels that go straight to the master.
-    align_direct: DelayLine,
     record: Option<RecordRun>,
     monitor: Option<Box<MonitorFeed>>,
     monitor_mode: Monitor,
@@ -634,13 +643,15 @@ impl AudioState {
                     }
                 }
                 EngineCommand::SetInsertMix { index, insert } => {
-                    if let Some(slot) = self.inserts.get_mut(index) {
+                    if let Some(slot) = self.strips.get_mut(index) {
                         slot.volume = insert.volume.clamp(0.0, 1.5);
                         slot.pan = insert.pan.clamp(-1.0, 1.0);
                         slot.muted = insert.muted;
                         slot.solo = insert.solo;
                     }
                 }
+                // `AudioEngine::send` keeps a copy, so the old one isn't freed here.
+                EngineCommand::SetRouting(routing) => self.routing = routing,
                 EngineCommand::SetFxSlot {
                     bus,
                     slot,
@@ -831,7 +842,7 @@ impl AudioState {
 
     /// Effects that need to look ahead make everything late by this many samples.
     fn latency(&self) -> usize {
-        self.insert_fx.iter().map(|c| chain_latency(c)).max().unwrap_or(0) + chain_latency(&self.master_fx)
+        inserts_latency(&self.routing, &self.insert_fx) + chain_latency(&self.master_fx)
     }
 
     /// Renders `frames` into `out_left`/`out_right`. `heard_at` is when the first of them will be
@@ -966,12 +977,12 @@ impl AudioState {
                     }
                 }
                 AutomationTarget::InsertVolume { insert } => {
-                    if let Some(ins) = self.inserts.get_mut((insert as usize).wrapping_sub(1)) {
+                    if let Some(ins) = self.strips.get_mut((insert as usize).wrapping_sub(1)) {
                         ins.volume = v.clamp(0.0, 1.5);
                     }
                 }
                 AutomationTarget::InsertPan { insert } => {
-                    if let Some(ins) = self.inserts.get_mut((insert as usize).wrapping_sub(1)) {
+                    if let Some(ins) = self.strips.get_mut((insert as usize).wrapping_sub(1)) {
                         ins.pan = v.clamp(-1.0, 1.0);
                     }
                 }
@@ -1058,11 +1069,6 @@ impl AudioState {
             self.mix_right.resize(frames, 0.0);
             self.ch_left.resize(frames, 0.0);
             self.ch_right.resize(frames, 0.0);
-            self.dry_left.resize(frames, 0.0);
-            self.dry_right.resize(frames, 0.0);
-            for bus in self.bus_left.iter_mut().chain(self.bus_right.iter_mut()) {
-                bus.resize(frames, 0.0);
-            }
         }
 
         self.mix_left[..frames].fill(0.0);
@@ -1166,7 +1172,7 @@ impl AudioState {
         }
 
         let any_solo = self.channels.iter().any(|c| c.solo);
-        let mut bus_used = [false; MIXER_INSERTS];
+        self.buses.begin(frames);
         let host_info = DspfHostInfo {
             sample_rate: self.sample_rate,
             bpm: self.bpm,
@@ -1199,15 +1205,8 @@ impl AudioState {
             // Channel output goes into its mixer insert, or straight to master.
             let bus = ch.mixer_track.map(|t| t as usize - 1);
             let (out_l, out_r) = match bus {
-                Some(b) => {
-                    if !bus_used[b] {
-                        self.bus_left[b][..frames].fill(0.0);
-                        self.bus_right[b][..frames].fill(0.0);
-                        bus_used[b] = true;
-                    }
-                    (&mut self.bus_left[b], &mut self.bus_right[b])
-                }
-                None => (&mut self.mix_left, &mut self.mix_right),
+                Some(b) => self.buses.insert(b, frames),
+                None => (&mut self.mix_left[..frames], &mut self.mix_right[..frames]),
             };
 
             let mut ch_peak = 0.0_f32;
@@ -1229,100 +1228,38 @@ impl AudioState {
         if self.monitor_mode == Monitor::Effects {
             if let Some(feed) = &mut self.monitor {
                 let (l, r) = match self.monitor_insert {
-                    Some(b) => {
-                        if !bus_used[b] {
-                            self.bus_left[b][..frames].fill(0.0);
-                            self.bus_right[b][..frames].fill(0.0);
-                            bus_used[b] = true;
-                        }
-                        (&mut self.bus_left[b], &mut self.bus_right[b])
-                    }
-                    None => (&mut self.mix_left, &mut self.mix_right),
+                    Some(b) => self.buses.insert(b, frames),
+                    None => (&mut self.mix_left[..frames], &mut self.mix_right[..frames]),
                 };
-                feed.add_to(&mut l[..frames], &mut r[..frames], self.sample_rate, SINGER);
+                feed.add_to(l, r, self.sample_rate, SINGER);
             }
         }
 
-        // Every track waits for the one whose effects take longest.
-        let slowest = self.insert_fx.iter().map(|c| chain_latency(c)).max().unwrap_or(0);
-        self.align_direct.process(&mut self.mix_left[..frames], &mut self.mix_right[..frames], slowest);
-
-        // Insert buses: stacked FX chain, fader, pan, mute/solo, then into master.
+        // Inserts, groups, sends and the master's effects.
         let spectrum_bus = self.telemetry.spectrum_bus.load(Ordering::Relaxed) as usize;
-        let mut spectrum_fed = false;
-        let any_insert_solo = self.inserts.iter().any(|ins| ins.solo);
-        for b in 0..MIXER_INSERTS {
-            let ins = &self.inserts[b];
-            let audible = if any_insert_solo { ins.solo } else { !ins.muted };
-            let has_fx = self.insert_fx[b].iter().any(|s| s.as_ref().is_some_and(|f| f.enabled));
-            if (!bus_used[b] && !has_fx && !self.align[b].is_busy()) || !audible {
-                self.telemetry.insert_peaks[b].store(0.0_f32.to_bits(), Ordering::Relaxed);
-                if spectrum_bus == b + 1 {
-                    self.feed_spectrum_silence(frames);
-                    spectrum_fed = true;
-                }
-                continue;
-            }
-            if !bus_used[b] {
-                self.bus_left[b][..frames].fill(0.0);
-                self.bus_right[b][..frames].fill(0.0);
-            }
-            // Process stacked effects 0..FX_SLOTS in series.
-            let late = chain_latency(&self.insert_fx[b]);
-            for (s, slot) in self.insert_fx[b].iter_mut().enumerate() {
-                if let Some(fx) = slot {
-                    if fx.enabled {
-                        crate::render::process_with_mix(
-                            &mut *fx.plugin,
-                            fx.mix,
-                            &mut self.bus_left[b][..frames],
-                            &mut self.bus_right[b][..frames],
-                            &mut self.dry_left,
-                            &mut self.dry_right,
-                            &mut fx.dry,
-                            &host_info,
-                        );
-                        self.telemetry.store_meters(b + 1, s, fx.plugin.meters());
-                    }
-                }
-            }
-            self.align[b].process(&mut self.bus_left[b][..frames], &mut self.bus_right[b][..frames], slowest - late);
-            let gain_l = ((1.0 - ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
-            let gain_r = ((1.0 + ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
-            let mut peak = 0.0_f32;
-            for i in 0..frames {
-                let l = self.bus_left[b][i] * gain_l;
-                let r = self.bus_right[b][i] * gain_r;
-                self.mix_left[i] += l;
-                self.mix_right[i] += r;
-                peak = peak.max(l.abs()).max(r.abs());
-            }
-            if spectrum_bus == b + 1 {
-                self.feed_spectrum_bus(b, frames, gain_l, gain_r);
-                spectrum_fed = true;
-            }
-            self.telemetry.insert_peaks[b].store(peak.to_bits(), Ordering::Relaxed);
+        let watched = spectrum_bus.checked_sub(1).filter(|b| *b < MIXER_INSERTS);
+        self.buses.mix(
+            &self.routing,
+            &self.strips,
+            &mut self.insert_fx,
+            &mut self.master_fx,
+            (&mut self.mix_left[..frames], &mut self.mix_right[..frames]),
+            watched,
+            &host_info,
+        );
+        for (stored, peak) in self.telemetry.insert_peaks.iter().zip(&self.buses.peaks) {
+            stored.store(peak.to_bits(), Ordering::Relaxed);
         }
-
-        // Master bus: process stacked mastering effects 0..FX_SLOTS in series.
-        for (s, slot) in self.master_fx.iter_mut().enumerate() {
-            if let Some(fx) = slot {
-                if fx.enabled {
-                    crate::render::process_with_mix(
-                        &mut *fx.plugin,
-                        fx.mix,
-                        &mut self.mix_left[..frames],
-                        &mut self.mix_right[..frames],
-                        &mut self.dry_left,
-                        &mut self.dry_right,
-                        &mut fx.dry,
-                        &host_info,
-                    );
-                    self.telemetry.store_meters(0, s, fx.plugin.meters());
+        for (bus, chain) in std::iter::once(&self.master_fx).chain(&self.insert_fx).enumerate() {
+            for (s, fx) in chain.iter().enumerate() {
+                if let Some(fx) = fx.as_ref().filter(|fx| fx.enabled) {
+                    self.telemetry.store_meters(bus, s, fx.plugin.meters());
                 }
             }
         }
-        if !spectrum_fed {
+        if watched.is_some() {
+            self.feed_spectrum_insert(frames);
+        } else {
             self.feed_spectrum_master(frames);
         }
 
@@ -1384,21 +1321,11 @@ impl AudioState {
             .store(peak_r.to_bits(), Ordering::Relaxed);
     }
 
-    fn feed_spectrum_silence(&mut self, frames: usize) {
-        for _ in 0..frames {
-            self.fft_ring[self.fft_pos] = 0.0;
-            self.fft_pos = (self.fft_pos + 1) & (FFT_SIZE - 1);
-            self.fft_hop += 1;
-            if self.fft_hop >= FFT_HOP {
-                self.fft_hop = 0;
-                self.compute_spectrum();
-            }
-        }
-    }
-
-    fn feed_spectrum_bus(&mut self, bus: usize, frames: usize, gain_l: f32, gain_r: f32) {
+    /// The insert whose spectrum is on screen, as the mixer last heard it.
+    fn feed_spectrum_insert(&mut self, frames: usize) {
         for i in 0..frames {
-            let mono = 0.5 * (self.bus_left[bus][i] * gain_l + self.bus_right[bus][i] * gain_r);
+            let [l, r] = &self.buses.watched;
+            let mono = 0.5 * (l[i] + r[i]);
             self.fft_ring[self.fft_pos] = mono;
             self.fft_pos = (self.fft_pos + 1) & (FFT_SIZE - 1);
             self.fft_hop += 1;
@@ -1575,6 +1502,8 @@ pub struct AudioEngine {
     pub sample_rate: f32,
     input: Option<AudioInput>,
     recording: Option<ActiveTake>,
+    /// Routings the audio thread may still be using.
+    routings: Vec<Arc<Routing>>,
 }
 
 /// A take in progress.
@@ -1670,11 +1599,9 @@ impl AudioEngine {
             ch_right: vec![0.0; 2048],
             mix_left: vec![0.0; 2048],
             mix_right: vec![0.0; 2048],
-            dry_left: vec![0.0; 2048],
-            dry_right: vec![0.0; 2048],
-            inserts: std::array::from_fn(|_| MixerInsert::default()),
-            bus_left: vec![vec![0.0; 2048]; MIXER_INSERTS],
-            bus_right: vec![vec![0.0; 2048]; MIXER_INSERTS],
+            strips: [Strip { volume: 1.0, pan: 0.0, muted: false, solo: false }; MIXER_INSERTS],
+            routing: Arc::new(Routing::default()),
+            buses: Buses::new(2048, true),
             insert_fx: (0..MIXER_INSERTS)
                 .map(|_| (0..FX_SLOTS).map(|_| None).collect())
                 .collect(),
@@ -1682,8 +1609,6 @@ impl AudioEngine {
             out_left: vec![0.0; 2048],
             out_right: vec![0.0; 2048],
             clicks: Vec::with_capacity(16),
-            align: (0..MIXER_INSERTS).map(|_| DelayLine::ready()).collect(),
-            align_direct: DelayLine::ready(),
             record: None,
             monitor: None,
             monitor_mode: Monitor::Off,
@@ -1710,6 +1635,7 @@ impl AudioEngine {
             sample_rate: sample_rate as f32,
             input: None,
             recording: None,
+            routings: Vec::new(),
         }
     }
 
@@ -1931,7 +1857,16 @@ impl AudioEngine {
         Arc::clone(&self.garbage)
     }
 
-    pub fn send(&mut self, cmd: EngineCommand) {
+    pub fn send(&mut self, mut cmd: EngineCommand) {
+        if let EngineCommand::SetInsertMix { insert, .. } = &mut cmd {
+            // Only the fader, pan and buttons are used. The rest would be freed on the audio thread.
+            (insert.effects, insert.sends, insert.name) = (Vec::new(), Vec::new(), None);
+        }
+        if let EngineCommand::SetRouting(routing) = &cmd {
+            // The audio thread must not be the last to let go of one: that would free memory there.
+            self.routings.retain(|r| Arc::strong_count(r) > 1);
+            self.routings.push(Arc::clone(routing));
+        }
         if self.producer.push(cmd).is_err() {
             log::warn!("Audio command ring buffer full; dropped command");
         }
@@ -2149,18 +2084,14 @@ mod resume_tests {
             ch_right: vec![0.0; 2048],
             mix_left: vec![0.0; 2048],
             mix_right: vec![0.0; 2048],
-            dry_left: vec![0.0; 2048],
-            dry_right: vec![0.0; 2048],
-            inserts: std::array::from_fn(|_| MixerInsert::default()),
-            bus_left: vec![vec![0.0; 2048]; MIXER_INSERTS],
-            bus_right: vec![vec![0.0; 2048]; MIXER_INSERTS],
+            strips: [Strip { volume: 1.0, pan: 0.0, muted: false, solo: false }; MIXER_INSERTS],
+            routing: Arc::new(Routing::default()),
+            buses: Buses::new(2048, true),
             insert_fx: (0..MIXER_INSERTS).map(|_| (0..FX_SLOTS).map(|_| None).collect()).collect(),
             master_fx: (0..FX_SLOTS).map(|_| None).collect(),
             out_left: vec![0.0; 2048],
             out_right: vec![0.0; 2048],
             clicks: Vec::with_capacity(16),
-            align: (0..MIXER_INSERTS).map(|_| DelayLine::ready()).collect(),
-            align_direct: DelayLine::ready(),
             record: None,
             monitor: None,
             monitor_mode: Monitor::Off,
@@ -2505,3 +2436,7 @@ mod record_tests {
         assert!(late.iter().all(|ms| ms.abs() < 5.0), "takes are off by {late:?} ms");
     }
 }
+
+#[cfg(test)]
+#[path = "mix_tests.rs"]
+mod mix_tests;

@@ -209,6 +209,7 @@ fn plugins_lists_what_is_missing_and_exits_non_zero() {
         param_values: vec![],
         plugin_path: None,
         mix: 1.0,
+        sidechain: None,
     });
     let folder = t.path().join("p");
     ghostnote_project::save(&mut p, &folder).unwrap();

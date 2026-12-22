@@ -93,6 +93,19 @@ pub trait DspfPlugin: Send + 'static {
         events: &[DspfEvent],
         host: &DspfHostInfo,
     );
+
+    /// The same for an effect that listens to another signal, `key`, as a sidechained compressor
+    /// does. Only built-in plugins get one: the C interface has no key input.
+    fn process_keyed(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        _key: (&[f32], &[f32]),
+        events: &[DspfEvent],
+        host: &DspfHostInfo,
+    ) {
+        self.process(left, right, events, host);
+    }
 }
 
 /// Convert a MIDI note number (0..=127) to frequency in Hz (A4 = 440 Hz).
