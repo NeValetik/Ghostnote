@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { Play, RotateCcw, Square, Trash2, X } from "lucide-react";
+import type { SongGrid, SongTime } from "../tempo/songTime";
 import type { Telemetry } from "../types";
 import { LEVELS_PER_STEP, type Recorder } from "../recorder";
 import { LevelMeter } from "./LevelMeter";
@@ -10,12 +11,13 @@ interface LiveClipProps {
   recorder: Recorder;
   telemetryRef: React.MutableRefObject<Telemetry>;
   barPx: number;
+  grid: SongGrid;
   /** The visible part of the lane, in pixels from its start. */
   view: () => { left: number; width: number };
 }
 
 /** The take being recorded, growing on its track with the playhead. */
-export const LiveClip: React.FC<LiveClipProps> = ({ recorder, telemetryRef, barPx, view }) => {
+export const LiveClip: React.FC<LiveClipProps> = ({ recorder, telemetryRef, barPx, grid, view }) => {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const { live, phase, settings } = recorder;
@@ -64,7 +66,7 @@ export const LiveClip: React.FC<LiveClipProps> = ({ recorder, telemetryRef, barP
   return (
     <>
       {settings.loopBars !== null && (
-        <div className="rec-loop" style={{ left: (live.current.startStep / 16) * barPx, width: settings.loopBars * barPx }} />
+        <div className="rec-loop" style={{ left: (live.current.startStep / 16) * barPx, width: settings.loopBars * grid.part(live.current.startStep / 16).len * barPx }} />
       )}
       <div className={`rec-live ${phase}`} ref={box}>
         <canvas ref={canvas} />
@@ -78,7 +80,7 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.fl
 interface RecordBarProps {
   recorder: Recorder;
   telemetryRef: React.MutableRefObject<Telemetry>;
-  bpm: number;
+  time: SongTime;
   onListen: (step: number) => void;
   /** Which of the take's passes is heard, by clip id. */
   heard: number | null;
@@ -86,7 +88,7 @@ interface RecordBarProps {
 }
 
 /** Floats over the playlist: the count-in, the running take, and afterwards what to do with it. */
-export const RecordBar: React.FC<RecordBarProps> = ({ recorder, telemetryRef, bpm, onListen, heard, onChoose }) => {
+export const RecordBar: React.FC<RecordBarProps> = ({ recorder, telemetryRef, time, onListen, heard, onChoose }) => {
   const { phase, last, track } = recorder;
   const text = useRef<HTMLSpanElement>(null);
 
@@ -135,7 +137,7 @@ export const RecordBar: React.FC<RecordBarProps> = ({ recorder, telemetryRef, bp
     );
   }
   if (!last) return null;
-  const seconds = last.clips.reduce((m, c) => Math.max(m, c.length_bars), 0) * (240 / bpm);
+  const seconds = last.clips.reduce((m, c) => Math.max(m, time.secs(c.bar + c.length_bars) - time.secs(c.bar)), 0);
   // Earliest pass first, as they were sung.
   const passes = [...last.clips].reverse();
   return (

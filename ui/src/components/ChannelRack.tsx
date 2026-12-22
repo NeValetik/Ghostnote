@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Plus, Music, ChevronLeft, ChevronRight, Copy, Download, Snowflake } from "lucide-react";
 import { MIXER_INSERTS, patternLoopSteps, SAMPLER_ID } from "../types";
-import type { Channel, MixerInsert, Pattern, PluginDescriptor, Telemetry } from "../types";
+import type { Channel, MixerInsert, Pattern, PluginDescriptor, Signature, Telemetry } from "../types";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
 import { useDropTarget, type DragPayload } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
@@ -11,6 +11,7 @@ import { isInstrumentPlugin } from "../pluginKind";
 import { freeTrack } from "../routing";
 import { formatShortcut } from "../actions/keybindings";
 import { openDialog } from "../dialogs/dialogStore";
+import { barSteps, beatGroup } from "../tempo/songTime";
 import { frozenBehind, isFrozen, type useFreeze } from "../useFreeze";
 
 interface ChannelRackProps {
@@ -18,6 +19,8 @@ interface ChannelRackProps {
   pattern: Pattern;
   patternIndex: number;
   patternCount: number;
+  /** What the pattern is played in: its length is one or two bars of it. */
+  signature: Signature;
   swing: number;
   plugins: PluginDescriptor[];
   /** Installed VST plugins, for their names and icons on VST channels. */
@@ -201,6 +204,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   patternIndex,
   patternCount,
   swing,
+  signature,
   plugins,
   vstPlugins,
   selectedChannelId,
@@ -232,6 +236,9 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onSetHint,
 }) => {
   const [addOpen, setAddOpen] = useState(false);
+  // One bar or two, and the length it has if that is another.
+  const bar = barSteps(signature);
+  const lengths = [...new Set([bar, bar * 2, pattern.num_steps])].filter((n) => n >= 4 && n <= 64).sort((a, b) => a - b);
   // Channels marked with Ctrl+A or Ctrl+click, for deleting several at once.
   const [marked, setMarked] = useState<Set<number>>(new Set());
   const pane = usePaneFocus("rack");
@@ -484,7 +491,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
             onHint={(h) => onSetHint(h || `Swing ${Math.round((swing / 0.45) * 100)}%`)}
           />
           <div className="seg">
-            {[16, 32].map((n) => (
+            {lengths.map((n) => (
               <button
                 key={n}
                 className={pattern.num_steps === n ? "active" : ""}
@@ -642,7 +649,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                   <div className="steps-grid">
                     {Array.from({ length: pattern.num_steps }, (_, stepIdx) => {
                       const active = steps[stepIdx]?.active ?? false;
-                      const groupB = Math.floor(stepIdx / 4) % 2 === 1;
+                      const groupB = Math.floor(stepIdx / beatGroup(signature)) % 2 === 1;
                       return (
                         <button
                           key={stepIdx}

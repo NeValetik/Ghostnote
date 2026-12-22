@@ -61,7 +61,8 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
   four switchable patterns, and drag-and-drop for samples and plugins.
 - **Piano Roll.** Click-to-preview keyboard, snap (`1/4`, `1/8`, `1/16`, `1/32`), draw, move and
   resize notes, a velocity lane, and live playhead. Play notes from your computer keyboard.
-- **Playlist.** Arrange patterns on tracks, loop, slice, mute and seek along a ruler.
+- **Playlist.** Arrange patterns on tracks, loop, slice, mute and seek along a ruler. Tempo and time
+  signature can change anywhere in the song.
 - **Mixer.** Master plus 14 inserts, 8 effect slots per insert with drag-and-drop ordering and
   bypass, live level meters.
 - **Recording.** One click records a microphone or an instrument onto the playlist: count-in, live

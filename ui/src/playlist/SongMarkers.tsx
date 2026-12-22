@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import React, { useCallback, useState } from "react";
 import { RenameField } from "../components/PatternMenu";
+import type { SongGrid } from "../tempo/songTime";
 import type { SongMarker } from "../types";
+import { LaneMenu } from "./LaneMenu";
 import "./markers.css";
 
 const PARTS = ["Intro", "Verse", "Chorus", "Bridge", "Break", "Drop", "Outro"];
@@ -9,6 +10,7 @@ const PARTS = ["Intro", "Verse", "Chorus", "Bridge", "Break", "Drop", "Outro"];
 interface Props {
   markers: SongMarker[];
   barPx: number;
+  grid: SongGrid;
   /** Where the last part ends, in bars. */
   songBars: number;
   /** The marker whose name is being typed. */
@@ -20,7 +22,7 @@ interface Props {
 }
 
 /** The named parts of the song, above the tracks. Click to play from one, drag to move it. */
-export const SongMarkers: React.FC<Props> = ({ markers, barPx, songBars, renaming, onRenaming, onChange, onSeek, onAdd }) => {
+export const SongMarkers: React.FC<Props> = ({ markers, barPx, grid, songBars, renaming, onRenaming, onChange, onSeek, onAdd }) => {
   const [drag, setDrag] = useState<{ id: number; startX: number; from: number; bar: number; moved: boolean } | null>(null);
   const [menu, setMenu] = useState<{ id: number; x: number; y: number } | null>(null);
   const shown = markers.map((m) => (drag?.id === m.id ? { ...m, bar: drag.bar } : m)).sort((a, b) => a.bar - b.bar);
@@ -34,7 +36,7 @@ export const SongMarkers: React.FC<Props> = ({ markers, barPx, songBars, renamin
       <div
         className="pl-markers-lane"
         title="Double-click to add a marker"
-        onDoubleClick={(e) => e.target === e.currentTarget && onAdd(Math.floor((e.clientX - e.currentTarget.getBoundingClientRect().left) / barPx))}
+        onDoubleClick={(e) => e.target === e.currentTarget && onAdd(grid.floor((e.clientX - e.currentTarget.getBoundingClientRect().left) / barPx))}
       >
         {shown.map((m, i) => {
           const end = shown[i + 1]?.bar ?? Math.max(songBars, m.bar + 1);
@@ -43,7 +45,7 @@ export const SongMarkers: React.FC<Props> = ({ markers, barPx, songBars, renamin
               key={m.id}
               className={`pl-marker ${drag?.id === m.id && drag.moved ? "moving" : ""}`}
               style={{ left: m.bar * barPx, width: Math.max(6, (end - m.bar) * barPx - 1) }}
-              title={`${m.name} · bar ${Math.round(m.bar * 100) / 100 + 1} · click to play from here, drag to move, double-click to rename`}
+              title={`${m.name} · bar ${grid.label(m.bar)} · click to play from here, drag to move, double-click to rename`}
               onPointerDown={(e) => {
                 if (e.button !== 0 || renaming === m.id) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -54,7 +56,7 @@ export const SongMarkers: React.FC<Props> = ({ markers, barPx, songBars, renamin
                 const dx = e.clientX - drag.startX;
                 if (!drag.moved && Math.abs(dx) < 4) return;
                 const raw = drag.from + dx / barPx;
-                setDrag({ ...drag, moved: true, bar: Math.max(0, e.altKey ? Math.round(raw * 16) / 16 : Math.round(raw)) });
+                setDrag({ ...drag, moved: true, bar: Math.max(0, e.altKey ? Math.round(raw * 16) / 16 : grid.round(Math.max(0, raw))) });
               }}
               onPointerUp={() => {
                 if (!drag) return;
@@ -87,48 +89,17 @@ export const SongMarkers: React.FC<Props> = ({ markers, barPx, songBars, renamin
         })}
       </div>
       {menu && (
-        <MarkerMenu
-          {...menu}
-          onName={(name) => rename(menu.id, name)}
-          onRename={() => onRenaming(menu.id)}
-          onDelete={() => onChange(markers.filter((m) => m.id !== menu.id))}
+        <LaneMenu
+          x={menu.x}
+          y={menu.y}
           onClose={closeMenu}
+          items={[
+            ...PARTS.map((label) => ({ label, run: () => rename(menu.id, label) })),
+            { label: "Rename…", run: () => onRenaming(menu.id) },
+            { label: "Delete", danger: true, run: () => onChange(markers.filter((m) => m.id !== menu.id)) },
+          ]}
         />
       )}
     </div>
-  );
-};
-
-const MarkerMenu: React.FC<{ x: number; y: number; onName: (name: string) => void; onRename: () => void; onDelete: () => void; onClose: () => void }> = ({ x, y, onName, onRename, onDelete, onClose }) => {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const onDown = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && onClose();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("keydown", onKey, true);
-    };
-  }, [onClose]);
-  const run = (fn: () => void) => () => {
-    onClose();
-    fn();
-  };
-  return createPortal(
-    <div ref={ref} className="pattern-menu" role="menu" style={{ left: Math.min(x, window.innerWidth - 160), top: Math.min(y, window.innerHeight - 270) }}>
-      {PARTS.map((p) => (
-        <button key={p} role="menuitem" onClick={run(() => onName(p))}>
-          {p}
-        </button>
-      ))}
-      <button role="menuitem" onClick={run(onRename)}>
-        Rename…
-      </button>
-      <button role="menuitem" className="danger" onClick={run(onDelete)}>
-        Delete
-      </button>
-    </div>,
-    document.body,
   );
 };

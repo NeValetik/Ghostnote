@@ -21,6 +21,7 @@
 - The pitch wheel bends the built-in synths, strings and samplers by up to two semitones. VST plugins get the pitch wheel, the mod wheel, aftertouch and the other controllers, and do with them what they are made for.
 - Freeze an instrument from its right-click menu, or by searching for "freeze": a recording of it plays in the song, and the plugin is closed, so heavy projects run lighter. Fader, pan, mixer track and effects stay adjustable, and the tempo too. Unfreeze it to change its notes or sound.
 - Note tools in the piano roll: turn notes into chords (also in the chosen scale), arpeggios and strums, or humanize their timing and velocity. You see the result before you apply it.
+- Tempo and time-signature changes inside a song. Add them in a lane above the playlist or in the Tempo and time signature window, drag them to move them. Bar numbers, snapping, the metronome and the count-in follow the signature; stretched samples, recordings, exports and MIDI files follow the tempo.
 - Song markers: name the parts of a song above the playlist, click one to play from it, drag to move it. They are saved in the project, and agents can set them.
 - Fades on the sounds of the playlist: drag the dots in the corners of a clip. Pull the edge of a sound over the one next to it to crossfade them. Exports and stems have them too.
 - An accent color to choose in Settings: violet, blue, teal, green, amber or rose.

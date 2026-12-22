@@ -1,4 +1,4 @@
-import type { ArrangementClip, Channel, EffectSlot, MixerInsert, Pattern, Project } from "../types";
+import type { ArrangementClip, Channel, EffectSlot, MixerInsert, Pattern, Project, TimeChange } from "../types";
 
 /** Says what changed between two states of the project, or `null` if nothing worth undoing did. */
 export function describeChange(a: Project, b: Project): string | null {
@@ -10,6 +10,7 @@ export function describeChange(a: Project, b: Project): string | null {
     (same(a.markers ?? [], b.markers ?? []) ? null : listChange("song marker", a.markers ?? [], b.markers ?? [])) ??
     (same(a.midi_controls ?? [], b.midi_controls ?? []) ? null : "MIDI controls") ??
     mixerChange(a, b) ??
+    (same(a.time_changes ?? [], b.time_changes ?? []) ? null : timeChange(a.time_changes ?? [], b.time_changes ?? [])) ??
     (a.bpm !== b.bpm ? `Tempo ${Math.round(a.bpm)} → ${Math.round(b.bpm)} BPM` : null) ??
     (a.swing !== b.swing ? `Swing ${percent(b.swing)}` : null) ??
     (a.master_volume !== b.master_volume ? `Master volume ${percent(b.master_volume)}` : null) ??
@@ -91,6 +92,13 @@ function trackChange(was: Pattern, now: Pattern, channels: Channel[]): string | 
 }
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+function timeChange(a: TimeChange[], b: TimeChange[]): string {
+  const rest = (list: TimeChange[]) => list.filter((c) => c.bar > 0);
+  if (same(rest(a), rest(b))) return "Time signature";
+  const touched = [...a, ...b].filter((c) => ![a, b].every((list) => list.some((o) => same(o, c))));
+  return listChange(touched.every((c) => c.bpm == null) ? "time signature change" : "tempo change", rest(a), rest(b));
+}
 
 function listChange(what: string, a: { id: number }[], b: { id: number }[]): string {
   const added = b.filter((c) => !a.some((o) => o.id === c.id)).length;

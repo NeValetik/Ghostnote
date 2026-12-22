@@ -19,8 +19,9 @@ import {
   Maximize2,
   Minimize2,
 } from "lucide-react";
-import { patternLoopSteps, type Channel, type Pattern, type PianoNote, type Telemetry } from "../types";
+import { patternLoopSteps, type Channel, type Pattern, type PianoNote, type Signature, type Telemetry } from "../types";
 import { usePopup } from "../actions/popups";
+import { barSteps, beatGroup } from "../tempo/songTime";
 import { NoteToolsPanel } from "../pianoroll/NoteToolsPanel";
 import { runNoteTool, type NoteTool } from "../pianoroll/noteTools";
 import { useCommands } from "../actions/commandStore";
@@ -30,6 +31,8 @@ import { accent, accentHi, accentRgb } from "../settings/accent";
 interface PianoRollProps {
   channel: Channel | undefined;
   pattern: Pattern;
+  /** What the pattern is played in. */
+  signature: Signature;
   nextNoteId: number;
   telemetryRef: React.MutableRefObject<Telemetry>;
   isPlayingPattern?: boolean;
@@ -175,6 +178,7 @@ type ScrollHover =
 export const PianoRoll: React.FC<PianoRollProps> = ({
   channel,
   pattern,
+  signature,
   nextNoteId,
   recordingNotes = false,
   minLoop = 0,
@@ -191,6 +195,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   onSetHint,
   heldNotesRef,
 }) => {
+  // Bars and beats, in steps.
+  const metreRef = useRef({ bar: 16, group: 4 });
+  metreRef.current = { bar: barSteps(signature), group: beatGroup(signature) };
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [tool, setTool] = useState<Tool>("draw");
@@ -523,13 +530,14 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const subDivs = Math.max(1, Math.round(1 / snapSteps));
         const lineEvery = Math.max(1, snapSteps);
         const drawFine = stepW * lineEvery >= 6;
-        const drawBeats = stepW * 4 >= 6;
+        const { bar, group } = metreRef.current;
+        const drawBeats = stepW * group >= 6;
         const iStart = Math.max(0, Math.floor(firstVisStep * subDivs));
         const iEnd = Math.ceil(lastVisStep * subDivs);
         for (let i = iStart; i <= iEnd; i++) {
           const stepPos = i / subDivs;
-          const isBar = Math.abs(stepPos % 16) < 1e-4;
-          const isBeat = Math.abs(stepPos % 4) < 1e-4;
+          const isBar = Math.abs(stepPos % bar) < 1e-4;
+          const isBeat = Math.abs((stepPos % bar) % group) < 1e-4;
           const isStep = Math.abs(stepPos % 1) < 1e-4;
           if (!isBar) {
             if (isBeat && !drawBeats) continue;
@@ -771,15 +779,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         ctx.clip();
         ctx.font = "500 10px Inter, system-ui, sans-serif";
         const labelEvery =
-          stepW * 4 >= 34 ? 4 : stepW * 16 >= 28 ? 16 : stepW * 32 >= 28 ? 32 : 64;
+          [bar, bar * 2].find((n) => stepW * n >= 28) ?? bar * 4;
+        const beats = stepW * group >= 34;
         const firstLabel = Math.max(0, Math.floor(firstVisStep / labelEvery) * labelEvery);
         for (let s = firstLabel; s <= lastVisStep + labelEvery; s += labelEvery) {
-          const x = stepToX(s, stepW);
-          if (x < KEY_WIDTH - 32 || x > gridRight) continue;
-          const bar = Math.floor(s / 16) + 1;
-          const beat = Math.floor((s % 16) / 4) + 1;
-          ctx.fillStyle = s % 16 === 0 ? "#c5c5c5" : "#717171";
-          ctx.fillText(s % 16 === 0 ? `${bar}` : `${bar}.${beat}`, x + 4, RULER_TOP + 15);
+          for (let at = s; at < (beats ? s + bar : s + 1); at += group) {
+            const x = stepToX(at, stepW);
+            if (x < KEY_WIDTH - 32 || x > gridRight) continue;
+            const number = Math.floor(s / bar) + 1;
+            ctx.fillStyle = at === s ? "#c5c5c5" : "#717171";
+            ctx.fillText(at === s ? `${number}` : `${number}.${(at - s) / group + 1}`, x + 4, RULER_TOP + 15);
+          }
         }
         ctx.fillStyle = noteFill;
         ctx.beginPath();
@@ -913,7 +923,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const src = sel.size > 0 ? notesRef.current.filter((n) => sel.has(n.id)) : notesRef.current;
     if (src.length === 0) return;
     const minStart = Math.min(...src.map((n) => n.start_step));
-    const originBar = Math.floor(minStart / 16) * 16;
+    const { bar } = metreRef.current;
+    const originBar = Math.floor(minStart / bar) * bar;
     pianoClipboard = { notes: cloneNotes(src), originBar };
     if (cut) {
       deleteNotes(new Set(src.map((n) => n.id)));
@@ -931,9 +942,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     // Short selections (<= 1 beat) latch contiguously (hi-hat rolls & chords);
     // multi-beat / bar selections latch to full bar boundaries just like FL Studio.
     if (span <= 4) return Math.max(snapSteps, span);
-    const blockStart = Math.floor(minStart / 16) * 16;
-    const blockEnd = Math.ceil(maxEnd / 16) * 16;
-    return Math.max(16, blockEnd - blockStart);
+    const { bar } = metreRef.current;
+    const blockStart = Math.floor(minStart / bar) * bar;
+    const blockEnd = Math.ceil(maxEnd / bar) * bar;
+    return Math.max(bar, blockEnd - blockStart);
   };
 
   const scrollNotesIntoViewRight = (created: PianoNote[]) => {
@@ -955,7 +967,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const clip = pianoClipboard;
     const { stepW } = getLayout();
     const firstVisStep = Math.max(0, viewRef.current.scrollX / stepW);
-    const pasteBar = Math.floor(firstVisStep / 16) * 16;
+    const { bar } = metreRef.current;
+    const pasteBar = Math.floor(firstVisStep / bar) * bar;
     let offset = pasteBar - clip.originBar;
     const stride = blockStride(clip.notes);
     const existing = notesRef.current;
@@ -979,7 +992,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     commit([...notesRef.current, ...created]);
     setSelected(new Set(created.map((n) => n.id)));
     scrollNotesIntoViewRight(created);
-    const landedBar = Math.floor(Math.min(...created.map((n) => n.start_step)) / 16) + 1;
+    const landedBar = Math.floor(Math.min(...created.map((n) => n.start_step)) / bar) + 1;
     onSetHint(`Pasted ${pluralNotes(created.length)} at bar ${landedBar}`);
   };
 

@@ -39,7 +39,9 @@ export function patternLoopSteps(pattern: Pattern | undefined): number {
       if (end > maxEnd) maxEnd = end;
     }
   }
-  return maxEnd > base ? Math.max(base, Math.ceil(maxEnd / 16) * 16) : base;
+  // A pattern that isn't whole 4/4 bars long is repeated as it is.
+  const unit = base % 16 === 0 ? 16 : base;
+  return Math.ceil(maxEnd / unit) * unit;
 }
 
 export interface Channel {
@@ -153,11 +155,12 @@ export interface Project {
   automation?: AutomationClip[];
   /** Named parts of the song, by start. */
   markers?: SongMarker[];
+  /** Where the tempo or the time signature changes, by start. */
+  time_changes?: TimeChange[];
   /** What the knobs and faders of a MIDI controller move. */
   midi_controls?: MidiControl[];
 }
 
-/** Where a named part of the song starts, in bars. It lasts until the next one. */
 export interface MidiControl {
   /** 0-119, 128 for aftertouch, 129 for the pitch wheel. */
   controller: number;
@@ -166,6 +169,23 @@ export interface MidiControl {
   target: AutomationTarget;
 }
 
+export interface Signature {
+  beats: number;
+  /** 2, 4, 8 or 16. */
+  unit: number;
+}
+
+/** From `bar` on the song has another tempo, another time signature, or both. */
+export interface TimeChange {
+  id: number;
+  /** Like the `bar` of a clip: in whole notes from the start, whatever the signatures. */
+  bar: number;
+  /** Not at the very start: that is the project's `bpm`. */
+  bpm?: number | null;
+  signature?: Signature | null;
+}
+
+/** Where a named part of the song starts, in bars. It lasts until the next one. */
 export interface SongMarker {
   id: number;
   bar: number;

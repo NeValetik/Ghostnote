@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 
+import { signatureText, songGrid, songTime } from "../tempo/songTime";
 import { openAbout } from "./AboutDialog";
 import { runCommand } from "../actions/commandStore";
 import { formatShortcut, shortcutFor } from "../actions/keybindings";
@@ -88,7 +89,8 @@ interface TopMenuBarProps {
   onSetHint: (text: string) => void;
   onTogglePlay: () => void;
   onStop: () => void;
-  onBpmChange: (bpm: number) => void;
+  /** `at`: a place in the song, whose tempo is meant. */
+  onBpmChange: (bpm: number, at: number) => void;
   onRenameProject: (name: string) => void;
   onMasterVolumeChange: (vol: number) => void;
   onMetronomeToggle: () => void;
@@ -199,7 +201,13 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   const menuRef = useRef<HTMLDivElement>(null);
   const scopeCanvasRef = useRef<HTMLCanvasElement>(null);
   const timeRef = useRef<HTMLSpanElement>(null);
-  const bpmDragRef = useRef<{ startY: number; startBpm: number } | null>(null);
+  const bpmDragRef = useRef<{ startY: number; startBpm: number; at: number } | null>(null);
+  const bpmRef = useRef<HTMLSpanElement>(null);
+  const signatureRef = useRef<HTMLSpanElement>(null);
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  /** Where in the song the tempo on show is from: a pattern plays at the first one. */
+  const tempoPlace = () => (telemetryRef.current.song_mode ? telemetryRef.current.playhead_step / 16 : 0);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -233,10 +241,12 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
 
       if (timeRef.current) {
         const step = t.playhead_step;
-        const bar = Math.floor(step / 16) + 1;
-        const beat = Math.floor((step % 16) / 4) + 1;
-        const tick = Math.floor((step % 4) * 24);
-        timeRef.current.textContent = `${bar}:${String(beat).padStart(2, "0")}:${String(tick).padStart(2, "0")}`;
+        const p = projectRef.current;
+        const { bar, beat, tick } = songGrid(t.song_mode ? p : {}).position(step);
+        timeRef.current.textContent = `${bar + 1}:${String(beat + 1).padStart(2, "0")}:${String(tick).padStart(2, "0")}`;
+        const place = t.song_mode ? step / 16 : 0;
+        if (bpmRef.current) bpmRef.current.textContent = songTime(p).bpmAt(place).toFixed(0);
+        if (signatureRef.current) signatureRef.current.textContent = signatureText(songGrid(p).part(place).signature);
       }
 
       const canvas = scopeCanvasRef.current;
@@ -608,21 +618,27 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           className="tr-readout bpm"
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
-            bpmDragRef.current = { startY: e.clientY, startBpm: project.bpm };
+            const at = tempoPlace();
+            bpmDragRef.current = { startY: e.clientY, startBpm: songTime(project).bpmAt(at), at };
           }}
           onPointerMove={(e) => {
             if (!bpmDragRef.current) return;
-            onBpmChange(Math.round(bpmDragRef.current.startBpm + (bpmDragRef.current.startY - e.clientY) * 0.4));
+            onBpmChange(Math.round(bpmDragRef.current.startBpm + (bpmDragRef.current.startY - e.clientY) * 0.4), bpmDragRef.current.at);
           }}
           onPointerUp={() => {
             bpmDragRef.current = null;
           }}
-          onWheel={(e) => onBpmChange(Math.round(project.bpm + (e.deltaY < 0 ? 1 : -1)))}
-          title="Tempo — drag or scroll"
+          onWheel={(e) => onBpmChange(Math.round(songTime(project).bpmAt(tempoPlace()) + (e.deltaY < 0 ? 1 : -1)), tempoPlace())}
+          onDoubleClick={() => void openDialog("tempo", { field: "start" })}
+          title="Tempo at the playhead: drag or scroll to change it, double-click for all changes in the song"
         >
-          <span className="num">{project.bpm.toFixed(0)}</span>
+          <span className="num" ref={bpmRef} />
           <span className="unit">BPM</span>
         </div>
+
+        <button className="tr-readout signature" onClick={() => void openDialog("tempo")} title="Time signature at the playhead: click to change it">
+          <span className="num" ref={signatureRef} />
+        </button>
 
         <div className="tr-readout time" title="Position (bar:beat:tick)">
           <span className="num" ref={timeRef}>

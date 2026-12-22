@@ -1,3 +1,4 @@
+import { NumberBox } from "../components/NumberBox";
 import React, { useEffect, useRef, useState } from "react";
 import { dawBridge } from "../bridge";
 import { drawPeaks, sizeCanvas, usePeaks } from "../components/Waveform";
@@ -56,39 +57,6 @@ const Toggle: React.FC<{ field: string; label: string; on: boolean; onChange: (o
       <span />
     </button>
   </Row>
-);
-
-interface NumberProps {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  unit: string;
-  disabled: boolean;
-  onCommit: (v: number) => void;
-}
-
-const NumberBox: React.FC<NumberProps> = ({ label, value, min, max, unit, disabled, onCommit }) => (
-  <span className="set-number">
-    <input
-      type="number"
-      aria-label={label}
-      key={value}
-      defaultValue={Math.round(value * 100) / 100}
-      min={min}
-      max={max}
-      step="any"
-      disabled={disabled}
-      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-      onBlur={(e) => {
-        const n = e.target.valueAsNumber;
-        const clean = Number.isFinite(n) ? clamp(n, min, max) : value;
-        e.target.value = String(Math.round(clean * 100) / 100);
-        if (Math.abs(clean - value) > 0.005) onCommit(clean);
-      }}
-    />
-    {unit}
-  </span>
 );
 
 export const SampleEditor: React.FC<{ ctx: SampleDialogContext; channelId: number; onClose: () => void }> = ({ ctx, channelId, onClose }) => {

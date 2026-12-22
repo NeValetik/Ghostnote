@@ -1,3 +1,4 @@
+import { songGrid } from "./tempo/songTime";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dawBridge, isTauri } from "./bridge";
 import type { ArrangementClip, MonitorMode, Project, Telemetry } from "./types";
@@ -249,7 +250,8 @@ export function useRecorder(host: RecorderHost): Recorder {
       showPlaylist();
       // While the song plays, record from right there. Otherwise from the start of the bar.
       const punchIn = from === undefined && t.is_playing && t.song_mode && s.loopBars === null;
-      const step = from ?? (t.song_mode ? Math.floor(t.playhead_step / 16 + 0.001) * 16 : 0);
+      const grid = songGrid(hostRef.current.project ?? {});
+      const step = from ?? (t.song_mode ? grid.floor(t.playhead_step / 16 + 0.001) * 16 : 0);
       if (!songMode) setSongMode(true);
       live.current = { startStep: step, levels: [] };
       seen.current = false;
@@ -259,7 +261,7 @@ export function useRecorder(host: RecorderHost): Recorder {
           track,
           from: punchIn ? null : step,
           count_in_bars: punchIn ? 0 : s.countInBars,
-          loop_bars: s.loopBars,
+          loop_bars: s.loopBars && s.loopBars * grid.part(step / 16).len,
           offset_ms: s.offsetMs,
           stamp: stamp(),
         });

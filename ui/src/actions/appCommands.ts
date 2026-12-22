@@ -54,6 +54,8 @@ export interface AppCommandContext {
   resetLoudness: () => void;
   /** Moves the song to the next (1) or previous (-1) marker. */
   stepMarker: (by: 1 | -1) => void;
+  /** Adds a change of tempo or time signature, and opens the window to set it. */
+  addTimeChange: () => void;
   undoAgent: () => void;
   /** Songs of the browser demo. */
   demos: { title: string; load: () => void }[];
@@ -183,6 +185,7 @@ export function appCommands(c: AppCommandContext): AppCommand[] {
     { id: "view.expandEditor", title: "Playlist or piano roll full screen", group: "View", keywords: "maximize expand focus на весь экран развернуть плейлист ноты", checked: c.editorExpanded, run: c.toggleEditorExpanded },
     { id: "playlist.automation", title: "Add automation…", group: "Add", keywords: "volume pan knob curve lane автоматизация кривая громкость", run: () => { c.showEditor("playlist"); openPopup("automation"); } },
     { id: "playlist.marker", title: "Add song marker", group: "Add", keywords: "section part intro verse chorus drop маркер метка часть песни куплет припев интро", run: () => { c.showEditor("playlist"); openPopup("song-marker"); } },
+    { id: "playlist.timeChange", title: "Add tempo or time signature change", group: "Add", keywords: "bpm speed faster slower meter 3/4 6/8 tempo map добавить смену темпа смена размера темп размер быстрее медленнее", run: c.addTimeChange },
     { id: "playlist.nextMarker", title: "Go to the next song part", group: "Transport", keywords: "marker section jump verse chorus следующая часть песни маркер", run: () => c.stepMarker(1) },
     { id: "playlist.prevMarker", title: "Go to the previous song part", group: "Transport", keywords: "marker section jump back предыдущая часть песни маркер", run: () => c.stepMarker(-1) },
     { id: "roll.chords", title: "Make chords from notes…", group: "Piano roll", keywords: "triad seventh harmony major minor аккорд аккорды гармония трезвучие", run: () => rollTool(c, "roll-chords") },

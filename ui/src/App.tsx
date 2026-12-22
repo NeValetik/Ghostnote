@@ -51,6 +51,7 @@ import type {
   PluginDescriptor,
   Project,
   SongMarker,
+  TimeChange,
   Telemetry,
   VocalChain,
   WorkspaceView,
@@ -64,6 +65,8 @@ import { useNoteRecorder, type NoteRecorder } from "./noteRecorder";
 import { useRecorder, type Recorder } from "./recorder";
 import { frozenBehind, isFrozen, useFreeze } from "./useFreeze";
 import { midiDialogs, useMidiControls } from "./midi";
+import { tempoDialogs } from "./tempo";
+import { clampBpm, cleanChanges, patternSignature, songGrid, songTime, tempoChangeAt } from "./tempo/songTime";
 
 const QWERTY_KEY_MAP: Record<string, number> = {
   KeyZ: 0,
@@ -606,11 +609,42 @@ export const App: React.FC = () => {
   const addablePlugins = plugins.filter((p) => p.loadable && p.category.toLowerCase() !== "effect");
   const effectPlugins = plugins.filter((p) => p.category.toLowerCase() === "effect");
 
-  const handleBpmChange = (bpm: number) => {
+  const handleTempoChange = (bpm: number, changes: TimeChange[]) => {
     if (recorder.busy) return setHintText("The tempo can't change while recording");
-    const clamped = Math.max(40, Math.min(260, bpm));
-    setProject((p) => (p ? { ...p, bpm: clamped } : p));
-    void dawBridge.setBpm(clamped);
+    const tempo = { bpm: clampBpm(bpm), time_changes: cleanChanges(changes) };
+    setProject((p) => (p ? { ...p, ...tempo } : p));
+    dawBridge
+      .setTempo(tempo.bpm, tempo.time_changes)
+      .then((changed) => {
+        if (!changed) return;
+        // The tempo may have moved on meanwhile.
+        setProject((p) => (p ? { ...changed, bpm: p.bpm, time_changes: p.time_changes } : p));
+        setHintText("Instruments frozen at the old tempos play themselves again. Freeze them once the tempo is right");
+      })
+      .catch((err) => setHintText(String(err)));
+  };
+
+  /** Sets the tempo that is heard at a place in the song. */
+  const handleBpmChange = (bpm: number, at: number) => {
+    const changes = project.time_changes ?? [];
+    const change = tempoChangeAt(project, at);
+    if (change) handleTempoChange(project.bpm, changes.map((c) => (c === change ? { ...c, bpm } : c)));
+    else handleTempoChange(bpm, changes);
+  };
+
+  /** Adds a change at `bar`, at the playhead or after the last one, and opens the window to set it. */
+  const handleAddTimeChange = (bar?: number) => {
+    const changes = project.time_changes ?? [];
+    const grid = songGrid(project);
+    const taken = (at: number) => at <= 0 || changes.some((c) => c.bar === at);
+    const playhead = songMode ? grid.floor(telemetryRef.current.playhead_step / 16) : 0;
+    let at = bar ?? playhead;
+    if (bar === undefined && taken(at)) at = grid.floor(Math.max(0, ...changes.map((c) => c.bar)) + 8);
+    if (!taken(at)) {
+      const id = Math.max(0, ...changes.map((c) => c.id)) + 1;
+      handleTempoChange(project.bpm, [...changes, { id, bar: at, bpm: songTime(project).bpmAt(at) }]);
+    }
+    void openDialog("tempo", { field: "changes" });
   };
 
   const handleRenameProject = (name: string) => {
@@ -1192,6 +1226,7 @@ export const App: React.FC = () => {
     pattern: activePattern,
     patternIndex: project.active_pattern,
     patternCount: project.patterns.length,
+    signature: patternSignature(project, project.active_pattern),
     swing: project.swing,
     onSelectPattern: handleSelectPattern,
     onClonePattern: handleClonePattern,
@@ -1304,6 +1339,8 @@ export const App: React.FC = () => {
           plugins={plugins}
           onAutomationChange={handleAutomationChange}
           onMarkersChange={handleMarkersChange}
+          onTimeChangesChange={(changes) => handleTempoChange(project.bpm, changes)}
+          onAddTimeChange={handleAddTimeChange}
           editingAutomationId={automationEditId}
           onEditAutomation={setAutomationEditId}
           onCreateAutomation={handleCreateAutomation}
@@ -1314,6 +1351,7 @@ export const App: React.FC = () => {
           key={editors.active}
           channel={project.channels.find((c) => c.id === editors.active)}
           pattern={activePattern}
+          signature={patternSignature(project, project.active_pattern)}
           nextNoteId={project.next_note_id}
           recordingNotes={noteRecorder.on}
           minLoop={noteRecorder.minLoop}
@@ -1510,6 +1548,10 @@ export const App: React.FC = () => {
       addSampleFolder: handleAddSampleFolder,
       recordSettings: () => recorder.setPanelOpen(true),
       stepMarker,
+      addTimeChange: () => {
+        handleSetEditorMode("playlist");
+        handleAddTimeChange();
+      },
       recordingNotes: noteRecorder.on,
       recordNotes: noteRecorder.toggle,
       resetLoudness: () => void dawBridge.resetLoudness(),
@@ -1540,6 +1582,7 @@ export const App: React.FC = () => {
     ...shortcutDialogs,
     ...settingsDialogs,
     ...guideDialogs,
+    ...tempoDialogs({ project, onChange: handleTempoChange, onAdd: () => handleAddTimeChange() }),
     ...midiDialogs({ project, plugins, controls: midiControls }),
     ...sampleDialogs({
       project,
@@ -1723,6 +1766,7 @@ export const App: React.FC = () => {
             <PianoRoll
               channel={selectedChannel}
               pattern={activePattern}
+              signature={patternSignature(project, project.active_pattern)}
               nextNoteId={project.next_note_id}
               recordingNotes={noteRecorder.on}
               minLoop={noteRecorder.minLoop}

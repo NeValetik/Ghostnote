@@ -42,7 +42,7 @@ ghostnote.toml         # manifest: name, format version, tempo, plugin requireme
 ghostnote.lock         # resolved plugins: exact version, source, SHA-256
 channels/001-kick.json # one per channel: instrument, mix, plugin parameters
 patterns/01-verse.json # one per pattern: steps and notes
-arrangement.json       # playlist, automation and song markers
+arrangement.json       # playlist, automation, song markers, tempo and time-signature changes
 mixer.json             # inserts and effect chains
 samples/kick.wav       # audio used by sampler channels
 ```

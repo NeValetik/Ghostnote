@@ -10,6 +10,7 @@ import {
   Paintbrush,
   Eraser,
   Flag,
+  Timer,
   VolumeX,
   Scissors,
   MousePointer2,
@@ -22,7 +23,7 @@ import {
   LayoutGrid,
   Circle,
 } from "lucide-react";
-import { patternLoopSteps, type ArrangementClip, type AutomationClip, type AutomationTarget, type PluginDescriptor, type Project, type SongMarker, type Telemetry } from "../types";
+import { patternLoopSteps, type ArrangementClip, type AutomationClip, type AutomationTarget, type PluginDescriptor, type Project, type SongMarker, type Telemetry, type TimeChange } from "../types";
 import { PatternShadow } from "./PatternShadow";
 import { AudioThumb, ClipWaveform, audioClipPath, audioClipSound } from "./ClipWaveform";
 import { usePopup } from "../actions/popups";
@@ -34,6 +35,9 @@ import { LiveClip, RecordBar } from "./RecordLane";
 import { Splitter } from "../dock/Splitter";
 import { getSetting } from "../settings/settings";
 import { SongMarkers } from "../playlist/SongMarkers";
+import { TempoLane } from "../tempo/TempoLane";
+import { songGrid, songTime, type SongGrid } from "../tempo/songTime";
+import { openDialog } from "../dialogs/dialogStore";
 import { ClipFades } from "../playlist/ClipFades";
 import { MIN_CLIP, clampFades, crossfade, setFade, type EdgeStart, type FadeSide } from "../playlist/fades";
 
@@ -75,6 +79,9 @@ interface PlaylistViewProps {
   plugins?: PluginDescriptor[];
   onAutomationChange?: (clips: AutomationClip[]) => void;
   onMarkersChange: (markers: SongMarker[]) => void;
+  onTimeChangesChange: (changes: TimeChange[]) => void;
+  /** Adds a change of tempo or signature and lets the user set it. */
+  onAddTimeChange: (bar?: number) => void;
   /** The curve being edited (owned by the app so right-click menus elsewhere can open it). */
   editingAutomationId?: number | null;
   onEditAutomation?: (id: number | null) => void;
@@ -112,8 +119,25 @@ const cropSnap = (bars: number, free: boolean) => (free ? Math.round(bars * 256)
 /** Free (Alt) positions keep this resolution, in bars. */
 const FREE_GRID = 1 / 256;
 const freeRound = (bars: number) => Math.round(bars / FREE_GRID) * FREE_GRID;
-/** Bars, shown as "5" or "5.3" for free positions. */
-const fmtBar = (bar: number) => (Number.isInteger(bar) ? `${bar + 1}` : (bar + 1).toFixed(2));
+/** Bar lines, stronger every fourth bar, and shading of every other four: for each signature its own. */
+function gridLines(grid: SongGrid, end: number, barPx: number): React.CSSProperties {
+  const layers = grid.parts
+    .filter((p) => p.at < end)
+    .flatMap((p) => {
+      const px = p.len * barPx;
+      const next = grid.parts[grid.parts.indexOf(p) + 1]?.at ?? end;
+      const lines = (color: string, every: number) => `repeating-linear-gradient(to right, ${color} 0 1px, transparent 1px ${every * px}px)`;
+      const shade = `repeating-linear-gradient(to right, transparent 0 ${4 * px}px, rgba(255, 255, 255, 0.012) ${4 * px}px ${8 * px}px)`;
+      const place = { at: `${p.at * barPx}px 0`, size: `${(Math.min(end, next) - p.at) * barPx}px 100%` };
+      return [lines("rgba(255, 255, 255, 0.09)", 4), lines("rgba(255, 255, 255, 0.04)", 1), shade].map((image) => ({ image, ...place }));
+    });
+  return {
+    backgroundImage: layers.map((l) => l.image).join(", "),
+    backgroundPosition: layers.map((l) => l.at).join(", "),
+    backgroundSize: layers.map((l) => l.size).join(", "),
+    backgroundRepeat: "no-repeat",
+  };
+}
 
 type Tool = "draw" | "paint" | "delete" | "mute" | "slice" | "select";
 
@@ -132,7 +156,7 @@ const ZOOM_MIN = 16;
 const ZOOM_MAX = 128;
 
 type Drag =
-  | { type: "move"; startX: number; startY: number; origin: Map<number, { bar: number; track: number }> }
+  | { type: "move"; startX: number; startY: number; origin: Map<number, { bar: number; track: number; offset: number }> }
   | { type: "resize"; clipId: number; startX: number; startLen: number; audio: boolean; maxLen: number; edge: EdgeStart<PlaylistClip> }
   | { type: "trim"; clipId: number; startX: number; bar: number; len: number; offset: number; minBar: number; edge: EdgeStart<PlaylistClip> }
   | { type: "fade"; clipId: number; side: FadeSide; startX: number; from: number }
@@ -180,6 +204,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   plugins = [],
   onAutomationChange,
   onMarkersChange,
+  onTimeChangesChange,
+  onAddTimeChange,
   editingAutomationId,
   onEditAutomation,
   onCreateAutomation,
@@ -227,11 +253,15 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   // How far a running take reaches, a few bars ahead, so that the grid grows with it.
   const [liveEnd, setLiveEnd] = useState(0);
   const markers = project.markers ?? [];
+  const timeChanges = project.time_changes ?? [];
+  const grid = songGrid(project);
+  const time = songTime(project);
+  const fmtBar = (bar: number) => grid.label(bar);
   const songEnd = Math.max(recording ? liveEnd : 0, ...clips.map((c) => c.bar + c.lengthBars), ...automation.map((c) => c.bar + c.length_bars));
   const lastTrack = Math.max(recorder.armed ?? -1, recording ? recorder.track : -1, ...clips.map((c) => c.track), ...automation.map((c) => c.track));
   const sizeRef = useRef({ bars: 0, tracks: 0 });
   const least = dragRef.current ? sizeRef.current : { bars: 0, tracks: 0 };
-  const totalBars = Math.max(least.bars, playlistBars(Math.max(songEnd, ...markers.map((m) => m.bar + 1))));
+  const totalBars = Math.max(least.bars, playlistBars(Math.max(songEnd, ...markers.map((m) => m.bar + 1), ...timeChanges.map((c) => c.bar + 1))));
   const totalTracks = Math.max(least.tracks, playlistTracks(lastTrack));
   sizeRef.current = { bars: totalBars, tracks: totalTracks };
 
@@ -354,16 +384,13 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     return () => window.removeEventListener("pointerup", up);
   }, []);
 
-  const activePatternBars = Math.max(
-    1,
-    Math.ceil(patternLoopSteps(project.patterns[project.active_pattern]) / 16)
-  );
-  const newClipLen = clipLen === "auto" ? activePatternBars : clipLen;
-
-  const lenFor = (patternIndex: number) =>
-    clipLen === "auto"
-      ? Math.max(1, Math.ceil(patternLoopSteps(project.patterns[patternIndex]) / 16))
-      : clipLen;
+  /** How long a new clip at `bar` is: whole bars of the signature there. */
+  const lenFor = (patternIndex: number, bar: number) => {
+    const one = grid.part(bar).len;
+    if (clipLen !== "auto") return clipLen * one;
+    return Math.max(1, Math.ceil(patternLoopSteps(project.patterns[patternIndex]) / 16 / one - 1e-6)) * one;
+  };
+  const tileAt = (bar: number) => grid.tile(bar, lenFor(project.active_pattern, bar));
 
   // Patterns or sounds dragged from the picker / browser land on the bar and track under the pointer.
   const [dropAt, setDropAt] = useState<{ track: number; bar: number; label: string; widthBars: number } | null>(null);
@@ -383,7 +410,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     const track = Number(el.dataset.track);
     const raw = (x - el.getBoundingClientRect().left) / barPx;
     if (raw < 0) return null;
-    const bar = altRef.current ? freeRound(raw) : Math.floor(raw);
+    const bar = altRef.current ? freeRound(raw) : grid.floor(raw);
     return bar < totalBars ? { track, bar } : null;
   };
   const dropRef = useDropTarget<HTMLDivElement>({
@@ -398,7 +425,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         payload.kind === "pattern"
           ? project.patterns[payload.index]?.name ?? payload.name
           : payload.name.replace(/\.[^.]+$/, "").replace(/_/g, " ");
-      const widthBars = payload.kind === "pattern" ? lenFor(payload.index) : 1;
+      const widthBars = payload.kind === "pattern" ? lenFor(payload.index, cell.bar) : grid.part(cell.bar).len;
       setDropAt((prev) =>
         prev?.track === cell.track && prev?.bar === cell.bar && prev?.label === label
           ? prev
@@ -412,7 +439,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       if (!cell) return;
       if (payload.kind === "pattern") {
         if (placeClip(cell.track, cell.bar, payload.index)) {
-          onSetHint(`Placed ${payload.name} on track ${cell.track + 1}, bar ${cell.bar + 1}`);
+          onSetHint(`Placed ${payload.name} on track ${cell.track + 1}, bar ${fmtBar(cell.bar)}`);
         } else {
           onSetHint("That spot is taken — drop on empty space");
         }
@@ -438,8 +465,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const [renamingMarker, setRenamingMarker] = useState<number | null>(null);
   const addMarker = (at?: number) => {
     const t = telemetryRef.current;
-    const after = markers.length > 0 ? Math.floor(markers[markers.length - 1].bar) + 8 : 0;
-    const bar = at ?? (t.song_mode ? Math.floor(t.playhead_step / 16) : after);
+    const after = markers.length > 0 ? grid.floor(markers[markers.length - 1].bar + 8) : 0;
+    const bar = at ?? (t.song_mode ? grid.floor(t.playhead_step / 16) : after);
     const there = markers.find((m) => m.bar === bar);
     const id = there?.id ?? Math.max(0, ...markers.map((m) => m.id)) + 1;
     if (!there) onMarkersChange([...markers, { id, bar, name: `Part ${markers.length + 1}` }]);
@@ -515,7 +542,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       offsetBars: 0,
       fadeIn: 0,
       fadeOut: 0,
-      lengthBars: Math.max(1, Math.min(lenFor(patternIndex), nextStart - bar)),
+      lengthBars: Math.max(Math.min(1, grid.part(bar).len), Math.min(lenFor(patternIndex, bar), nextStart - bar)),
     };
     clipsRef.current = [...clipsRef.current, clip];
     setClips(clipsRef.current);
@@ -537,7 +564,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   /** Bar under the pointer: whole bars, or free with Alt held. */
   const laneBar = (e: React.PointerEvent, lane: HTMLElement) => {
     const raw = (e.clientX - lane.getBoundingClientRect().left) / barPx;
-    return e.altKey ? freeRound(raw) : Math.floor(raw);
+    return e.altKey ? freeRound(raw) : grid.floor(raw);
   };
 
   // --- Lane (empty space) interactions -------------------------------------
@@ -555,7 +582,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         onSetHint(`Placed ${project.patterns[project.active_pattern]?.name} on track ${track + 1}, bar ${fmtBar(bar)}`);
       }
     } else if (tool === "paint") {
-      placeClip(track, Math.floor(bar / newClipLen) * newClipLen);
+      placeClip(track, tileAt(bar));
       dragRef.current = { type: "paint", track };
     } else if (tool === "delete") {
       dragRef.current = { type: "erase" };
@@ -576,7 +603,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     const drag = dragRef.current;
     if (drag?.type === "paint" && drag.track === track) {
       // Snap painted clips to the clip length so they tile without gaps.
-      placeClip(track, Math.floor(bar / newClipLen) * newClipLen);
+      placeClip(track, tileAt(bar));
     }
   };
 
@@ -605,7 +632,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       // Whole bars from the clip start (16ths for a sound), or exactly here with Alt.
       const pat = project.patterns[clip.patternIndex];
       const audio = !!pat && audioClipPath(pat, project.channels) !== null;
-      const cut = audio ? cropSnap(raw, e.altKey) : e.altKey ? freeRound(raw) : Math.round(raw);
+      const cut = audio ? cropSnap(raw, e.altKey) : e.altKey ? freeRound(raw) : grid.plain ? Math.round(raw) : grid.round(clip.bar + raw) - clip.bar;
       if (cut > 0 && cut < clip.lengthBars) {
         const right: PlaylistClip = {
           ...clip,
@@ -680,9 +707,9 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       moving = selected.has(clip.id) ? new Set(selected) : new Set([clip.id]);
       setSelected(moving);
     }
-    const origin = new Map<number, { bar: number; track: number }>();
+    const origin = new Map<number, { bar: number; track: number; offset: number }>();
     for (const c of clipsRef.current) {
-      if (moving.has(c.id)) origin.set(c.id, { bar: c.bar, track: c.track });
+      if (moving.has(c.id)) origin.set(c.id, { bar: c.bar, track: c.track, offset: c.offsetBars });
     }
     dragRef.current = { type: "move", startX: e.clientX, startY: e.clientY, origin };
   };
@@ -698,6 +725,25 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     if (dragRef.current?.type === "erase") removeClip(clip.id);
   };
 
+  /** A pattern clip's length in whole bars, at least one. */
+  const wholeBars = (bar: number, raw: number) =>
+    grid.plain ? Math.max(1, Math.round(raw)) : Math.max(grid.next(bar), grid.round(bar + Math.max(0, raw))) - bar;
+
+  /** A recording cropped from the left still starts at the same moment of it after a move to another tempo. */
+  const offsetAt = (c: PlaylistClip, from: { bar: number; offset: number }, bar: number) => {
+    const pat = project.patterns[c.patternIndex];
+    if (from.offset <= 0 || time.constant || !pat || audioClipSound(pat, project.channels, project.bpm)?.follows !== false) return from.offset;
+    const skipped = time.secs(from.bar) - time.secs(from.bar - from.offset);
+    return Math.max(0, bar - time.place(time.secs(bar) - skipped));
+  };
+
+  const fadeSeconds = (id: number, side: FadeSide, bars: number) => {
+    const clip = clipsRef.current.find((c) => c.id === id);
+    if (!clip) return 0;
+    const end = clip.bar + clip.lengthBars;
+    return side === "in" ? time.secs(clip.bar + bars) - time.secs(clip.bar) : time.secs(end) - time.secs(end - bars);
+  };
+
   // Move / resize follow the pointer anywhere over the grid.
   const onGridPointerMove = (e: React.PointerEvent) => {
     const drag = dragRef.current;
@@ -711,10 +757,12 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         prev.map((c) => {
           const o = drag.origin.get(c.id);
           if (!o) return c;
-          const bar = free ? freeRound(o.bar + raw) : Math.round(o.bar + raw);
+          const to = Math.max(0, o.bar + raw);
+          const bar = Math.max(0, Math.min(totalBars - c.lengthBars, free ? freeRound(to) : grid.round(to)));
           return {
             ...c,
-            bar: Math.max(0, Math.min(totalBars - c.lengthBars, bar)),
+            bar,
+            offsetBars: offsetAt(c, o, bar),
             track: Math.max(0, Math.min(totalTracks - 1, o.track + dTrack)),
           };
         })
@@ -723,7 +771,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       const raw = drag.startLen + (e.clientX - drag.startX) / barPx;
       const len = drag.audio
         ? Math.min(drag.maxLen, Math.max(1 / 16, cropSnap(raw, free)))
-        : free ? Math.max(1 / 16, freeRound(raw)) : Math.max(1, Math.round(raw));
+        : free ? Math.max(1 / 16, freeRound(raw)) : wholeBars(drag.edge.self.bar, raw);
       setClips((prev) => {
         const next = prev.map((c) => (c.id === drag.clipId ? { ...c, lengthBars: Math.min(totalBars - c.bar, len) } : c));
         return drag.audio ? crossfade(next, drag.edge, "out") : next;
@@ -745,7 +793,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       const grid = free ? 256 : 64;
       const bars = Math.round((drag.from + moved) * grid) / grid;
       setClips((prev) => prev.map((c) => (c.id === drag.clipId ? setFade(c, drag.side, bars) : c)));
-      onSetHint(`Fade ${drag.side}: ${((Math.max(0, bars) * 240) / project.bpm).toFixed(2)} s`);
+      onSetHint(`Fade ${drag.side}: ${fadeSeconds(drag.clipId, drag.side, Math.max(0, bars)).toFixed(2)} s`);
     }
   };
 
@@ -777,11 +825,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   };
 
   const gridW = totalBars * barPx;
-  const ghostBar = hover
-    ? tool === "paint"
-      ? Math.floor(hover.bar / newClipLen) * newClipLen
-      : hover.bar
-    : 0;
+  const ghostBar = hover ? (tool === "paint" ? tileAt(hover.bar) : hover.bar) : 0;
+  const lanes = grid.plain ? undefined : gridLines(grid, totalBars, barPx);
   const showGhost =
     hover !== null && (tool === "draw" || tool === "paint") && !clipAt(hover.track, ghostBar, clips);
 
@@ -849,6 +894,9 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           <span className="tb-sep" />
           <button className="icon-btn sm" onClick={() => addMarker()} title="Name a part of the song: Intro, Verse, Chorus…" aria-label="Add song marker">
             <Flag size={13} />
+          </button>
+          <button className="icon-btn sm" onClick={() => void openDialog("tempo")} title="Tempo and time signature, and where they change" aria-label="Tempo and time signature">
+            <Timer size={13} />
           </button>
 
           {onAutomationChange && (
@@ -987,26 +1035,27 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                 if (!first || e.button !== 0) return;
                 const raw = (e.clientX - first.getBoundingClientRect().left) / barPx;
                 if (raw < 0) return;
-                const bar = e.altKey ? freeRound(raw) : Math.floor(raw);
+                const bar = e.altKey ? freeRound(raw) : grid.floor(raw);
                 onSeek(bar * 16);
                 onSetHint(`Song position: bar ${fmtBar(bar)}`);
               }}
             >
               <div className="pl-corner" />
-              {Array.from({ length: totalBars }, (_, bar) => (
-                <div
-                  key={bar}
-                  className={`ruler-bar-num ${bar % 4 === 0 ? "major" : ""}`}
-                  style={{ width: barPx }}
-                >
-                  {barPx >= 24 || bar % 4 === 0 ? bar + 1 : ""}
+              {grid.bars(totalBars).map(({ at, width, index, major }) => (
+                <div key={at} className={`ruler-bar-num ${major ? "major" : ""}`} style={{ width: width * barPx }}>
+                  {width * barPx >= 24 || major ? index + 1 : ""}
                 </div>
               ))}
             </div>
 
+            {timeChanges.length > 0 && (
+              <TempoLane bpm={project.bpm} changes={timeChanges} grid={grid} barPx={barPx} onChange={onTimeChangesChange} onAdd={onAddTimeChange} />
+            )}
+
             {markers.length > 0 && (
               <SongMarkers
                 markers={markers}
+                grid={grid}
                 barPx={barPx}
                 songBars={songEnd}
                 renaming={renamingMarker}
@@ -1050,7 +1099,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                     <div
                       className="pl-lane"
                       data-track={trIdx}
-                      style={{ width: gridW }}
+                      style={{ width: gridW, ...lanes }}
                       onPointerDown={(e) => onLanePointerDown(e, trIdx)}
                       onPointerMove={(e) => onLanePointerMove(e, trIdx)}
                     >
@@ -1070,7 +1119,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                           className="pl-ghost"
                           style={{
                             left: ghostBar * barPx,
-                            width: Math.min(newClipLen, totalBars - ghostBar) * barPx,
+                            width: Math.min(lenFor(project.active_pattern, ghostBar), totalBars - ghostBar) * barPx,
                           }}
                         />
                       )}
@@ -1108,7 +1157,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                             {pat && clipSound ? (
                               <ClipWaveform
                                 sound={clipSound}
-                                bpm={project.bpm}
+                                time={time}
+                                bar={clip.bar}
                                 loopBars={patternLoopSteps(pat) / 16}
                                 offsetBars={clip.offsetBars}
                                 barPx={barPx}
@@ -1133,7 +1183,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                         );
                       })}
                       {recording && recorder.track === trIdx && (
-                        <LiveClip recorder={recorder} telemetryRef={telemetryRef} barPx={barPx} view={laneView} />
+                        <LiveClip recorder={recorder} telemetryRef={telemetryRef} barPx={barPx} grid={grid} view={laneView} />
                       )}
                       {automation
                         .filter((c) => c.track === trIdx)
@@ -1145,6 +1195,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                             parts={autoParts(c)}
                             barPx={barPx}
                             totalBars={totalBars}
+                            grid={grid}
                             selected={editingAuto === c.id}
                             onSelect={() => setEditingAuto(c.id)}
                             onChange={changeAuto}
@@ -1167,7 +1218,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       <RecordBar
         recorder={recorder}
         telemetryRef={telemetryRef}
-        bpm={project.bpm}
+        time={time}
         onListen={(step) => {
           onSeek(step);
           if (!telemetryRef.current.is_playing || !telemetryRef.current.song_mode) onTogglePlaySong?.();

@@ -1,4 +1,5 @@
 /** Automation clips: what can be automated, labels, ranges, and the curve maths shared by the UI and the demo engine. */
+import { songGrid } from "./tempo/songTime";
 import { trackName } from "./routing";
 import type { AutomationClip, AutomationPoint, AutomationTarget, Channel, PluginDescriptor, Project } from "./types";
 import { MIXER_INSERTS } from "./types";
@@ -253,7 +254,7 @@ export function placeAutomationClip(
     project.arrangement.some((c) => c.track === track && c.bar < bar + lengthBars && bar < c.bar + c.length_bars) ||
     (project.automation ?? []).some((c) => c.track === track && c.bar < bar + lengthBars && bar < c.bar + c.length_bars);
   const { bars, tracks } = playlistSize(project);
-  const first = Math.max(0, Math.min(bars - lengthBars, Math.floor(fromBar)));
+  const first = Math.max(0, Math.min(bars - lengthBars, songGrid(project).floor(fromBar)));
   const starts = [first, ...Array.from({ length: Math.floor(bars / lengthBars) }, (_, i) => i * lengthBars)];
   for (const bar of starts) {
     for (let track = 0; track < tracks; track++) {

@@ -1,3 +1,4 @@
+import { songTime } from "./tempo/songTime";
 import { allTracks, canConnect, effectsOf, freeTrack, isFed } from "./routing";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -22,7 +23,7 @@ import type {
   MixerInsert,
   PianoNote,
   Pattern,
-  PluginDescriptor, MidiControl, SongMarker,
+  PluginDescriptor, MidiControl, SongMarker, TimeChange,
   Project,
   RecordRequest,
   Recorded,
@@ -1651,7 +1652,8 @@ export const dawBridge = {
       }
 
       if (mockPlaying && numSteps > 0) {
-        const stepsPerSec = (mockProject.bpm / 60) * 4;
+        const bpm = mockSongMode ? songTime(mockProject).bpmAt(mockPlayhead / 16) : mockProject.bpm;
+        const stepsPerSec = (bpm / 60) * 4;
         mockPlayhead = (mockPlayhead + dt * stepsPerSec) % numSteps;
         const curStep = Math.floor(mockPlayhead);
         if (curStep !== mockLastStep) {
@@ -1671,7 +1673,7 @@ export const dawBridge = {
           } else if (activePat) {
             plays.push({ pat: activePat, local: curStep });
           }
-          const stepSec = 60 / mockProject.bpm / 4;
+          const stepSec = 60 / bpm / 4;
           const anySolo = mockProject.channels.some((c) => c.solo);
           for (const { pat, local } of plays) {
             for (const ch of mockProject.channels) {
@@ -1857,10 +1859,12 @@ export const dawBridge = {
     mockLastStep = -1;
   },
 
-  async setBpm(bpm: number): Promise<number> {
-    if (isTauri) return invoke<number>("set_bpm", { bpm });
-    mockProject.bpm = Math.min(260, Math.max(40, bpm));
-    return mockProject.bpm;
+  /** The song's first tempo and its changes. Resolves to the project if frozen instruments had to wake up for it. */
+  async setTempo(bpm: number, changes: TimeChange[]): Promise<Project | null> {
+    if (isTauri) return invoke<Project | null>("set_tempo", { bpm, changes });
+    mockProject.bpm = bpm;
+    mockProject.time_changes = changes;
+    return null;
   },
 
   async setProjectName(name: string): Promise<string> {

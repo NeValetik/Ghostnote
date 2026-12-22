@@ -51,7 +51,7 @@ says what is missing), `[ ]` is not started.
 - [x] MIDI learn and pitch bend
 - [ ] Recording the pitch wheel and other controllers as automation
 - [x] Recording MIDI into a pattern
-- [ ] Tempo and time-signature changes inside a song
+- [x] Tempo and time-signature changes inside a song
 - [x] Song markers
 - [ ] Comparing two versions by ear, with a list of what differs
 - [ ] Assistant in the app. `listActions` / `runAction` in `ui/src/actions/actions.ts` already give it every
