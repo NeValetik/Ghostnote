@@ -40,18 +40,44 @@ export const MidiInputMenu: React.FC<Props> = ({ selectedChannelId, onSetHint })
     void dawBridge.setMidiTarget(selectedChannelId);
   }, [selectedChannelId]);
 
-  // Reconnect to the keyboard used last time, if it is plugged in.
+  // Connect to the keyboard used last time: at the start, and whenever it is plugged in again.
+  const latest = useRef({ connected, onSetHint });
+  latest.current = { connected, onSetHint };
+  const busy = useRef(false);
   useEffect(() => {
-    const name = savedInput();
-    if (!name) return;
     let alive = true;
-    void dawBridge
-      .listMidiInputs()
-      .then((list) => (list.includes(name) ? dawBridge.connectMidiInput(name) : null))
-      .then((c) => alive && c && setConnected(c))
-      .catch(() => {});
+    let started = false;
+    const look = async () => {
+      const name = savedInput();
+      if (!name || busy.current) return;
+      busy.current = true;
+      try {
+        const there = (await dawBridge.listMidiInputs()).includes(name);
+        const now = latest.current.connected;
+        if (there && now !== name) {
+          const c = await dawBridge.connectMidiInput(name);
+          if (alive && c) {
+            setConnected(c);
+            if (started) latest.current.onSetHint(`${c} is connected again`);
+          }
+        } else if (!there && now === name) {
+          await dawBridge.connectMidiInput(null);
+          if (alive) {
+            setConnected(null);
+            latest.current.onSetHint(`${name} was unplugged. It connects again by itself when it is back`);
+          }
+        }
+      } catch {
+        // Another program may hold it; the next look tries again.
+      }
+      started = true;
+      busy.current = false;
+    };
+    void look();
+    const id = window.setInterval(() => void look(), 3000);
     return () => {
       alive = false;
+      window.clearInterval(id);
     };
   }, []);
 
@@ -95,6 +121,7 @@ export const MidiInputMenu: React.FC<Props> = ({ selectedChannelId, onSetHint })
   }, [open, onSetHint]);
 
   const pick = async (name: string | null) => {
+    busy.current = true;
     try {
       const c = await dawBridge.connectMidiInput(name);
       setConnected(c);
@@ -104,6 +131,7 @@ export const MidiInputMenu: React.FC<Props> = ({ selectedChannelId, onSetHint })
     } catch (err) {
       onSetHint(String(err));
     }
+    busy.current = false;
   };
 
   return (

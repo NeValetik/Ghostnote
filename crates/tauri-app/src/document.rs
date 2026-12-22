@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use engine::{EngineCommand, Project};
 use ghostnote_project::document::{self, Document};
-use ghostnote_project as gp;
+use ghostnote_project::{self as gp, SavedState};
 use serde::Serialize;
 use tauri::State;
 
@@ -19,7 +19,7 @@ fn err(e: impl Display) -> String {
 const NO_FILE: &str = "This project is not saved as a .gnote file yet.";
 
 /// Replaces the open project and tells the audio engine about it.
-pub(crate) fn install_project(state: &AppState, daw: &mut DawState, project: Project) {
+pub(crate) fn install_project(state: &AppState, daw: &mut DawState, project: Project, states: Vec<SavedState>) {
     daw.project = project;
     // Another version of the project can have different audio under the same sample path.
     daw.sample_cache.clear();
@@ -29,7 +29,7 @@ pub(crate) fn install_project(state: &AppState, daw: &mut DawState, project: Pro
     daw.engine.send(EngineCommand::SetSwing(daw.project.swing));
     daw.engine.send(EngineCommand::SetMasterVolume(daw.project.master_volume));
     daw.engine.send(EngineCommand::SetMetronome(daw.project.metronome));
-    daw.sync_all_channels_to_engine();
+    daw.sync_all_with(states);
     update_channel_ids(state, &daw.project);
     daw.mark_clean();
 }
@@ -138,8 +138,9 @@ fn pick_destination(title: &str, name: &str) -> Option<PathBuf> {
 /// Makes `doc` and `project` the open project.
 fn adopt(state: &AppState, daw: &mut DawState, doc: Document, project: Project, warnings: Vec<String>) -> OpenedProjectDto {
     let file = doc.path().to_string_lossy().into_owned();
+    let states = doc.states();
     daw.document = Some(doc);
-    install_project(state, daw, project.clone());
+    install_project(state, daw, project.clone(), states);
     OpenedProjectDto { project, file, warnings }
 }
 
@@ -162,13 +163,15 @@ pub fn project_save_as_dialog(state: State<AppState>) -> Result<Option<OpenedPro
     let Some(path) = pick_destination("Save Ghostnote project", &name) else { return Ok(None) };
     let mut daw = state.daw.lock().map_err(err)?;
     let mut project = daw.project.clone();
+    let states = daw.plugin_states();
     let (doc, report) = match &daw.document {
         Some(current) => {
             let doc = current.copy_to(&path).map_err(err)?;
+            doc.set_states(&states).map_err(err)?;
             let report = doc.save(&mut project).map_err(err)?;
             (doc, report)
         }
-        None => Document::create(&path, &mut project, "First version").map_err(err)?,
+        None => Document::create_with(&path, &mut project, &states, "First version").map_err(err)?,
     };
     // Sample paths now point into the new document's working copy.
     Ok(Some(adopt(&state, &mut daw, doc, project, report.warnings)))
@@ -249,8 +252,13 @@ pub fn request_open(app: &tauri::AppHandle, path: PathBuf) {
 #[tauri::command]
 pub fn project_save(state: State<AppState>) -> Result<Option<String>, String> {
     let mut daw = state.daw.lock().map_err(err)?;
+    if daw.document.is_none() {
+        return Ok(None);
+    }
+    let states = daw.plugin_states();
     let DawState { document, project, .. } = &mut *daw;
     let Some(doc) = document else { return Ok(None) };
+    doc.set_states(&states).map_err(err)?;
     doc.save(project).map_err(err)?;
     let file = doc.path().to_string_lossy().into_owned();
     daw.mark_clean();
@@ -275,14 +283,17 @@ pub fn vcs_state(state: State<AppState>, sync: bool) -> Result<VcsStateDto, Stri
 /// If `op` returns a project, that becomes the open one.
 fn with_document(state: &AppState, op: impl FnOnce(&Document) -> gp::Result<Option<Project>>) -> Result<VcsActionResult, String> {
     let mut daw = state.daw.lock().map_err(err)?;
+    let states = daw.plugin_states();
     let project = {
         let DawState { document, project, .. } = &mut *daw;
         let doc = document.as_ref().ok_or(NO_FILE)?;
+        doc.set_states(&states).map_err(err)?;
         doc.sync(project).map_err(err)?;
         op(doc).map_err(err)?
     };
     if let Some(project) = &project {
-        install_project(state, &mut daw, project.clone());
+        let states = daw.document.as_ref().map(Document::states).unwrap_or_default();
+        install_project(state, &mut daw, project.clone(), states);
     }
     Ok(VcsActionResult { state: state_dto(daw.document.as_ref())?, project })
 }
@@ -350,8 +361,10 @@ pub fn vcs_save_version(state: State<AppState>, message: String, dir: Option<Str
         return Err(format!("{} is not a folder", dir.display()));
     }
     let mut daw = state.daw.lock().map_err(err)?;
+    let states = daw.plugin_states();
     let DawState { document, project, .. } = &mut *daw;
     let doc = document.as_ref().ok_or(NO_FILE)?;
+    doc.set_states(&states).map_err(err)?;
     doc.sync(project).map_err(err)?;
     let created = doc.save_version(&message).map_err(err)?.is_some();
     let copy = match &dir {
@@ -506,7 +519,7 @@ fn install_plugins_blocking(app: &AppHandle, ids: &[String], from_project: bool)
 #[tauri::command]
 pub fn project_resync_plugins(state: State<AppState>) -> Result<(), String> {
     let mut daw = state.daw.lock().map_err(err)?;
-    daw.sync_all_channels_to_engine();
+    daw.reload_plugins();
     Ok(())
 }
 

@@ -90,6 +90,25 @@ export function closeDialog(id: string) {
   if (open.some((d) => d.id === id)) set(open.filter((d) => d.id !== id));
 }
 
+/** Closes a dialog that broke, and says so. */
+export function dialogFailed(id: string) {
+  closeDialog(id);
+  onProblem(`The "${defs.get(id)?.title ?? id}" window stopped working. The log in Help > Diagnostics says why`);
+}
+
+/** Waits until a dialog is closed. */
+export function dialogClosed(id: string): Promise<void> {
+  return new Promise((done) => {
+    const look = () => {
+      if (isDialogOpen(id)) return;
+      listeners.delete(look);
+      done();
+    };
+    listeners.add(look);
+    look();
+  });
+}
+
 export function useOpenDialogs(): OpenDialog[] {
   return useSyncExternalStore(
     (l) => {

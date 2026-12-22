@@ -117,6 +117,26 @@ impl Default for Keys {
     }
 }
 
+/// The keys of the connected keyboard. When it is unplugged with keys held down, their notes end.
+struct Held {
+    keys: Keys,
+    app: tauri::AppHandle,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let sounding: Vec<Played> = (0..128u8).filter_map(|n| self.keys.release(n)).collect();
+        if sounding.is_empty() {
+            return;
+        }
+        if let Ok(daw) = self.app.state::<crate::AppState>().daw.lock() {
+            for Played { channel_id, note, .. } in sounding {
+                daw.engine.send(EngineCommand::PreviewNoteOff { channel_id, note });
+            }
+        }
+    }
+}
+
 impl Keys {
     /// The channel that has to go back to its pitch, because the wheel now bends another one.
     fn bend(&mut self, value: f32, channel_id: u32) -> Option<u32> {
@@ -176,12 +196,13 @@ pub fn connect(app: &tauri::AppHandle, state: &MidiState, name: Option<String>) 
         .find(|p| midi.port_name(p).is_ok_and(|n| n == name))
         .ok_or_else(|| format!("MIDI input \"{name}\" is not connected"))?;
     let handle = app.clone();
-    let mut keys = Keys::default();
+    let mut held = Held { keys: Keys::default(), app: app.clone() };
     let connection = midi
         .connect(
             &port,
             "ghostnote-in",
             move |_stamp, bytes, _| {
+                let keys = &mut held.keys;
                 let Some(msg) = parse(bytes) else { return };
                 let app_state = handle.state::<crate::AppState>();
                 // Before waiting for anything: this is when the key was pressed.

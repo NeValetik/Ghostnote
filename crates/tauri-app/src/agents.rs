@@ -365,6 +365,7 @@ pub fn run_if_asked() -> bool {
     if args.first().map(String::as_str) != Some("mcp") {
         return false;
     }
+    let _ = env_logger::try_init();
     let plugins = args.iter().position(|a| a == "--plugins").and_then(|i| args.get(i + 1)).map_or_else(super::resolve_plugins_dir, PathBuf::from);
     if let Err(e) = ghostnote_cli::output::claim().and_then(|()| ghostnote_cli::mcp::serve(std::io::stdin().lock(), ghostnote_cli::output::writer(), &plugins)) {
         eprintln!("ghostnote mcp: {e}");

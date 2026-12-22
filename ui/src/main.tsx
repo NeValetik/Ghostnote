@@ -8,6 +8,8 @@ import "./shell.css";
 
 import { isTauri } from "./bridge";
 import { isMac } from "./components/WindowControls";
+import { ErrorBoundary } from "./diagnostics/ErrorBoundary";
+import { logUnhandledErrors } from "./diagnostics/diagnosticsApi";
 
 /** Desktop app only: no browser context menu, zoom or reload shortcuts. Text fields keep theirs. */
 function nativeGuards() {
@@ -29,11 +31,14 @@ function nativeGuards() {
   });
 }
 if (isTauri) nativeGuards();
+logUnhandledErrors();
 // The Mac title bar needs room for the system's window buttons.
 if (isTauri && isMac) document.documentElement.dataset.platform = "mac";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    <ErrorBoundary name="Ghostnote's window" whole>
+      <App />
+    </ErrorBoundary>
   </React.StrictMode>
 );

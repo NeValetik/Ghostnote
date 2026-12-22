@@ -541,6 +541,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             </button>
             <button onClick={run(() => void openDialog("guides"))}>Guides</button>
             <button onClick={run(() => void openDialog("agents"))}>Agents…</button>
+            <button onClick={run(() => void openDialog("diagnostics"))}>Diagnostics…</button>
             <button onClick={run(() => void openDialog("shortcuts"))}>
               <span>Keyboard shortcuts…</span>
               <Keys of="app.shortcuts" />

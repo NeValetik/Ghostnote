@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
-import { closeDialog, dialogDef, registerDialogs, useOpenDialogs, type DialogDef, type OpenDialog } from "./dialogStore";
+import { ErrorBoundary } from "../diagnostics/ErrorBoundary";
+import { closeDialog, dialogDef, dialogFailed, registerDialogs, useOpenDialogs, type DialogDef, type OpenDialog } from "./dialogStore";
 
 /** Scrolls to the field, marks it for a moment and puts the cursor in it. */
 function revealField(root: HTMLElement, field: string): boolean {
@@ -44,7 +45,13 @@ export const DialogHost: React.FC<{ dialogs: DialogDef[] }> = ({ dialogs }) => {
     <>
       {useOpenDialogs().map((d) => {
         const def = dialogDef(d.id);
-        return def && <Mounted key={d.key} dialog={d} def={def} />;
+        return (
+          def && (
+            <ErrorBoundary key={d.key} name={def.title} onFail={() => dialogFailed(d.id)}>
+              <Mounted dialog={d} def={def} />
+            </ErrorBoundary>
+          )
+        );
       })}
     </>
   );

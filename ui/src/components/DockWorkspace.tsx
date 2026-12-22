@@ -9,6 +9,7 @@ import {
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import { enableDockDrag } from "../dock/dockDrag";
+import { ErrorBoundary } from "../diagnostics/ErrorBoundary";
 import { getSetting, useSetting } from "../settings/settings";
 import { AudioWaveform, FolderOpen, Gauge, GitBranch, Grid3x3, History, ListMusic, Maximize2, Minimize2, Pin, PictureInPicture2, SlidersHorizontal, SlidersVertical, X, type LucideIcon } from "lucide-react";
 
@@ -49,7 +50,12 @@ export const DockPanelsContext = createContext<Partial<Record<DockPanelId, React
 
 const PanelBody: React.FC<IDockviewPanelProps> = ({ api }) => {
   const nodes = useContext(DockPanelsContext);
-  return <div className="dock-panel-body">{nodes[api.id as DockPanelId]}</div>;
+  const id = api.id as DockPanelId;
+  return (
+    <div className="dock-panel-body">
+      <ErrorBoundary name={PANEL_TITLES[id] ?? "This panel"}>{nodes[id]}</ErrorBoundary>
+    </div>
+  );
 };
 
 const PANEL_ICONS: Record<DockPanelId, LucideIcon> = {

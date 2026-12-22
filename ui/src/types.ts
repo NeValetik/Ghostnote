@@ -334,6 +334,10 @@ export interface Telemetry {
   latency_ms?: number;
   /** Why the recording can't go on, if it can't. */
   record_problem?: string | null;
+  /** How busy the audio thread is; at 1 the sound breaks up. */
+  load?: number;
+  /** Blocks of sound that came too late since the start. */
+  late_blocks?: number;
 }
 
 /** A microphone or other input. */

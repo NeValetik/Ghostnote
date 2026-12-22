@@ -26,9 +26,10 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, Transactio
 use sha2::{Digest, Sha256};
 
 use crate::error::{ProjectError, Result, io_at};
-use crate::files::{ARRANGEMENT, CHANNELS_DIR, LOCKFILE, MANIFEST, MIXER, PATTERNS_DIR, SAMPLES_DIR};
+use crate::files::{ARRANGEMENT, CHANNELS_DIR, LOCKFILE, MANIFEST, MIXER, PATTERNS_DIR, SAMPLES_DIR, STATE_DIR};
 use crate::folder::{self, LoadReport, SaveReport};
 use crate::resolve::safe_archive_path;
+use crate::states::{self, SavedState};
 
 /// File extension of a project, without the dot.
 pub const EXTENSION: &str = "gnote";
@@ -143,8 +144,14 @@ impl Document {
     /// Writes `project` as a new `.gnote` file at `path`, with one checkpoint holding all of it.
     /// An existing file at `path` is replaced, and only once the new one is complete.
     pub fn create(path: &Path, project: &mut Project, message: &str) -> Result<(Document, SaveReport)> {
+        Self::create_with(path, project, &[], message)
+    }
+
+    /// The same, with the plugins' own settings.
+    pub fn create_with(path: &Path, project: &mut Project, states: &[SavedState], message: &str) -> Result<(Document, SaveReport)> {
         let work = work_dir()?;
         let report = folder::save(project, work.path())?;
+        states::write(work.path(), states)?;
         let parent = match path.parent() {
             Some(p) if !p.as_os_str().is_empty() => p,
             _ => Path::new("."),
@@ -254,6 +261,17 @@ impl Document {
     /// what Source Control calls to see what has changed.
     pub fn sync(&self, project: &mut Project) -> Result<SaveReport> {
         folder::save(project, self.work.path())
+    }
+
+    /// Puts the plugins' own settings into the working copy, in place of the ones there. Like
+    /// [`Document::sync`], this doesn't touch the file.
+    pub fn set_states(&self, states: &[SavedState]) -> Result<()> {
+        states::write(self.work.path(), states)
+    }
+
+    /// The plugins' own settings in the working copy.
+    pub fn states(&self) -> Vec<SavedState> {
+        states::read(self.work.path())
     }
 
     /// Saves `project` into the `.gnote` file.
@@ -582,7 +600,7 @@ fn read_working_files(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
         }
     }
     let mut used_samples = BTreeSet::new();
-    for sub in [CHANNELS_DIR, PATTERNS_DIR] {
+    for sub in [CHANNELS_DIR, PATTERNS_DIR, STATE_DIR] {
         let folder = dir.join(sub);
         let Ok(entries) = fs::read_dir(&folder) else { continue };
         for entry in entries {
@@ -684,7 +702,7 @@ fn materialize(conn: &Connection, dir: &Path, tree: &Tree) -> Result<()> {
     if let Some(bad) = tree.keys().find(|p| !safe_archive_path(p)) {
         return Err(invalid(format!("the project file contains an unsafe path: {bad:?}")));
     }
-    for sub in [CHANNELS_DIR, PATTERNS_DIR] {
+    for sub in [CHANNELS_DIR, PATTERNS_DIR, STATE_DIR] {
         let folder = dir.join(sub);
         if folder.is_dir() {
             fs::remove_dir_all(&folder).map_err(io_at(&folder))?;

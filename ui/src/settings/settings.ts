@@ -246,6 +246,15 @@ export const SETTINGS = {
 /** Rows of the Settings window that open another window instead of holding a value. */
 export const SETTING_LINKS = [
   {
+    id: "diagnostics.open",
+    section: "Diagnostics",
+    label: "Diagnostics",
+    description: "Load of each plugin, plugins that failed or are blocked, safe mode, and a report for a bug.",
+    keywords: "debug crash log performance диагностика отладка сбой журнал производительность",
+    button: "Open diagnostics",
+    dialog: "diagnostics",
+  },
+  {
     id: "agents.open",
     section: "Agents",
     label: "Agents",

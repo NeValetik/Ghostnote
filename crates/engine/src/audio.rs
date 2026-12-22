@@ -4,6 +4,7 @@ use std::f32::consts::TAU;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use dspf_api::{DspfEvent, DspfEventKind, DspfHostInfo};
@@ -64,6 +65,14 @@ pub struct AudioTelemetry {
     latency: AtomicU32,
     /// Live values of every effect, `bus * FX_SLOTS + slot`.
     fx_meters: Vec<[AtomicU32; 4]>,
+    /// Share of the time there is for a block that rendering it takes, as `f32` bits.
+    load_bits: AtomicU32,
+    /// Blocks that took longer than there was time for: each can be heard as a click.
+    late_blocks: AtomicU32,
+    /// The length of the blocks the sound card asks for, in samples.
+    block_frames: AtomicU32,
+    /// Blocks rendered so far.
+    blocks: AtomicU32,
 }
 
 /// What the transport is doing for a recording.
@@ -101,7 +110,51 @@ impl AudioTelemetry {
             record_start_bits: AtomicU32::new(0),
             latency: AtomicU32::new(0),
             fx_meters: (0..(MIXER_INSERTS + 1) * FX_SLOTS).map(|_| Default::default()).collect(),
+            load_bits: AtomicU32::new(0),
+            late_blocks: AtomicU32::new(0),
+            block_frames: AtomicU32::new(0),
+            blocks: AtomicU32::new(0),
         }
+    }
+
+    /// Notes how long a block took to render.
+    fn block_done(&self, frames: usize, took: f32) {
+        let time = frames as f32 / self.sample_rate().max(1) as f32;
+        if time <= 0.0 {
+            return;
+        }
+        let (now, before) = (took / time, self.load());
+        // Up at once, down slowly, so a spike can be read.
+        let shown = if now > before { now } else { before + (now - before) * 0.05 };
+        self.load_bits.store(shown.to_bits(), Ordering::Relaxed);
+        if now > 1.0 {
+            self.late_blocks.fetch_add(1, Ordering::Relaxed);
+        }
+        self.block_frames.store(frames as u32, Ordering::Relaxed);
+        self.blocks.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How busy the audio thread is; at 1 the sound starts to break up.
+    pub fn load(&self) -> f32 {
+        f32::from_bits(self.load_bits.load(Ordering::Relaxed))
+    }
+
+    /// How many blocks came too late since the start, or since [`reset_late_blocks`](Self::reset_late_blocks).
+    pub fn late_blocks(&self) -> u32 {
+        self.late_blocks.load(Ordering::Relaxed)
+    }
+
+    pub fn reset_late_blocks(&self) {
+        self.late_blocks.store(0, Ordering::Relaxed);
+    }
+
+    pub fn block_frames(&self) -> u32 {
+        self.block_frames.load(Ordering::Relaxed)
+    }
+
+    /// Counts up while sound is being made.
+    pub fn blocks(&self) -> u32 {
+        self.blocks.load(Ordering::Relaxed)
     }
 
     /// Loudest recent sample of the open input; 1 and above is too loud for the device.
@@ -1603,6 +1656,8 @@ pub struct AudioEngine {
     recording: Option<ActiveTake>,
     /// Routings the audio thread may still be using.
     routings: Vec<Arc<Routing>>,
+    /// The audio thread stopped taking commands.
+    stalled: bool,
 }
 
 /// A take in progress.
@@ -1739,6 +1794,7 @@ impl AudioEngine {
             input: None,
             recording: None,
             routings: Vec::new(),
+            stalled: false,
         }
     }
 
@@ -1972,9 +2028,42 @@ impl AudioEngine {
             self.routings.retain(|r| Arc::strong_count(r) > 1);
             self.routings.push(Arc::clone(routing));
         }
-        if self.producer.push(cmd).is_err() {
-            log::warn!("Audio command ring buffer full; dropped command");
+        // Without an output nothing takes the commands out, and a full queue would lose channels.
+        if self.stream.is_none() {
+            if self.producer.is_full() {
+                self.apply_commands();
+            }
+            if self.producer.push(cmd).is_err() {
+                log::error!("A command to the audio engine was lost: nothing takes them");
+            }
+            return;
         }
+        // A big project sends more at once than fits. This isn't the audio thread, so it can wait.
+        let give_up = Instant::now() + if self.stalled { Duration::ZERO } else { Duration::from_secs(1) };
+        loop {
+            match self.producer.push(cmd) {
+                Ok(()) => {
+                    self.stalled = false;
+                    return;
+                }
+                Err(rtrb::PushError::Full(back)) if Instant::now() < give_up => {
+                    cmd = back;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(_) => {
+                    if !std::mem::replace(&mut self.stalled, true) {
+                        log::error!("The audio engine doesn't answer; commands to it are lost");
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Does what the audio thread does with waiting commands, while there is no output.
+    fn apply_commands(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|broken| broken.into_inner());
+        state.drain_commands();
     }
 
     pub fn telemetry(&self) -> &AudioTelemetry {
@@ -2012,9 +2101,16 @@ fn build_output_stream(
         let at = info.timestamp();
         let ahead = at.playback.duration_since(&at.callback).unwrap_or_default().as_secs_f64();
         let heard_at = clock() + ahead.min(1.0) + OUTPUT_QUEUE;
-        let mut st = state.try_lock().ok()?;
-        st.render(frames, heard_at);
-        Some(st)
+        let mut st = match state.try_lock() {
+            Ok(st) => st,
+            Err(std::sync::TryLockError::Poisoned(broken)) => broken.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        let started = Instant::now();
+        // A panic would end the audio thread, and with it all sound until a restart.
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.render(frames, heard_at)));
+        st.telemetry.block_done(frames, started.elapsed().as_secs_f32());
+        done.is_ok().then_some(st)
     }
 
     let stream = match supported.sample_format() {
@@ -2222,6 +2318,38 @@ mod resume_tests {
             ch.events.clear();
         }
         st.render(256, 0.0);
+    }
+
+    #[test]
+    fn no_command_is_lost_without_a_sound_card() {
+        let mut engine = AudioEngine::start_silent(Pattern::new("test".to_string(), 16, &[]), 120.0, 1.0, 48_000);
+        // More than the queue holds.
+        for channel_id in 1..=1_500 {
+            engine.send(EngineCommand::AddChannel(AudioChannelInit {
+                channel_id,
+                plugin: Box::new(Probe(Arc::default())),
+                volume: 1.0,
+                pan: 0.0,
+                muted: false,
+                solo: false,
+                mixer_track: None,
+            }));
+        }
+        engine.apply_commands();
+        assert_eq!(engine.state.lock().unwrap().channels.len(), 1_500);
+    }
+
+    #[test]
+    fn late_blocks_are_counted() {
+        let t = AudioTelemetry::new(48_000);
+        t.block_done(480, 0.005);
+        assert!((t.load() - 0.5).abs() < 0.01);
+        assert_eq!((t.late_blocks(), t.block_frames(), t.blocks()), (0, 480, 1));
+        t.block_done(480, 0.02);
+        assert!(t.load() > 1.9);
+        assert_eq!(t.late_blocks(), 1);
+        t.reset_late_blocks();
+        assert_eq!(t.late_blocks(), 0);
     }
 
     #[test]

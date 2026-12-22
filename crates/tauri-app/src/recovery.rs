@@ -2,6 +2,7 @@
 //! folder as a `.gnote` file of its own; the user's file is never touched. Copies left behind by a
 //! crash, or by quitting without saving, are offered at the next start.
 
+use std::collections::HashMap;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -10,10 +11,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use engine::Project;
 use ghostnote_project::document::Document;
+use ghostnote_project::{SavedState, StateOwner};
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 
-use super::{AppState, DawState, document::install_project};
+use super::{AppState, DawState, document::install_project, freeze::on_main};
 
 /// Copies from earlier sessions that are kept; older ones are deleted.
 const KEEP: usize = 5;
@@ -66,13 +68,13 @@ impl Store {
         self.list().into_iter().find(|e| e.id == id).ok_or_else(|| "That copy no longer exists".into())
     }
 
-    fn write(&self, id: &str, mut project: Project, file: Option<String>) -> Result<RecoveryEntry, String> {
+    fn write(&self, id: &str, mut project: Project, states: &[SavedState], file: Option<String>) -> Result<RecoveryEntry, String> {
         let _one = WRITING.lock().map_err(err)?;
         fs::create_dir_all(&self.dir).map_err(err)?;
         let entry = RecoveryEntry { id: id.into(), name: project.name.clone(), saved_at: now_ms(), file };
         let (copy, about) = self.paths(id);
         // Written beside and renamed into place, so a crash can't leave half a copy.
-        Document::create(&copy, &mut project, "Autosave").map_err(err)?;
+        Document::create_with(&copy, &mut project, states, "Autosave").map_err(err)?;
         let part = about.with_extension("part");
         fs::write(&part, serde_json::to_vec(&entry).map_err(err)?).map_err(err)?;
         fs::rename(&part, &about).map_err(err)?;
@@ -122,11 +124,48 @@ pub struct Recovery {
     copied: Option<u64>,
     /// A recovered project's samples live in this document's private folder.
     source: Option<Document>,
+    /// VSTs whose window was opened since the project was last saved, and a hash of what they were
+    /// set to by then: what is done in there shows nowhere in the project. `None` for ones that
+    /// describe themselves differently every time, so nothing can be told from it.
+    windows: HashMap<StateOwner, Option<u64>>,
+}
+
+/// Unsaved edits, ready to be copied.
+struct Pending {
+    store: Store,
+    id: String,
+    project: Project,
+    states: Vec<SavedState>,
+    file: Option<String>,
+    mark: u64,
+}
+
+impl Pending {
+    fn write(self) -> Result<RecoveryEntry, String> {
+        self.store.write(&self.id, self.project, &self.states, self.file)
+    }
+}
+
+fn hash(value: impl Hash) -> u64 {
+    let mut h = DefaultHasher::new();
+    value.hash(&mut h);
+    h.finish()
 }
 
 impl Recovery {
     pub fn new(project: &Project) -> Self {
-        Self { store: None, session: now_ms().to_string(), clean: fingerprint(project), copied: None, source: None }
+        Self { store: None, session: now_ms().to_string(), clean: fingerprint(project), copied: None, source: None, windows: HashMap::new() }
+    }
+
+    /// Whether the plugin's window was opened since the project was last saved.
+    pub fn touched(&self, owner: StateOwner) -> bool {
+        self.windows.contains_key(&owner)
+    }
+
+    /// Two plugins change places.
+    pub fn swap_windows(&mut self, a: StateOwner, b: StateOwner) {
+        let (x, y) = (self.windows.remove(&a), self.windows.remove(&b));
+        self.windows.extend(x.map(|x| (b, x)).into_iter().chain(y.map(|y| (a, y))));
     }
 
     /// Called once the app knows its data folder.
@@ -142,29 +181,72 @@ impl DawState {
     pub fn mark_clean(&mut self) {
         self.recovery.clean = fingerprint(&self.project);
         self.recovery.copied = None;
+        let mut windows = std::mem::take(&mut self.recovery.windows);
+        windows.retain(|owner, before| {
+            let open = match *owner {
+                StateOwner::Channel(id) => self.editor_windows.get(&id).is_some_and(|w| w.is_open()),
+                StateOwner::Effect(bus, slot) => self.fx_editor_windows.get(&(bus, slot)).is_some_and(|w| w.is_open()),
+            };
+            if before.is_some() {
+                *before = self.state_hash(*owner);
+            }
+            open
+        });
+        self.recovery.windows = windows;
         if let Some(store) = &self.recovery.store {
             store.remove(&self.recovery.session);
         }
     }
 
-    /// What to write, if there are edits no copy has yet.
-    fn pending_copy(&self) -> Option<(Store, String, Project, Option<String>, u64)> {
-        let r = &self.recovery;
-        let mark = fingerprint(&self.project);
-        if mark == r.clean || Some(mark) == r.copied {
+    fn state_hash(&self, owner: StateOwner) -> Option<u64> {
+        self.live_state(owner).map(|s| hash(s.to_bytes()))
+    }
+
+    /// Call it as a plugin's window opens.
+    pub(crate) fn window_opened(&mut self, owner: StateOwner) {
+        if !self.recovery.windows.contains_key(&owner) {
+            let before = self.state_hash(owner);
+            let steady = before == self.state_hash(owner);
+            self.recovery.windows.insert(owner, before.filter(|_| steady));
+        }
+    }
+
+    /// Identifies the project's content, along with what was changed in plugin windows.
+    fn mark(&self) -> u64 {
+        let mut changed: Vec<(StateOwner, u64)> = Vec::new();
+        for (owner, before) in &self.recovery.windows {
+            if let (Some(before), Some(now)) = (before, self.state_hash(*owner)) {
+                if now != *before {
+                    changed.push((*owner, now));
+                }
+            }
+        }
+        changed.sort_unstable();
+        let project = fingerprint(&self.project);
+        if changed.is_empty() { project } else { hash((project, changed)) }
+    }
+
+    /// What to write, if there are edits no copy has yet. Call it on the main thread.
+    fn pending_copy(&mut self) -> Option<Pending> {
+        let store = self.recovery.store.clone()?;
+        let mark = self.mark();
+        if mark == self.recovery.clean || Some(mark) == self.recovery.copied {
             return None;
         }
         let file = self.document.as_ref().map(|d| d.path().to_string_lossy().into_owned());
-        Some((r.store.clone()?, r.session.clone(), self.project.clone(), file, mark))
+        let states = self.plugin_states();
+        Some(Pending { store, id: self.recovery.session.clone(), project: self.project.clone(), states, file, mark })
     }
 }
 
 /// Copies unsaved edits. Returns when the copy was made, or `None` if there was nothing new.
 #[tauri::command(async)]
-pub fn autosave(state: State<AppState>) -> Result<Option<u64>, String> {
-    // The lock is not held while writing: that can take a moment with long recordings.
-    let Some((store, id, project, file, mark)) = state.daw.lock().map_err(err)?.pending_copy() else { return Ok(None) };
-    let entry = store.write(&id, project, file)?;
+pub fn autosave(app: tauri::AppHandle, state: State<AppState>) -> Result<Option<u64>, String> {
+    // Plugins are asked for their settings on the main thread. The lock is not held while writing:
+    // that can take a moment with long recordings.
+    let Some(pending) = on_main(&app, |daw| Ok(daw.pending_copy()))? else { return Ok(None) };
+    let (store, id, mark) = (pending.store.clone(), pending.id.clone(), pending.mark);
+    let entry = pending.write()?;
     let mut daw = state.daw.lock().map_err(err)?;
     if mark == daw.recovery.clean {
         // Saved in the meantime.
@@ -177,8 +259,8 @@ pub fn autosave(state: State<AppState>) -> Result<Option<u64>, String> {
 
 /// The last chance to copy, as the app quits.
 pub fn flush(state: &AppState) {
-    let Some((store, id, project, file, _)) = state.daw.lock().ok().and_then(|d| d.pending_copy()) else { return };
-    if let Err(e) = store.write(&id, project, file) {
+    let Some(pending) = state.daw.lock().ok().and_then(|mut d| d.pending_copy()) else { return };
+    if let Err(e) = pending.write() {
         log::warn!("Could not keep unsaved changes: {e}");
     }
 }
@@ -215,13 +297,14 @@ pub fn recovery_restore(state: State<AppState>, id: String) -> Result<RecoveredD
         }
     });
     daw.document = document;
-    install_project(&state, &mut daw, project);
+    install_project(&state, &mut daw, project, source.states());
     daw.recovery.source = Some(source);
     // Not clean: these edits are in no file yet. The copy goes on as this session's.
     daw.recovery.clean = 0;
     daw.recovery.copied = None;
-    if let Some((store, session, project, file, mark)) = daw.pending_copy() {
-        if store.write(&session, project, file).is_ok() {
+    if let Some(pending) = daw.pending_copy() {
+        let mark = pending.mark;
+        if pending.write().is_ok() {
             daw.recovery.copied = Some(mark);
             store.remove(&id);
         }
@@ -264,19 +347,21 @@ mod tests {
         let mut project = Project::starter();
         project.name = "Night drive".into();
         project.bpm = 133.0;
-        store.write("1", project.clone(), Some("/songs/night.gnote".into())).unwrap();
+        let states = [SavedState { owner: StateOwner::Channel(1), plugin: "ext.vst3.x".into(), kind: "vst3".into(), params: vec![], data: vec![1, 2] }];
+        store.write("1", project.clone(), &states, Some("/songs/night.gnote".into())).unwrap();
 
         let entry = store.find("1").unwrap();
         assert_eq!((entry.name.as_str(), entry.file.as_deref()), ("Night drive", Some("/songs/night.gnote")));
-        let (_doc, back, _) = Document::open(&store.paths("1").0).unwrap();
+        let (doc, back, _) = Document::open(&store.paths("1").0).unwrap();
+        assert_eq!(doc.states(), states);
         assert_eq!(fingerprint(&back), fingerprint(&project));
     }
 
     #[test]
     fn writing_again_replaces_the_copy_and_removing_leaves_nothing() {
         let (_dir, store) = store();
-        store.write("1", Project::starter(), None).unwrap();
-        store.write("1", Project::blank(), None).unwrap();
+        store.write("1", Project::starter(), &[], None).unwrap();
+        store.write("1", Project::blank(), &[], None).unwrap();
         assert_eq!(store.list().len(), 1);
         store.remove("1");
         assert_eq!(fs::read_dir(&store.dir).unwrap().count(), 0);
@@ -286,7 +371,7 @@ mod tests {
     fn only_the_newest_copies_are_kept_and_ids_cannot_be_paths() {
         let (_dir, store) = store();
         for id in ["1", "2", "3"] {
-            store.write(id, Project::blank(), None).unwrap();
+            store.write(id, Project::blank(), &[], None).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(3));
         }
         store.prune(2);
