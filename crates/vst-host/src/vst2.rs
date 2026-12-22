@@ -219,6 +219,15 @@ fn write_c_str(ptr: *mut c_void, text: &str) -> isize {
     1
 }
 
+/// The library to load: the file itself, or the program inside a macOS bundle.
+pub(crate) fn binary_path(path: &Path) -> std::path::PathBuf {
+    #[cfg(target_os = "macos")]
+    if path.is_dir() {
+        return crate::bundle::binary_path(path);
+    }
+    path.to_path_buf()
+}
+
 /// Cheap check for the VST2 entry point without loading the library.
 pub fn looks_like_vst2(path: &Path) -> bool {
     match std::fs::read(path) {
@@ -251,7 +260,7 @@ unsafe impl Send for Vst2Plugin {}
 
 impl Vst2Plugin {
     pub fn load(path: &Path, sample_rate: f32) -> Result<Self, String> {
-        let lib = unsafe { Library::new(path) }
+        let lib = unsafe { Library::new(binary_path(path)) }
             .map_err(|e| format!("Could not load {}: {e}", path.display()))?;
         let entry: EntryFn = unsafe {
             *lib.get::<EntryFn>(b"VSTPluginMain\0")

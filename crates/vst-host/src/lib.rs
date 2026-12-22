@@ -201,19 +201,19 @@ pub fn scan_vst3(dir: &Path, out: &mut Vec<VstFile>) {
     }, out);
 }
 
-/// Finds VST2 libraries under `dir`. On Windows any `.dll` may be one, so files are checked
-/// for the VST2 entry point by name in the export table, without loading them.
+/// Finds VST2 libraries under `dir`. On Windows any `.dll` may be one, and on Linux any `.so`, so
+/// files are checked for the VST2 entry point by name in the export table, without loading them.
+/// macOS has bundles of their own kind for them.
 pub fn scan_vst2(dir: &Path, out: &mut Vec<VstFile>) {
     scan(dir, 0, 3, &mut |path| {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-        let candidate = if cfg!(target_os = "windows") {
-            ext == "dll" && path.is_file()
-        } else if cfg!(target_os = "macos") {
-            ext == "vst"
+        let found = if cfg!(target_os = "macos") {
+            ext == "vst" && vst2::binary_path(path).is_file()
         } else {
-            ext == "so" && path.is_file()
+            let library = if cfg!(target_os = "windows") { "dll" } else { "so" };
+            ext == library && path.is_file() && vst2::looks_like_vst2(path)
         };
-        (candidate && vst2::looks_like_vst2(path)).then_some(VstFormat::Vst2)
+        found.then_some(VstFormat::Vst2)
     }, out);
 }
 
