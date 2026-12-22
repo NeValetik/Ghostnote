@@ -15,6 +15,7 @@
 - Cancelling an export over an existing file, or one that fails, no longer deletes that file.
 - The minimize, maximize and close buttons are always in the window. In 1.1.0 the title bar was too long for many window widths, the first one included, and the close button was cut off.
 - The knob in a narrow channel rack no longer covers the pattern's name.
+- Zooming the playlist is much smoother in songs with many notes or long automation curves.
 
 ## [1.1.0]
 

@@ -12,14 +12,16 @@ const SHAPES: [AutomationShape, string, string][] = [
   ["smooth", "Smooth", "Ease in and out between the points"],
 ];
 
-/** A tiny line preview of the curve inside its clip. */
-const CurvePreview: React.FC<{ points: AutomationPoint[] }> = ({ points }) => {
+/** A tiny line preview of the curve inside its clip. A curve can have thousands of points, and
+ *  zooming doesn't change it. */
+const CurvePreview: React.FC<{ points: AutomationPoint[] }> = React.memo(({ points }) => {
   return (
     <svg className="auto-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       <path d={curvePath(points, 100, 100)} vectorEffect="non-scaling-stroke" />
     </svg>
   );
-};
+});
+CurvePreview.displayName = "CurvePreview";
 
 interface ClipProps {
   clip: AutomationClip;
