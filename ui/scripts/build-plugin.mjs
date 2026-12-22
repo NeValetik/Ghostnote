@@ -1,21 +1,29 @@
 #!/usr/bin/env node
-// Builds Ghostnote Guitar (crates/guitar-vst) and puts the finished plugin in
-// plugins/vst3/Ghostnote Guitar.vst3, where the app finds it. Other DAWs can load the same
-// folder: copy it to the system VST3 folder. Run from ui/: `npm run build-guitar`.
+// Builds one of our own VST3 plugins and puts the finished plugin in plugins/vst3, where the app
+// finds it. Other DAWs can load the same folder: copy it to the system VST3 folder. Run from ui/:
+//
+//   npm run build-guitar      Ghostnote Guitar (crates/guitar-vst)
+//   npm run build-orchestra   Ghostnote Orchestra (crates/orchestra-vst)
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const NAME = "Ghostnote Guitar";
+const NAMES = { guitar: "Ghostnote Guitar", orchestra: "Ghostnote Orchestra" };
+const plugin = process.argv[2];
+const NAME = NAMES[plugin];
+if (!NAME) {
+  console.error(`Usage: build-plugin.mjs <${Object.keys(NAMES).join(" | ")}>`);
+  process.exit(2);
+}
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 // Where VST3 hosts look inside a bundle, per system.
 const layouts = {
-  "win32-x64": ["x86_64-win", `${NAME}.vst3`, "ghostnote_guitar.dll"],
-  "win32-arm64": ["arm64-win", `${NAME}.vst3`, "ghostnote_guitar.dll"],
-  "linux-x64": ["x86_64-linux", `${NAME}.so`, "libghostnote_guitar.so"],
-  "linux-arm64": ["aarch64-linux", `${NAME}.so`, "libghostnote_guitar.so"],
+  "win32-x64": ["x86_64-win", `${NAME}.vst3`, `ghostnote_${plugin}.dll`],
+  "win32-arm64": ["arm64-win", `${NAME}.vst3`, `ghostnote_${plugin}.dll`],
+  "linux-x64": ["x86_64-linux", `${NAME}.so`, `libghostnote_${plugin}.so`],
+  "linux-arm64": ["aarch64-linux", `${NAME}.so`, `libghostnote_${plugin}.so`],
 };
 const layout = layouts[`${process.platform}-${process.arch}`];
 if (!layout) {
@@ -24,7 +32,7 @@ if (!layout) {
 }
 const [folder, file, library] = layout;
 
-const cargo = spawnSync("cargo", ["build", "--release", "-p", "ghostnote-guitar", "--lib"], { cwd: root, stdio: "inherit" });
+const cargo = spawnSync("cargo", ["build", "--release", "-p", `ghostnote-${plugin}`, "--lib"], { cwd: root, stdio: "inherit" });
 if (cargo.status !== 0) process.exit(cargo.status ?? 1);
 
 const targetDir = process.env.CARGO_TARGET_DIR ? resolve(root, process.env.CARGO_TARGET_DIR) : join(root, "target");

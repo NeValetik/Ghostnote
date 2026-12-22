@@ -12,7 +12,7 @@ export const DOC_GROUPS = [
   { title: "Get started", slugs: ["", "getting-started"] },
   { title: "Using Ghostnote", slugs: ["features", "shortcuts", "plugins", "recording", "agents"] },
   { title: "Projects", slugs: ["project-files"] },
-  { title: "Extending", slugs: ["cli", "guitar", "dspf", "architecture"] },
+  { title: "Extending", slugs: ["cli", "guitar", "orchestra", "dspf", "architecture"] },
   { title: "Community", slugs: ["contributing"] },
 ];
 
@@ -27,6 +27,7 @@ export const DOCS = [
   { slug: "agents", title: "Working with an agent", desc: "Let Claude Code or another assistant work in the open project.", file: "docs/AGENTS_IN_APP.md" },
   { slug: "recording", title: "Recording and vocals", desc: "Record takes onto the playlist, tune them and make them sit in the song.", file: "docs/RECORDING.md" },
   { slug: "guitar", title: "Ghostnote Guitar", desc: "A VST3 instrument for electric, acoustic and bass guitars.", file: "docs/GUITAR.md" },
+  { slug: "orchestra", title: "Ghostnote Orchestra", desc: "A VST3 instrument with the instruments of a symphony orchestra.", file: "docs/ORCHESTRA.md" },
   { slug: "dspf", title: "Plugin format (DSPF)", desc: "The open C-ABI plugin format for instruments and effects.", file: "docs/DSPF_SPEC.md" },
   { slug: "architecture", title: "Architecture", desc: "The Cargo workspace and the web UI, crate by crate.", file: "README.md", section: "Architecture" },
   { slug: "contributing", title: "Contributing", desc: "Setup, checks, conventions and how releases work.", file: "CONTRIBUTING.md" },
@@ -41,6 +42,7 @@ const FILE_TO_ROUTE = {
   "docs/CLI.md": "/docs/cli/",
   "docs/AGENTS_IN_APP.md": "/docs/agents/",
   "docs/GUITAR.md": "/docs/guitar/",
+  "docs/ORCHESTRA.md": "/docs/orchestra/",
   "docs/RECORDING.md": "/docs/recording/",
   "CONTRIBUTING.md": "/docs/contributing/",
   "README.md": "/docs/",

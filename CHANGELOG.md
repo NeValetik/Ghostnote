@@ -4,6 +4,7 @@
 
 ### Added
 
+- Ghostnote Orchestra, a VST3 instrument with 46 instruments of a symphony orchestra and four ensembles: strings, woodwinds, brass, percussion, harp, keys and choir. Nothing is sampled. It has long, short, accented, swelling, tremolo, plucked and muted notes, a stage and a hall, 36 presets and a playable keyboard. Build it with `npm run build-orchestra` (see `docs/ORCHESTRA.md`).
 - Projects keep everything a VST is set to, also what was only changed in its own window. The same settings come back after a crash, in versions, and in renders from the command line.
 - Diagnostics (Help > Diagnostics): how much of the time each plugin takes, how often the sound broke up, plugins that failed and why, and a report to attach to a bug. Nothing is sent anywhere.
 - A VST is tried out in a separate process before it is loaded for the first time. One that crashes or hangs there is blocked, until you allow it.
@@ -12,6 +13,7 @@
 
 ### Changed
 
+- The command search (Ctrl+K) finds VST instruments and adds them, also by what they play.
 - The status bar says when a plugin can't be loaded, stopped working or the computer can't keep up.
 - A MIDI keyboard that was unplugged connects again by itself.
 
