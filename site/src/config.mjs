@@ -15,7 +15,7 @@ export const BASE = process.env.SITE_BASE ?? new URL(SITE_URL).pathname;
 export const VERSION = JSON.parse(readFileSync(resolve(ROOT, "ui/package.json"), "utf8")).version;
 export const TAGLINE = "Your free, open-source studio for beats, melodies and mixes.";
 export const DESCRIPTION =
-  "Ghostnote is a free, open-source digital audio workstation: step sequencer, piano roll, playlist and a 14-insert mixer, with VST3, VST2 and DSPF plugin support. Try it in your browser.";
+  "Ghostnote is a free, open-source digital audio workstation: step sequencer, piano roll, playlist and a 16-insert mixer, with VST3, VST2 and DSPF plugin support. Try it in your browser.";
 
 /** Site-absolute path ("/docs/") -> URL under the deploy base. */
 export const href = (p = "") => BASE + p.replace(/^\//, "");

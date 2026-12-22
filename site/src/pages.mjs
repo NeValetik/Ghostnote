@@ -25,13 +25,59 @@ const rack = () =>
   ).join("");
 
 const FEATURES = [
-  { icon: "grid", title: "Pattern-first workflow", text: "A step sequencer with 16 and 32 step grids, per-channel volume and pan, swing and four switchable patterns. Sketch a beat in seconds." },
+  { icon: "grid", title: "Pattern-first workflow", text: "A step sequencer with 16 and 32 step grids, per-channel volume and pan, swing and up to 128 patterns. Sketch a beat in seconds." },
   { icon: "key", title: "Piano roll", text: "Draw, move and resize notes, shape velocity in its own lane, and play from your computer keyboard." },
   { icon: "windows", title: "Windows like FL Studio", text: "Drag a tab to re-dock it, split the screen, float, pin, maximize or resize any window. Your layout is remembered." },
-  { icon: "sliders", title: "14-insert mixer", text: "Master plus 14 inserts with 8 effect slots each, drag-and-drop ordering, bypass and live level meters." },
+  { icon: "sliders", title: "16-insert mixer", text: "Master plus 16 inserts with 8 effect slots each, drag-and-drop ordering, bypass and live level meters." },
   { icon: "plug", title: "VST3, VST2 and DSPF", text: "Host third-party instruments and effects, or write your own with the open C-ABI plugin format." },
-  { icon: "wave", title: "Built-in sounds", text: "Analog-style drums, an 8-voice SubSynth, a sampler, a 7-band EQ with a live spectrum and a limiter." },
+  { icon: "wave", title: "Built-in sounds", text: "30 plugins ready to go: drums, synths, a sampler, everything for a mix and a full set for vocals." },
 ];
+
+// What comes with Ghostnote (crates/plugins-builtin).
+const BUILT_IN = [
+  {
+    icon: "key",
+    title: "Instruments",
+    items: [
+      ["Drum kit", "analog-style kick, snare, hi-hat, clap, tom and cymbal"],
+      ["Percussion", "cowbell, shaker, conga, wood block and more"],
+      ["SubSynth", "eight voices, four waves and a resonant filter"],
+      ["Ghostnote Pluck", "a plucked string, from nylon guitar to bass"],
+      ["Sampler", "plays any sound across the keyboard"],
+      ["Sine, Triangle, Square, Saw", "plain waves, clean at every pitch"],
+    ],
+  },
+  {
+    icon: "sliders",
+    title: "Mixing and mastering",
+    items: [
+      ["Ghostnote Equalizer", "seven bands over a live spectrum"],
+      ["3-Band EQ and Compressor", "quick tone and level control"],
+      ["Studio Reverb and Stereo Delay", "space and echoes"],
+      ["Stereo Chorus and Warm Saturator", "width and grit"],
+      ["Ghostnote Soft Clip", "louder, with a curve you can shape"],
+      ["Master Limiter, Master Tone & Width", "the finishing touches"],
+    ],
+  },
+  {
+    icon: "wave",
+    title: "Vocals",
+    items: [
+      ["Ghostnote Tune", "pitch correction, from gentle to robotic"],
+      ["Ghostnote Harmony", "up to three backing voices in your key"],
+      ["Vocal Strip", "low cut, tone, compression and warmth"],
+      ["Vocal Doubler", "the same singer again, left and right"],
+      ["De-Esser and Noise Gate", "less hiss, quiet pauses"],
+      ["Ready-made chains", "all of it set up in one click"],
+    ],
+  },
+];
+
+/** A picture with a caption; a click opens it in full size. */
+const shot = (name, alt, w, h, title, text, cls = "") => `<figure class="shot reveal${cls ? " " + cls : ""}">
+      <a href="${href("assets/img/" + name)}" aria-label="${esc(title)}: open the full picture">${img(name, alt, w, h, 'loading="lazy" decoding="async"')}</a>
+      <figcaption><strong>${esc(title)}</strong> ${esc(text)}</figcaption>
+    </figure>`;
 
 export function home({ version = VERSION }) {
   const body = `
@@ -57,7 +103,7 @@ export function home({ version = VERSION }) {
 </section>
 
 <section class="stats wrap reveal" aria-label="At a glance">
-  <div><strong>14</strong><span>mixer inserts, 8 effect slots each</span></div>
+  <div><strong>16</strong><span>mixer inserts, 8 effect slots each</span></div>
   <div><strong>3</strong><span>plugin formats: VST3, VST2, DSPF</span></div>
   <div><strong>3</strong><span>operating systems</span></div>
   <div><strong>0</strong><span>cost, forever free and open source</span></div>
@@ -73,6 +119,36 @@ export function home({ version = VERSION }) {
     ${FEATURES.map((f) => `<article class="card reveal"><span class="ico">${icons[f.icon]}</span><h3>${esc(f.title)}</h3><p>${esc(f.text)}</p></article>`).join("")}
   </div>
   <p class="more reveal"><a href="${href("/docs/features/")}">See every feature ${icons.arrow}</a></p>
+</section>
+
+<section class="sec wrap" id="screenshots">
+  <header class="sec-head reveal">
+    <p class="eyebrow">Screenshots</p>
+    <h2>See your whole song at once</h2>
+  </header>
+  <div class="shots">
+    ${shot("playlist.webp", "The playlist with patterns on four tracks, an overview of the whole song on top and bars 13 to 16 marked to repeat", 1800, 760, "Playlist", "Arrange patterns into a song, with an overview of everything on top. Mark any part to play it again and again.", "wide")}
+    ${shot("piano-roll.webp", "The piano roll with a guitar solo playing", 1800, 875, "Piano roll", "Draw a melody, shape how hard each note is played and follow along as it plays.")}
+    ${shot("versions.webp", "The version history panel next to the channel rack, playlist and mixer", 1800, 1075, "Version history", "Every saved version of the song, next to the song itself.")}
+  </div>
+</section>
+
+<section class="sec wrap" id="built-in">
+  <header class="sec-head reveal">
+    <p class="eyebrow">Built-in plugins</p>
+    <h2>30 plugins before you install a single one</h2>
+    <p>Fourteen instruments and sixteen effects come with Ghostnote, enough to take a song from the first beat to the master.</p>
+  </header>
+  <div class="grid3 plug-lists">
+    ${BUILT_IN.map((g) => `<article class="card reveal"><span class="ico">${icons[g.icon]}</span><h3>${esc(g.title)}</h3><ul>${g.items.map(([n, t]) => `<li><strong>${esc(n)}</strong> ${esc(t)}</li>`).join("")}</ul></article>`).join("")}
+  </div>
+  <div class="shots plug-shots">
+    ${shot("plugin-equalizer.webp", "Ghostnote Equalizer with seven coloured bands over the live spectrum of a bass", 1752, 760, "Ghostnote Equalizer", "Drag the bands right on the spectrum of what is playing.", "wide")}
+    ${shot("plugin-tune.webp", "Ghostnote Tune with key, scale and voice, and knobs for speed, amount and humanize", 754, 720, "Ghostnote Tune", "Takes the key from your song and keeps the voice in it.", "third")}
+    ${shot("plugin-harmony.webp", "Ghostnote Harmony with a voice a third above and a voice a fifth above", 754, 580, "Ghostnote Harmony", "One singer becomes a small choir.", "third")}
+    ${shot("plugin-softclip.webp", "Ghostnote Soft Clip with its curve", 754, 787, "Ghostnote Soft Clip", "Push the master louder and see what it does to the peaks.", "third")}
+  </div>
+  <p class="more reveal"><a href="${href("/preview/")}">Try the equalizer in the demo ${icons.arrow}</a> <a href="${href("/docs/features/")}">See every feature ${icons.arrow}</a></p>
 </section>
 
 <section class="sec wrap" id="try">
@@ -116,6 +192,16 @@ export function home({ version = VERSION }) {
       <p class="tags">${["Dexed", "Surge XT", "Monique", "JC303", "String Machine", "Airwindows", "Dragonfly reverbs"].map((t) => `<span>${t}</span>`).join("")}</p>
     </div>
   </div>
+  <div class="own">
+    <a class="own-card reveal" href="${PLUGINS_URL}plugins/guitar/">
+      ${img("ghostnote-guitar.webp", "The window of Ghostnote Guitar", 1040, 634, 'loading="lazy" decoding="async"')}
+      <span><strong>Ghostnote Guitar</strong> Seven guitars that play like guitars. Our own free VST3. ${icons.arrow}</span>
+    </a>
+    <a class="own-card reveal" href="${PLUGINS_URL}plugins/synth/">
+      ${img("ghostnote-synth.webp", "The window of Ghostnote Synth", 1040, 634, 'loading="lazy" decoding="async"')}
+      <span><strong>Ghostnote Synth</strong> Wobbles, growls and everything around them. Our own free VST3. ${icons.arrow}</span>
+    </a>
+  </div>
 </section>
 
 <section class="sec wrap" id="versions">
@@ -152,8 +238,8 @@ half-time-idea
         <tr><td>"Missing plugin" a year later</td><td>Plugins requested by ID and pinned in a lock file with SHA-256 hashes</td></tr>
         <tr><td>Proprietary, hard-to-read formats</td><td>Open, documented files and the open DSPF plugin format</td></tr>
         <tr><td>"What if the chorus were half-time?" means copying the project</td><td>Make a branch inside the same project file</td></tr>
-        <tr><td>No way for tools or agents to drive the app</td><td>A scriptable engine; an MCP server is planned</td></tr>
-        <tr><td>Rendering needs the GUI</td><td>The engine already renders offline, so a command-line render is a natural next step</td></tr>
+        <tr><td>No way for tools or agents to drive the app</td><td>An MCP server and in-app agents, with every change in the undo history</td></tr>
+        <tr><td>Rendering needs the GUI</td><td>One command renders a project to WAV or MP3, no window needed</td></tr>
         <tr><td>Locked to one OS, or paid-only</td><td>Windows, macOS and Linux, free and open source</td></tr>
       </tbody>
     </table>
