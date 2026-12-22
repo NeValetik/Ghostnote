@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use dspf_api::{DspfEvent, DspfEventKind, DspfHostInfo};
-use dspf_host::{ParamInfo, PluginInstance};
+use dspf_host::{PITCH_BEND, ParamInfo, PluginInstance};
 use libloading::Library;
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, BusDirections_, BusInfo, Event, Event__type0,
     IAttributeList, IAttributeList_, IAttributeList_iid, IAttributeListTrait, IMessage,
     IMessage_iid, IMessageTrait, TChar, IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentHandler, IComponentHandlerTrait,
     IComponentTrait, IConnectionPoint, IConnectionPointTrait, IEditController, IEditControllerTrait,
-    IEventList, IEventListTrait, IHostApplication, IHostApplicationTrait, IParamValueQueue,
+    IEventList, IEventListTrait, IMidiMapping, IMidiMappingTrait, IHostApplication, IHostApplicationTrait, IParamValueQueue,
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, MediaTypes_, NoteOffEvent,
     NoteOnEvent, ParamID, ParamValue, ParameterInfo, ProcessContext, ProcessData, ProcessModes_,
     ProcessSetup, SpeakerArr, SpeakerArrangement, String128, SymbolicSampleSizes_,
@@ -780,6 +780,8 @@ pub struct Vst3Plugin {
     out_changes: ComWrapper<ParameterChanges>,
     context: ProcessContext,
     held: [bool; 128],
+    /// The parameter each MIDI controller moves, by the plugin's own choice.
+    midi_map: Vec<Option<u32>>,
     processing: bool,
     /// Samples its output comes late, as of the last time it was switched on.
     latency: u32,
@@ -964,6 +966,7 @@ impl Vst3Plugin {
             Some(ctrl) => read_params(ctrl),
             None => (Vec::new(), HashMap::new()),
         };
+        let midi_map = controller.as_ref().map(read_midi_map).unwrap_or_default();
 
         let mut context: ProcessContext = unsafe { std::mem::zeroed() };
         context.sampleRate = sample_rate as f64;
@@ -992,6 +995,7 @@ impl Vst3Plugin {
             out_changes: ComWrapper::new(ParameterChanges::new()),
             context,
             held: [false; 128],
+            midi_map,
             processing: false,
             latency: 0,
             gui_edits,
@@ -1165,7 +1169,25 @@ fn read_params(ctrl: &ComPtr<IEditController>) -> (Vec<ParamInfo>, HashMap<u32, 
     (params, values)
 }
 
+/// VST3 plugins don't get MIDI controllers: they say which parameter each of them moves.
+fn read_midi_map(ctrl: &ComPtr<IEditController>) -> Vec<Option<u32>> {
+    let Some(mapping) = ctrl.cast::<IMidiMapping>() else { return Vec::new() };
+    (0..=PITCH_BEND as i16)
+        .map(|controller| {
+            let mut id = 0;
+            let found = unsafe { mapping.getMidiControllerAssignment(0, 0, controller, &mut id) };
+            (found == kResultOk).then_some(id)
+        })
+        .collect()
+}
+
 impl PluginInstance for Vst3Plugin {
+    fn midi_control(&mut self, controller: u8, value: f32) {
+        if let Some(id) = self.midi_map.get(controller as usize).copied().flatten() {
+            self.changes.push(id, value.clamp(0.0, 1.0) as f64);
+        }
+    }
+
     fn reset(&mut self, sample_rate: f32) {
         unsafe {
             self.processor.setProcessing(0);
@@ -1318,6 +1340,27 @@ impl Drop for Vst3Plugin {
 mod tests {
     use super::*;
     use vst3::ComRef;
+
+    /// Needs a VST3 instrument that bends: `GHOSTNOTE_TEST_VST3=/path/to/Synth.vst3`.
+    #[test]
+    #[ignore]
+    fn the_pitch_wheel_reaches_the_plugin() {
+        let path = PathBuf::from(std::env::var_os("GHOSTNOTE_TEST_VST3").expect("GHOSTNOTE_TEST_VST3"));
+        let host = DspfHostInfo { sample_rate: 44_100.0, bpm: 120.0, is_playing: true };
+        // How long the strongest repeat of the sound is, in samples.
+        let period = |wheel: f32| {
+            let mut p = Vst3Plugin::load(&path, 44_100.0).unwrap();
+            p.midi_control(PITCH_BEND, wheel);
+            let (mut l, mut r) = (vec![0.0f32; 32_768], vec![0.0f32; 32_768]);
+            p.process(&mut l, &mut r, &[DspfEvent::note_on(0, 57, 0.9)], &host);
+            let x = &l[12_000..];
+            assert!(x.iter().any(|s| s.abs() > 1.0e-3), "silent");
+            let alike = |lag: usize| (0..12_000).map(|i| x[i] * x[i + lag]).sum::<f32>();
+            (150..280).max_by(|a, b| alike(*a).total_cmp(&alike(*b))).unwrap() as f32
+        };
+        let (rest, up) = (period(0.5), period(1.0));
+        assert!(rest / up > 1.05, "{rest} {up}");
+    }
 
     #[test]
     fn host_creates_messages_with_working_attributes() {

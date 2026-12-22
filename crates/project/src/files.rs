@@ -188,6 +188,9 @@ pub struct ArrangementFile {
     /// Named parts of the song, by start. Absent when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<engine::SongMarker>,
+    /// What a MIDI controller moves, in the order it was learned. Absent when there is nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_controls: Vec<engine::MidiControl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

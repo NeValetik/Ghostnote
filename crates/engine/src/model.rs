@@ -360,6 +360,16 @@ pub struct AutomationClip {
     pub muted: bool,
 }
 
+/// A knob, fader or wheel of a MIDI controller that moves something in the project.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MidiControl {
+    /// 0-119, `dspf_host::AFTERTOUCH` or `dspf_host::PITCH_BEND`.
+    pub controller: u8,
+    /// MIDI channel, 0-15.
+    pub channel: u8,
+    pub target: AutomationTarget,
+}
+
 /// Root project document. Saved as a `.gnote` file by `ghostnote-project`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
@@ -391,6 +401,9 @@ pub struct Project {
     /// Named parts of the song, shown above the playlist. They change nothing in the sound.
     #[serde(default)]
     pub markers: Vec<SongMarker>,
+    /// What the knobs and faders of a MIDI controller move.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_controls: Vec<MidiControl>,
 }
 
 /// How many patterns a project can have.
@@ -440,6 +453,7 @@ impl Project {
             muted_tracks: Vec::new(),
             automation: Vec::new(),
             markers: Vec::new(),
+            midi_controls: Vec::new(),
         };
         project.normalize();
         project
@@ -666,6 +680,7 @@ impl Project {
             muted_tracks: Vec::new(),
             automation: Vec::new(),
             markers: Vec::new(),
+            midi_controls: Vec::new(),
         };
         project.normalize();
         project
@@ -690,6 +705,10 @@ impl Project {
         for ch in &mut self.channels {
             ch.frozen = ch.frozen.filter(|by| *by != ch.id && ids.contains(by));
         }
+        self.midi_controls.retain(|m| match m.target {
+            AutomationTarget::ChannelVolume { channel } | AutomationTarget::ChannelPan { channel } | AutomationTarget::ChannelParam { channel, .. } => ids.contains(&channel),
+            _ => true,
+        });
         self.markers.retain(|m| m.bar.is_finite() && m.bar >= 0.0);
         self.markers.sort_by(|a, b| a.bar.total_cmp(&b.bar));
         crate::routing::sanitize(&mut self.mixer, &mut self.master_effects);

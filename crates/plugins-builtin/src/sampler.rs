@@ -347,6 +347,8 @@ pub struct SamplerInstance {
     next_len: Option<f64>,
     /// Its clip's fades: in, out, and the clip before and after the region, in seconds.
     next_fade: Option<[f64; 4]>,
+    /// What the pitch wheel multiplies the speed by.
+    bend: f64,
 }
 
 impl SamplerInstance {
@@ -369,6 +371,7 @@ impl SamplerInstance {
             next_start: 0.0,
             next_len: None,
             next_fade: None,
+            bend: 1.0,
         }
     }
 
@@ -492,6 +495,7 @@ impl SamplerInstance {
         let max_loop_fade = self.loop_fade(f64::INFINITY);
         let (src_l, src_r) = (&self.sound.data.left[..], &self.sound.data.right[..]);
         let sample_rate = self.sample_rate as f64;
+        let bend = self.bend;
 
         for v in self.voices.iter_mut().filter(|v| v.active) {
             let loop_fade = max_loop_fade.min(v.width / 4.0);
@@ -546,7 +550,7 @@ impl SamplerInstance {
                 let amp = gain * v.velocity * v.env * fade;
                 *out_l += l * amp;
                 *out_r += r * amp;
-                v.pos += v.step;
+                v.pos += v.step * bend;
                 v.played += 1.0;
             }
         }
@@ -554,6 +558,12 @@ impl SamplerInstance {
 }
 
 impl PluginInstance for SamplerInstance {
+    fn midi_control(&mut self, controller: u8, value: f32) {
+        if controller == dspf_host::PITCH_BEND {
+            self.bend = 2f64.powf(dspf_host::bend_semitones(value) as f64 / 12.0);
+        }
+    }
+
     fn resume_note(&mut self, note: u8, velocity: f32, elapsed_secs: f64, region: Option<(f64, f64)>) -> bool {
         if let Some((start, len)) = region {
             self.next_start = start;
@@ -662,6 +672,21 @@ mod tests {
             bpm: 120.0,
             is_playing: true,
         }
+    }
+
+    #[test]
+    fn the_pitch_wheel_changes_the_speed() {
+        let length = |wheel: f32| {
+            let mut s = SamplerInstance::new(ramp(300), 44_100.0);
+            s.set_param(P_ATTACK, 0.0);
+            s.midi_control(dspf_host::PITCH_BEND, wheel);
+            let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
+            s.process(&mut l, &mut r, &[DspfEvent::note_on(0, 60, 1.0)], &host());
+            l.iter().rposition(|x| *x != 0.0).unwrap()
+        };
+        // Two semitones up are 12% faster.
+        let (rest, up) = (length(0.5) as f32, length(1.0) as f32);
+        assert!((rest / up - 1.1225).abs() < 0.01, "{rest} {up}");
     }
 
     #[test]

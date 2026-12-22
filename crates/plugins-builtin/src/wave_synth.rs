@@ -55,6 +55,8 @@ pub struct WaveSynth<const WAVE: u8> {
     release_ms: f32,
     voices: [Voice; MAX_VOICES],
     counter: u64,
+    /// What the pitch wheel multiplies frequencies by.
+    bend: f32,
 }
 
 /// Correction that removes the aliasing from a hard edge. `t` is the phase (0..1), `dt` its step.
@@ -145,6 +147,7 @@ impl<const WAVE: u8> DspfPlugin for WaveSynth<WAVE> {
             release_ms: 120.0,
             voices: [Voice::default(); MAX_VOICES],
             counter: 0,
+            bend: 1.0,
         }
     }
 
@@ -171,6 +174,10 @@ impl<const WAVE: u8> DspfPlugin for WaveSynth<WAVE> {
             1 => self.release_ms = value.clamp(10.0, 1500.0),
             _ => {}
         }
+    }
+
+    fn pitch_bend(&mut self, semitones: f32) {
+        self.bend = 2f32.powf(semitones / 12.0);
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], events: &[DspfEvent], _host: &DspfHostInfo) {
@@ -212,7 +219,7 @@ impl<const WAVE: u8> DspfPlugin for WaveSynth<WAVE> {
                         }
                     }
                 }
-                let dt = midi_to_hz(v.note) / sr;
+                let dt = midi_to_hz(v.note) * self.bend / sr;
                 v.phase = (v.phase + dt) % 1.0;
                 sum += oscillator(WAVE, v.phase, dt) * v.env * v.velocity;
             }
@@ -249,6 +256,27 @@ mod tests {
         // Count rising zero crossings over 0.1 s: A4 is 44 cycles.
         let crossings = out.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
         assert!((43..=45).contains(&crossings), "{crossings}");
+    }
+
+    #[test]
+    fn the_pitch_wheel_reaches_the_synths() {
+        let mut registry = dspf_host::PluginRegistry::new();
+        crate::register_builtins(&mut registry);
+        let host = DspfHostInfo { sample_rate: 44100.0, bpm: 120.0, is_playing: true };
+        for id in ["org.depeche.wave-sine", "org.depeche.sub-synth"] {
+            let mut crossings = |wheel: f32| {
+                let mut s = registry.instantiate(id, 44100.0).unwrap();
+                s.midi_control(dspf_host::PITCH_BEND, wheel);
+                if id.ends_with("sub-synth") {
+                    s.set_param(3, 0.0); // two oscillators in tune, so that they don't beat
+                }
+                let (mut l, mut r) = (vec![0.0; 44100], vec![0.0; 44100]);
+                s.process(&mut l, &mut r, &[DspfEvent::note_on(0, 69, 1.0)], &host);
+                l.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count() as f32
+            };
+            let (down, rest, up) = (crossings(0.0), crossings(0.5), crossings(1.0));
+            assert!((up / rest - 1.1225).abs() < 0.02 && (rest / down - 1.1225).abs() < 0.02, "{id}: {down} {rest} {up}");
+        }
     }
 
     #[test]

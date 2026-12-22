@@ -48,7 +48,8 @@ says what is missing), `[ ]` is not started.
 - [x] Freeze or bounce a track
 - [x] Chords, arpeggiator, strum and humanize in the piano roll
 - [x] Sustain pedal
-- [ ] MIDI learn and pitch bend
+- [x] MIDI learn and pitch bend
+- [ ] Recording the pitch wheel and other controllers as automation
 - [x] Recording MIDI into a pattern
 - [ ] Tempo and time-signature changes inside a song
 - [x] Song markers

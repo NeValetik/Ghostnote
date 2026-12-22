@@ -63,6 +63,7 @@ import { RecordControls } from "./components/RecordControls";
 import { useNoteRecorder, type NoteRecorder } from "./noteRecorder";
 import { useRecorder, type Recorder } from "./recorder";
 import { frozenBehind, isFrozen, useFreeze } from "./useFreeze";
+import { midiDialogs, useMidiControls } from "./midi";
 
 const QWERTY_KEY_MAP: Record<string, number> = {
   KeyZ: 0,
@@ -508,6 +509,15 @@ export const App: React.FC = () => {
     });
     return () => vcsActions.setReloadHandler(null);
   }, []);
+
+  const moveControlsRef = useRef<(values: { target: AutomationTarget; value: number }[]) => void>(() => {});
+  const midiControls = useMidiControls({
+    project,
+    plugins,
+    setProject,
+    setHint: setHintText,
+    move: (values) => moveControlsRef.current(values),
+  });
 
   const freezing = useFreeze({ project, setProject, setHint: setHintText, select: setSelectedChannelId });
 
@@ -1063,6 +1073,45 @@ export const App: React.FC = () => {
     void dawBridge.setPosition(step);
   };
 
+  /** Values from a MIDI controller. Several at once may belong to one channel or mixer track. */
+  moveControlsRef.current = (values) => {
+    if (!project) return;
+    const channels = new Map(project.channels.map((c) => [c.id, c]));
+    const mixer = [...project.mixer];
+    for (const { target, value } of values) {
+      switch (target.kind) {
+        case "master_volume":
+          handleMasterVolumeChange(value);
+          break;
+        case "channel_volume":
+        case "channel_pan": {
+          const now = channels.get(target.channel);
+          if (!now) break;
+          const ch = { ...now, [target.kind === "channel_volume" ? "volume" : "pan"]: value };
+          channels.set(ch.id, ch);
+          handleSetChannelMix(ch.id, ch.volume, ch.pan, ch.muted, ch.solo);
+          break;
+        }
+        case "channel_param":
+          if (channels.has(target.channel)) handleSetChannelParam(target.channel, target.param, value);
+          break;
+        case "insert_volume":
+        case "insert_pan": {
+          const at = target.insert - 1;
+          if (!mixer[at]) break;
+          mixer[at] = { ...mixer[at], [target.kind === "insert_volume" ? "volume" : "pan"]: value };
+          handleSetInsertMix(target.insert, mixer[at]);
+          break;
+        }
+        case "fx_param": {
+          const effects = target.bus === 0 ? project.master_effects : mixer[target.bus - 1]?.effects;
+          if (effects?.[target.slot]) handleSetFxParam(target.bus, target.slot, target.param, value);
+          break;
+        }
+      }
+    }
+  };
+
   const stepMarker = (by: 1 | -1) => {
     const markers = project?.markers ?? [];
     if (markers.length === 0) return setHintText("No song markers yet. Add one with the flag above the playlist");
@@ -1491,6 +1540,7 @@ export const App: React.FC = () => {
     ...shortcutDialogs,
     ...settingsDialogs,
     ...guideDialogs,
+    ...midiDialogs({ project, plugins, controls: midiControls }),
     ...sampleDialogs({
       project,
       selectedChannelId,
@@ -1528,6 +1578,7 @@ export const App: React.FC = () => {
       parts={(t) => targetParts(t, project, plugins)}
       onCreate={handleCreateAutomation}
       onEdit={handleEditAutomation}
+      midi={midiControls}
     >
     <div className="daw-root">
       <VersionNotice />

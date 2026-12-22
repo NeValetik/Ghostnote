@@ -153,9 +153,19 @@ export interface Project {
   automation?: AutomationClip[];
   /** Named parts of the song, by start. */
   markers?: SongMarker[];
+  /** What the knobs and faders of a MIDI controller move. */
+  midi_controls?: MidiControl[];
 }
 
 /** Where a named part of the song starts, in bars. It lasts until the next one. */
+export interface MidiControl {
+  /** 0-119, 128 for aftertouch, 129 for the pitch wheel. */
+  controller: number;
+  /** MIDI channel, 0-15. */
+  channel: number;
+  target: AutomationTarget;
+}
+
 export interface SongMarker {
   id: number;
   bar: number;

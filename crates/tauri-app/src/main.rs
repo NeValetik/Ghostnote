@@ -2126,6 +2126,12 @@ fn set_automation(state: State<AppState>, automation: Vec<AutomationClip>) -> Re
 
 /// Stores the named parts of the song. They change nothing in the sound.
 #[tauri::command]
+fn set_midi_controls(state: State<AppState>, controls: Vec<engine::MidiControl>) -> Result<(), String> {
+    state.daw.lock().map_err(|e| e.to_string())?.project.midi_controls = controls;
+    Ok(())
+}
+
+#[tauri::command]
 fn set_markers(state: State<AppState>, markers: Vec<engine::SongMarker>) -> Result<(), String> {
     state.daw.lock().map_err(|e| e.to_string())?.project.markers = markers;
     Ok(())
@@ -3316,6 +3322,7 @@ fn main() {
             set_arrangement,
             set_automation,
             set_markers,
+            set_midi_controls,
             set_song_mode,
             set_position,
             export_song,

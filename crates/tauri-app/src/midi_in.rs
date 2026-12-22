@@ -4,6 +4,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use dspf_host::{AFTERTOUCH, PITCH_BEND};
 use engine::EngineCommand;
 use midir::{Ignore, MidiInput, MidiInputConnection};
 use serde::Serialize;
@@ -14,8 +15,12 @@ use tauri::{Emitter, Manager};
 pub enum MidiMsg {
     NoteOn { channel: u8, note: u8, velocity: u8 },
     NoteOff { channel: u8, note: u8 },
-    /// Sustain, mod wheel and the rest of the controllers. Only sustain does something.
+    /// Sustain, mod wheel and the rest of the controllers.
     Controller { channel: u8, controller: u8, value: u8 },
+    /// 0..1, and 0.5 at rest.
+    PitchBend { channel: u8, value: f32 },
+    /// How hard the keys are held down, all together.
+    Aftertouch { channel: u8, value: u8 },
 }
 
 /// Parses one raw MIDI message. Note-on with velocity 0 is a note-off.
@@ -28,6 +33,33 @@ pub fn parse(bytes: &[u8]) -> Option<MidiMsg> {
         }
         (0x90, [note, _, ..]) | (0x80, [note, _, ..]) => Some(MidiMsg::NoteOff { channel, note: note & 0x7f }),
         (0xB0, [controller, value, ..]) => Some(MidiMsg::Controller { channel, controller: controller & 0x7f, value: value & 0x7f }),
+        (0xE0, [low, high, ..]) => {
+            let v = (*low & 0x7f) as i32 + ((*high & 0x7f) as i32) * 128 - 8192;
+            // One step less upwards than downwards, but both ends are reached and the middle is exact.
+            let value = if v < 0 { v as f32 / 16384.0 } else { v as f32 / 16382.0 };
+            Some(MidiMsg::PitchBend { channel, value: 0.5 + value })
+        }
+        (0xD0, [value, ..]) => Some(MidiMsg::Aftertouch { channel, value: value & 0x7f }),
+        _ => None,
+    }
+}
+
+/// A knob, fader or wheel that moved, numbered as in `engine::MidiControl`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+struct Moved {
+    controller: u8,
+    channel: u8,
+    /// 0..1
+    value: f32,
+}
+
+/// `None` for the sustain pedal, which `Keys` takes care of, and for messages that aren't knobs.
+fn moved(msg: MidiMsg) -> Option<Moved> {
+    match msg {
+        MidiMsg::Controller { controller, .. } if controller == SUSTAIN || controller >= 120 => None,
+        MidiMsg::Controller { channel, controller, value } => Some(Moved { controller, channel, value: value as f32 / 127.0 }),
+        MidiMsg::PitchBend { channel, value } => Some(Moved { controller: PITCH_BEND, channel, value }),
+        MidiMsg::Aftertouch { channel, value } => Some(Moved { controller: AFTERTOUCH, channel, value: value as f32 / 127.0 }),
         _ => None,
     }
 }
@@ -75,15 +107,24 @@ struct Keys {
     sounding: [Option<u32>; 128],
     pressed: [bool; 128],
     pedal: bool,
+    /// The channel the pitch wheel bends at the moment.
+    bent: Option<u32>,
 }
 
 impl Default for Keys {
     fn default() -> Self {
-        Self { sounding: [None; 128], pressed: [false; 128], pedal: false }
+        Self { sounding: [None; 128], pressed: [false; 128], pedal: false, bent: None }
     }
 }
 
 impl Keys {
+    /// The channel that has to go back to its pitch, because the wheel now bends another one.
+    fn bend(&mut self, value: f32, channel_id: u32) -> Option<u32> {
+        let left = self.bent.filter(|old| *old != channel_id);
+        self.bent = (value != 0.5).then_some(channel_id);
+        left
+    }
+
     fn handle(&mut self, msg: MidiMsg, channel_id: u32) -> Vec<Played> {
         match msg {
             MidiMsg::NoteOn { note, velocity, .. } => {
@@ -105,7 +146,7 @@ impl Keys {
                 }
                 (0..128u8).filter(|n| !self.pressed[*n as usize]).collect::<Vec<_>>().into_iter().filter_map(|n| self.release(n)).collect()
             }
-            MidiMsg::Controller { .. } => Vec::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -146,10 +187,24 @@ pub fn connect(app: &tauri::AppHandle, state: &MidiState, name: Option<String>) 
                 // Before waiting for anything: this is when the key was pressed.
                 let step = app_state.telemetry.heard_step();
                 let mut played = Vec::new();
+                let moved = moved(msg);
+                if let Some(m) = moved {
+                    let _ = handle.emit("midi-control", m);
+                }
                 if let Ok(daw) = app_state.daw.lock() {
                     let target = app_state.midi.target();
                     let channels = &daw.project.channels;
                     let Some(channel) = channels.iter().find(|c| c.id == target).or(channels.first()).map(|c| c.id) else { return };
+                    // What was given something else to move no longer reaches the instrument.
+                    let taken = |m: &Moved| daw.project.midi_controls.iter().any(|c| (c.controller, c.channel) == (m.controller, m.channel));
+                    if let Some(Moved { controller, value, .. }) = moved.filter(|m| !taken(m)) {
+                        if controller == PITCH_BEND {
+                            if let Some(channel_id) = keys.bend(value, channel) {
+                                daw.engine.send(EngineCommand::MidiControl { channel_id, controller, value: 0.5 });
+                            }
+                        }
+                        daw.engine.send(EngineCommand::MidiControl { channel_id: channel, controller, value });
+                    }
                     played = keys.handle(msg, channel);
                     for p in &played {
                         let (channel_id, note) = (p.channel_id, p.note);
@@ -208,7 +263,16 @@ mod tests {
     #[test]
     fn controllers_and_other_messages() {
         assert_eq!(parse(&[0xB0, 64, 127]), Some(MidiMsg::Controller { channel: 0, controller: 64, value: 127 }));
-        assert_eq!(parse(&[0xE0, 0, 64]), None, "pitch bend is ignored");
+        let bend = |low, high| parse(&[0xE1, low, high]);
+        assert_eq!(bend(0, 64), Some(MidiMsg::PitchBend { channel: 1, value: 0.5 }));
+        assert_eq!(bend(0, 0), Some(MidiMsg::PitchBend { channel: 1, value: 0.0 }));
+        assert_eq!(bend(127, 127), Some(MidiMsg::PitchBend { channel: 1, value: 1.0 }));
+        assert_eq!(parse(&[0xD0, 90]), Some(MidiMsg::Aftertouch { channel: 0, value: 90 }));
+        assert_eq!(moved(parse(&[0xB2, 21, 127]).unwrap()), Some(Moved { controller: 21, channel: 2, value: 1.0 }));
+        assert_eq!(moved(parse(&[0xB0, 64, 127]).unwrap()), None, "sustain");
+        assert_eq!(moved(parse(&[0xB0, 123, 0]).unwrap()), None, "all notes off");
+        let mut keys = Keys::default();
+        assert_eq!([keys.bend(0.7, 1), keys.bend(0.8, 1), keys.bend(0.8, 2), keys.bend(0.5, 2), keys.bend(0.5, 3)], [None, None, Some(1), None, None]);
         assert_eq!(parse(&[0xF8]), None, "clock");
         assert_eq!(parse(&[]), None);
         assert_eq!(parse(&[0x90, 60]), None, "truncated");

@@ -79,7 +79,9 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
   the tempo can still be changed. The recording ends where the song ends, and in pattern mode a frozen
   instrument is silent. After changing its notes choose **Freeze again**, or **Unfreeze** to have the
   instrument back.
-- **MIDI input.** Pick a hardware controller in the status bar and play the selected instrument.
+- **MIDI input.** Pick a hardware controller in the status bar and play the selected instrument, with
+  its pitch and mod wheels. Right-click any knob or fader and choose **Learn MIDI control** to move it
+  from the controller.
 - **Command line and MCP.** `ghostnote` renders, exports and checks projects without the app, and
   `ghostnote mcp` lets an AI agent do the same, including writing a whole song from a description
   and rendering it. See [`docs/CLI.md`](docs/CLI.md).

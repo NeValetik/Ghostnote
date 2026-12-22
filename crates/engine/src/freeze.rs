@@ -65,8 +65,9 @@ pub fn same_performance(then: &Project, now: &Project, channel: u32) -> bool {
 }
 
 fn move_automation(p: &mut Project, from: u32, to: u32) {
-    for a in &mut p.automation {
-        match &mut a.target {
+    let targets = p.automation.iter_mut().map(|a| &mut a.target).chain(p.midi_controls.iter_mut().map(|m| &mut m.target));
+    for target in targets {
+        match target {
             AutomationTarget::ChannelVolume { channel } | AutomationTarget::ChannelPan { channel } if *channel == from => *channel = to,
             _ => {}
         }

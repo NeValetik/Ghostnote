@@ -22,7 +22,7 @@ import type {
   MixerInsert,
   PianoNote,
   Pattern,
-  PluginDescriptor, SongMarker,
+  PluginDescriptor, MidiControl, SongMarker,
   Project,
   RecordRequest,
   Recorded,
@@ -1505,6 +1505,15 @@ export interface MidiActivity {
 
 const midiListeners = new Set<(e: MidiActivity) => void>();
 
+/** A knob, fader or wheel of a controller moved; numbered as in `MidiControl`. */
+export interface MidiMove {
+  controller: number;
+  channel: number;
+  /** 0..1 */
+  value: number;
+}
+const midiMoveListeners = new Set<(e: MidiMove) => void>();
+
 type MidiAccessLike = { inputs: Map<string, { name?: string | null; onmidimessage: ((ev: { data?: Uint8Array | null }) => void) | null }> };
 let webMidi: Promise<MidiAccessLike | null> | null = null;
 /** Web MIDI, asked for once; null where the browser has none or the user said no. */
@@ -1515,14 +1524,16 @@ function webMidiAccess(): Promise<MidiAccessLike | null> {
   return webMidi;
 }
 
-/** One raw MIDI message: a note on or off, or a controller. Note-on with velocity 0 is a note-off. */
-export function parseMidiMessage(bytes: number[]): { kind: "on"; note: number; velocity: number } | { kind: "off"; note: number } | { kind: "cc" } | null {
+/** One raw MIDI message: a note on or off, or a knob or wheel. Note-on with velocity 0 is a note-off. */
+export function parseMidiMessage(bytes: number[]): { kind: "on"; note: number; velocity: number } | { kind: "off"; note: number } | ({ kind: "move" } & MidiMove) | null {
   if (bytes.length < 3) return null;
   const [status, a, b] = bytes;
   const type = status & 0xf0;
   if (type === 0x90 && b > 0) return { kind: "on", note: a & 0x7f, velocity: b & 0x7f };
   if (type === 0x90 || type === 0x80) return { kind: "off", note: a & 0x7f };
-  if (type === 0xb0) return { kind: "cc" };
+  // Sustain, and "all notes off" and the like, aren't knobs.
+  if (type === 0xb0 && a !== 64 && a < 120) return { kind: "move", controller: a, channel: status & 0x0f, value: (b & 0x7f) / 127 };
+  if (type === 0xe0) return { kind: "move", controller: 129, channel: status & 0x0f, value: Math.min(1, (a + b * 128) / 16383) };
   return null;
 }
 
@@ -2526,7 +2537,8 @@ export const dawBridge = {
     if (!input) throw new Error(`MIDI input "${name}" is not connected`);
     input.onmidimessage = (ev) => {
       const msg = parseMidiMessage(ev.data ? [...ev.data] : []);
-      if (!msg || msg.kind === "cc") return;
+      if (!msg) return;
+      if (msg.kind === "move") return midiMoveListeners.forEach((fn) => fn(msg));
       const ch = mockProject.channels.find((c) => c.id === midiTarget) ?? mockProject.channels[0];
       if (ch && msg.kind === "on") auditionSynthPreview(ch.name, msg.note);
       midiListeners.forEach((fn) => fn({ note: msg.note, velocity: msg.kind === "on" ? msg.velocity : 0, on: msg.kind === "on", channel_id: ch?.id ?? 0, step: mockPlayhead }));
@@ -2538,6 +2550,20 @@ export const dawBridge = {
   async setMidiTarget(channelId: number) {
     midiTarget = channelId;
     if (isTauri) return invoke<void>("set_midi_target", { channelId });
+  },
+
+  onMidiControl(cb: (e: MidiMove) => void): () => void {
+    if (!isTauri) {
+      midiMoveListeners.add(cb);
+      return () => midiMoveListeners.delete(cb);
+    }
+    const stop = listen<MidiMove>("midi-control", (ev) => cb(ev.payload));
+    return () => void stop.then((fn) => fn());
+  },
+
+  async setMidiControls(controls: MidiControl[]) {
+    if (isTauri) return invoke<void>("set_midi_controls", { controls });
+    mockProject.midi_controls = controls;
   },
 
   /** Notes arriving from hardware, for the activity light. */

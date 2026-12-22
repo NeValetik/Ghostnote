@@ -321,6 +321,8 @@ pub enum EngineCommand {
         channel_id: u32,
         note: u8,
     },
+    /// A wheel or knob of a MIDI keyboard, for the instrument itself; see `PluginInstance::midi_control`.
+    MidiControl { channel_id: u32, controller: u8, value: f32 },
     /// Play the arrangement (true) or loop the current pattern (false).
     SetSongMode(bool),
     /// Loop the pattern over at least this many steps, so that notes can be recorded past its end.
@@ -779,6 +781,11 @@ impl AudioState {
                     {
                         ch.pending_preview
                             .push(DspfEvent::note_on(0, note, velocity));
+                    }
+                }
+                EngineCommand::MidiControl { channel_id, controller, value } => {
+                    if let Some(ch) = self.channels.iter_mut().find(|c| c.channel_id == channel_id) {
+                        ch.plugin.midi_control(controller, value);
                     }
                 }
                 EngineCommand::PreviewNoteOff { channel_id, note } => {

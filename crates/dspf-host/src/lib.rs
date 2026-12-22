@@ -68,6 +68,17 @@ pub const PARAM_CLIP_BEFORE: u32 = 0xFFFF_0005;
 pub const PARAM_CLIP_AFTER: u32 = 0xFFFF_0006;
 
 /// Unified runtime interface over both built-in Rust plugins and external C-ABI plugins.
+/// Controller numbers past the 128 of MIDI, the same as in VST3.
+pub const AFTERTOUCH: u8 = 128;
+pub const PITCH_BEND: u8 = 129;
+
+/// How far the pitch wheel bends the built-in instruments, in semitones.
+pub const BEND_RANGE: f32 = 2.0;
+
+pub fn bend_semitones(value: f32) -> f32 {
+    (value.clamp(0.0, 1.0) * 2.0 - 1.0) * BEND_RANGE
+}
+
 pub trait PluginInstance: Send {
     fn reset(&mut self, sample_rate: f32);
     fn params(&self) -> &[ParamInfo];
@@ -100,6 +111,9 @@ pub trait PluginInstance: Send {
     fn meters(&self) -> [f32; 4] {
         [0.0; 4]
     }
+    /// A wheel or knob of a MIDI keyboard moved: controllers 0-127, `AFTERTOUCH` or `PITCH_BEND`.
+    /// `value` is 0..1; the pitch wheel rests at 0.5. Counts from the next `process` on.
+    fn midi_control(&mut self, _controller: u8, _value: f32) {}
     /// Start `note` as if it had already been sounding for `elapsed_secs`, releasing whatever was
     /// playing before. Used when playback starts in the middle of a note. Returns false when the
     /// plugin can't start a note part-way (a synth, say), and then nothing is changed.
@@ -156,6 +170,12 @@ impl<P: DspfPlugin> PluginInstance for BuiltinInstance<P> {
 
     fn meters(&self) -> [f32; 4] {
         self.plugin.meters()
+    }
+
+    fn midi_control(&mut self, controller: u8, value: f32) {
+        if controller == PITCH_BEND {
+            self.plugin.pitch_bend(bend_semitones(value));
+        }
     }
 
     fn process(

@@ -71,6 +71,8 @@ pub struct SubSynth {
     release_ms: f32,
     voices: [Voice; MAX_VOICES],
     voice_counter: u64,
+    /// What the pitch wheel multiplies frequencies by.
+    bend: f32,
 }
 
 impl SubSynth {
@@ -164,6 +166,7 @@ impl DspfPlugin for SubSynth {
             release_ms: 180.0,
             voices: [Voice::default(); MAX_VOICES],
             voice_counter: 0,
+            bend: 1.0,
         }
     }
 
@@ -204,6 +207,10 @@ impl DspfPlugin for SubSynth {
             7 => self.release_ms = value.clamp(10.0, 1500.0),
             _ => {}
         }
+    }
+
+    fn pitch_bend(&mut self, semitones: f32) {
+        self.bend = 2f32.powf(semitones / 12.0);
     }
 
     fn process(
@@ -275,7 +282,7 @@ impl DspfPlugin for SubSynth {
                     EnvStage::Idle => continue,
                 }
 
-                let base_hz = midi_to_hz(v.note);
+                let base_hz = midi_to_hz(v.note) * self.bend;
                 let inc_a = TAU * (base_hz * detune_ratio) / sr;
                 let inc_b = TAU * (base_hz / detune_ratio) / sr;
                 v.phase_a = (v.phase_a + inc_a) % TAU;

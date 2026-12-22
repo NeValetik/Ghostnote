@@ -56,6 +56,23 @@ fn what_was_saved_is_what_reopens() {
 }
 
 #[test]
+fn midi_controls_are_saved() {
+    let t = tempfile::tempdir().unwrap();
+    let path = t.path().join("a.gnote");
+    let mut p = Project::starter();
+    let on = |channel| engine::AutomationTarget::ChannelVolume { channel };
+    let control = |controller, target| engine::MidiControl { controller, channel: 2, target };
+    p.midi_controls = vec![control(21, on(p.channels[1].id)), control(7, engine::AutomationTarget::MasterVolume)];
+    let kept = p.midi_controls.clone();
+    p.midi_controls.push(control(8, on(999)));
+    p.normalize();
+    assert_eq!(p.midi_controls, kept, "nothing is left of a removed channel");
+    Document::create(&path, &mut p, "x").unwrap();
+    let (_doc, back, _) = Document::open(&path).unwrap();
+    assert_eq!(back.midi_controls, kept);
+}
+
+#[test]
 fn song_markers_are_saved_in_order() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("song.gnote");
