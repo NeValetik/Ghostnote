@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { getSetting } from "../settings/settings";
 import {
   Search,
   RefreshCw,
@@ -22,6 +23,8 @@ import type { BrowserNode, PluginDescriptor, Project } from "../types";
 import { beginDrag } from "../dnd";
 import { usePaneFocus } from "../paneFocus";
 import { PluginIcon } from "./PluginIcon";
+import { accent, accentHi } from "../settings/accent";
+import { useSetting } from "../settings/settings";
 
 interface RightBrowserProps {
   project: Project;
@@ -100,8 +103,9 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
   const waveCanvasRef = useRef<HTMLCanvasElement>(null);
   const q = query.trim().toLowerCase();
 
-  const toggleExpand = (key: string) => {
-    setExpanded((prev) => ({ ...prev, [key]: !(prev[key] ?? true) }));
+  /** `open`: whether it shows as open now; folders deeper down start closed. */
+  const toggleExpand = (key: string, open = expanded[key] ?? true) => {
+    setExpanded((prev) => ({ ...prev, [key]: !open }));
   };
 
   // Big preview: real waveform that draws in on selection, with a cursor while it plays.
@@ -113,6 +117,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
   const revealStartRef = useRef(0);
   const playRef = useRef<PreviewHandle | null>(null);
   const loopRef = useRef(0);
+  const accentId = useSetting("appearance.accent");
 
   const drawPreviewFrame = (): boolean => {
     const canvas = waveCanvasRef.current;
@@ -142,8 +147,8 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
     const peaks = peaksRef.current;
     if (peaks) {
       drawPeaks(ctx, w, h, peaks, {
-        color: "rgba(154,140,236,0.6)",
-        playedColor: "#b2a8f2",
+        color: accent(0.6),
+        playedColor: accentHi(),
         reveal,
         playPos: playPos >= 0 ? Math.max(0, playPos) : -1,
       });
@@ -165,7 +170,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
     startPreviewLoop();
     // startPreviewLoop only touches refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewPeaks]);
+  }, [previewPeaks, accentId]);
 
   useEffect(() => () => cancelAnimationFrame(loopRef.current), []);
 
@@ -221,7 +226,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
           onPointerDown={(e) => beginDrag(e, { kind: "sample", path: node.path, name: node.name })}
           onClick={() => {
             setActiveItem({ name: node.name, kind: "audio", path: node.path });
-            playFile(node.path);
+            if (getSetting("browser.preview")) playFile(node.path);
             onSetHint(`${node.name} — drag to the rack or double-click to add a sampler`);
           }}
           onDoubleClick={() => onAddSampleChannel(node.path)}
@@ -245,7 +250,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
         <div
           className="browser-folder"
           style={{ paddingLeft: 8 + depth * 12 }}
-          onClick={() => toggleExpand(node.path)}
+          onClick={() => toggleExpand(node.path, isOpen)}
         >
           <ChevronRight size={11} className={`chev ${isOpen ? "open" : ""}`} />
           {isOpen ? <FolderOpen size={12} className="folder-icon" /> : <Folder size={12} className="folder-icon" />}
@@ -341,7 +346,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
                       onPointerDown={(e) => beginDrag(e, { kind: "plugin", pluginId: plug.id, name: plug.name })}
                       onClick={() => {
                         setActiveItem({ name: plug.name, kind: "synth", midi: 60 });
-                        playSynth(plug.name, 60);
+                        if (getSetting("browser.preview")) playSynth(plug.name, 60);
                         onSetHint(`${plug.name} — double-click to add`);
                       }}
                       onDoubleClick={() => onAddChannel(plug.id)}

@@ -12,12 +12,16 @@ use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance};
 use vst_host::{EditorHandle, EditorWindow, VstFile, VstFormat, VstInfo};
 use engine::{
     ArrangementClip, AudioChannelInit, AutomationClip, AudioEngine, AudioTelemetry, Channel, EffectSlot,
-    EngineCommand, ExportFormat, FX_SLOTS, MIXER_INSERTS, MixerInsert, Pattern, PianoNote,
+    EngineCommand, ExportFormat, FX_SLOTS, MIXER_INSERTS, Pattern, PianoNote,
     PluginGarbage, Project, RecordPhase, RenderChannel, RenderFxSlot, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
 };
 mod document;
+mod history;
 mod midi_in;
 mod recording;
+mod recovery;
+mod routing;
+mod samples;
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
@@ -277,6 +281,7 @@ struct DawState {
     fx_editor_windows: HashMap<(usize, usize), EditorWindow>,
     /// Decoded audio for sampler channels, by file path.
     sample_cache: HashMap<String, SampleData>,
+    samples: samples::Samples,
     /// A song export is rendering in the background.
     exporting: bool,
     /// Set to stop the running export.
@@ -284,6 +289,7 @@ struct DawState {
     /// The `.gnote` file this project lives in. `None` until an unsaved project is saved.
     document: Option<ghostnote_project::Document>,
     recording: recording::RecordState,
+    recovery: recovery::Recovery,
 }
 
 struct AppState {
@@ -316,6 +322,7 @@ impl DawState {
         );
 
         let vst_files = scan_vst_files(&plugins_dir);
+        let recovery = recovery::Recovery::new(&project);
 
         let mut state = Self {
             project,
@@ -331,10 +338,12 @@ impl DawState {
             fx_editors: HashMap::new(),
             fx_editor_windows: HashMap::new(),
             sample_cache: HashMap::new(),
+            samples: samples::Samples::default(),
             exporting: false,
             export_cancel: Arc::new(AtomicBool::new(false)),
             document: None,
             recording: recording::RecordState::default(),
+            recovery,
         };
 
         state.sync_all_channels_to_engine();
@@ -384,9 +393,8 @@ impl DawState {
     fn create_instance(&mut self, ch: &Channel) -> Result<Box<dyn PluginInstance>, String> {
         let sr = self.engine.sample_rate();
         if ch.plugin_id == SAMPLER_ID {
-            let path = ch.sample_path.as_deref().ok_or("Sampler channel has no sample")?;
-            let data = self.load_sample(path)?;
-            return Ok(Box::new(SamplerInstance::new(data, sr)));
+            let (sound, slot) = self.live_sound(ch)?;
+            return Ok(Box::new(SamplerInstance::with_slot(sound, sr, slot)));
         }
         if let Some((format, path)) = self.vst_location(ch) {
             let (inst, info, editor) = vst_host::load(format, &path, sr)?;
@@ -588,7 +596,7 @@ impl DawState {
             if only.is_some_and(|ids| !ids.contains(&ch.id)) {
                 continue;
             }
-            match self.render_instance(ch, sample_rate) {
+            match self.render_instance(ch, project.bpm, sample_rate) {
                 Ok(plugin) => channels.push(RenderChannel { channel_id: ch.id, plugin }),
                 Err(err) => log::warn!("Export: skipping {}: {err}", ch.name),
             }
@@ -599,7 +607,6 @@ impl DawState {
             let wanted = match &fx {
                 FxScope::All => true,
                 FxScope::Inserts(list) => list.contains(&(b + 1)),
-                FxScope::None => false,
             };
             if wanted {
                 for (slot, fx_opt) in ins.effects.iter().enumerate() {
@@ -679,6 +686,7 @@ impl DawState {
                 }
             }
         }
+        self.sync_routing();
         self.engine
             .send(EngineCommand::UpdatePattern(self.project.active_pattern().clone()));
         self.sync_song();
@@ -700,11 +708,10 @@ impl DawState {
     /// A second instance of a channel's plugin for offline rendering, set up like the live one:
     /// for VSTs a copy of the live plugin's full state (including edits made in its window),
     /// otherwise the channel's parameter values.
-    fn render_instance(&mut self, ch: &Channel, sample_rate: f32) -> Result<Box<dyn PluginInstance>, String> {
+    fn render_instance(&mut self, ch: &Channel, bpm: f32, sample_rate: f32) -> Result<Box<dyn PluginInstance>, String> {
         if ch.plugin_id == SAMPLER_ID {
-            let path = ch.sample_path.as_deref().ok_or("Sampler channel has no sample")?;
-            let data = self.load_sample(path)?;
-            let mut inst: Box<dyn PluginInstance> = Box::new(SamplerInstance::new(data, sample_rate));
+            let sound = self.render_sound(ch, bpm)?;
+            let mut inst: Box<dyn PluginInstance> = Box::new(SamplerInstance::new(sound, sample_rate));
             for &(pid, val) in &ch.param_values {
                 inst.set_param(pid, val);
             }
@@ -1008,6 +1015,7 @@ fn set_bpm(state: State<AppState>, bpm: f32) -> Result<f32, String> {
     let clamped = bpm.clamp(40.0, 260.0);
     daw.project.bpm = clamped;
     daw.engine.send(EngineCommand::SetBpm(clamped));
+    daw.refresh_samples();
     Ok(clamped)
 }
 
@@ -1133,6 +1141,8 @@ fn add_channel(
         param_values,
         mixer_track: daw.project.free_mixer_track(),
         sample_path: None,
+        stretch: None,
+        slices: Vec::new(),
         plugin_path: None,
     };
 
@@ -1169,6 +1179,8 @@ fn add_vst_channel(
         param_values: Vec::new(),
         mixer_track: daw.project.free_mixer_track(),
         sample_path: None,
+        stretch: None,
+        slices: Vec::new(),
         plugin_path: Some(file.path.to_string_lossy().into_owned()),
     };
     // Loaded here, on the main thread, before the audio thread ever sees it.
@@ -1254,6 +1266,8 @@ fn add_sample_channel(
         param_values,
         mixer_track: daw.project.free_mixer_track(),
         sample_path: Some(path),
+        stretch: None,
+        slices: Vec::new(),
         plugin_path: None,
     };
     let init = daw
@@ -1299,7 +1313,7 @@ fn drop_sample_to_arrangement(
         .project
         .channels
         .iter()
-        .find(|c| c.sample_path.as_deref() == Some(path.as_str()))
+        .find(|c| c.sample_path.as_deref() == Some(path.as_str()) && c.slices.is_empty())
     {
         existing.id
     } else {
@@ -1322,6 +1336,8 @@ fn drop_sample_to_arrangement(
             param_values,
             mixer_track: daw.project.free_mixer_track(),
             sample_path: Some(path.clone()),
+            stretch: None,
+            slices: Vec::new(),
             plugin_path: None,
         };
         let init = daw
@@ -1335,7 +1351,10 @@ fn drop_sample_to_arrangement(
         id
     };
 
-    let dur_sec = sample.len() as f32 / sample.sample_rate.max(1.0);
+    // A channel that was there before may play the file stretched.
+    let bpm = daw.project.bpm;
+    let ratio = daw.project.channels.iter().find(|c| c.id == channel_id).map_or(1.0, |c| c.stretch_ratio(bpm));
+    let dur_sec = sample.len() as f32 / sample.sample_rate.max(1.0) * ratio as f32;
     let steps_per_sec = (daw.project.bpm.clamp(40.0, 260.0) / 60.0) * 4.0;
     let note_steps = (dur_sec * steps_per_sec).max(1.0);
     let clip_bars = (note_steps as f64 / 16.0).ceil().max(1.0);
@@ -1423,6 +1442,8 @@ fn drop_plugin_to_arrangement(
             param_values,
             mixer_track: daw.project.free_mixer_track(),
             sample_path: None,
+            stretch: None,
+            slices: Vec::new(),
             plugin_path: None,
         };
         if let Some(init) = daw.instantiate_for_channel(&ch) {
@@ -1509,6 +1530,8 @@ fn replace_channel_sample(
     updated.name = clean_name;
     updated.plugin_id = SAMPLER_ID.into();
     updated.sample_path = Some(path);
+    updated.stretch = None;
+    updated.slices = Vec::new();
     updated.plugin_path = None;
     updated.param_values = param_values;
 
@@ -1540,6 +1563,8 @@ fn replace_channel_plugin(
 
     let mut updated = daw.project.channels[idx].clone();
     updated.sample_path = None;
+    updated.stretch = None;
+    updated.slices = Vec::new();
 
     if plugin_id.starts_with("ext.") {
         let Some(file) = daw
@@ -1761,15 +1786,12 @@ fn set_insert_mix(
     if track == 0 || track > MIXER_INSERTS {
         return Err(format!("Mixer track must be 1–{MIXER_INSERTS}"));
     }
-    let existing_effects = daw.project.mixer[track - 1].effects.clone();
-    let insert = MixerInsert {
-        volume: volume.clamp(0.0, 1.5),
-        pan: pan.clamp(-1.0, 1.0),
-        muted,
-        solo,
-        effects: existing_effects,
-    };
-    daw.project.mixer[track - 1] = insert.clone();
+    let insert = &mut daw.project.mixer[track - 1];
+    insert.volume = volume.clamp(0.0, 1.5);
+    insert.pan = pan.clamp(-1.0, 1.0);
+    insert.muted = muted;
+    insert.solo = solo;
+    let insert = insert.clone();
     daw.engine.send(EngineCommand::SetInsertMix {
         index: track - 1,
         insert,
@@ -1817,6 +1839,7 @@ fn set_fx_slot(
             enabled: false,
             mix: 1.0,
         });
+        daw.sync_routing();
         return Ok(daw.project.clone());
     };
 
@@ -1831,6 +1854,7 @@ fn set_fx_slot(
             param_values: Vec::new(),
             plugin_path: Some(file.path.to_string_lossy().into_owned()),
             mix: 1.0,
+            sidechain: None,
         }
     } else {
         let Some(default_name) = daw.registry.find(&pid).map(|e| e.metadata.name.clone()) else {
@@ -1844,6 +1868,7 @@ fn set_fx_slot(
             param_values: params.iter().map(|p| (p.id, p.default_value)).collect(),
             plugin_path: None,
             mix: 1.0,
+            sidechain: None,
         }
     };
 
@@ -1865,6 +1890,7 @@ fn set_fx_slot(
         enabled: true,
         mix: 1.0,
     });
+    daw.sync_routing();
     Ok(daw.project.clone())
 }
 
@@ -1952,6 +1978,7 @@ fn move_fx_slot(
         daw.fx_editor_windows.insert((bus, from), w);
     }
     daw.engine.send(EngineCommand::MoveFxSlot { bus, from, to });
+    daw.sync_routing();
     Ok(daw.project.clone())
 }
 
@@ -2072,7 +2099,6 @@ enum FxScope {
     All,
     /// Only these inserts (1-based); no master effects.
     Inserts(Vec<usize>),
-    None,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2262,11 +2288,9 @@ fn export_stems(
     let mut jobs = Vec::with_capacity(groups.len());
     for (i, group) in groups.iter().enumerate() {
         let stem = engine::stem_project(&project, group);
-        let fx = match group.insert {
-            Some(track) => FxScope::Inserts(vec![track as usize]),
-            None => FxScope::None,
-        };
-        let graph = daw.build_render_graph(&stem, sample_rate, Some(&group.channel_ids), fx);
+        let needs = engine::stem_needs(&project, group);
+        let fx = FxScope::Inserts(needs.inserts);
+        let graph = daw.build_render_graph(&stem, sample_rate, Some(&needs.channel_ids), fx);
         let file = dir.join(format!("{}.wav", engine::stem_file_stem(i, group)));
         jobs.push((stem, graph, file));
     }
@@ -2404,6 +2428,7 @@ fn import_midi(state: State<AppState>) -> Result<Option<MidiImportDto>, String> 
     if plan.bpm.is_some() {
         let bpm = daw.project.bpm;
         daw.engine.send(EngineCommand::SetBpm(bpm));
+        daw.refresh_samples();
     }
     daw.sync_active_pattern();
     daw.sync_song();
@@ -2593,6 +2618,7 @@ fn new_project(state: State<AppState>) -> Result<Project, String> {
         .send(EngineCommand::SetMetronome(daw.project.metronome));
     daw.sync_all_channels_to_engine();
     update_channel_ids(&state, &daw.project);
+    daw.mark_clean();
     Ok(daw.project.clone())
 }
 
@@ -2610,6 +2636,7 @@ fn load_starter_project(state: State<AppState>) -> Result<Project, String> {
         .send(EngineCommand::SetMetronome(daw.project.metronome));
     daw.sync_all_channels_to_engine();
     update_channel_ids(&state, &daw.project);
+    daw.mark_clean();
     Ok(daw.project.clone())
 }
 
@@ -2851,6 +2878,8 @@ fn fresh_project(name: &str, sample_folders: &[PathBuf]) -> Project {
                 param_values: sampler_params.clone(),
                 mixer_track: None,
                 sample_path: Some(path.to_string_lossy().into_owned()),
+                stretch: None,
+                slices: Vec::new(),
                 plugin_path: None,
             });
         }
@@ -3032,6 +3061,11 @@ fn main() {
         .manage(app_state)
         .setup(|app| {
             let app_handle = app.handle().clone();
+            samples::start(app_handle.clone());
+
+            if let (Some(dir), Ok(mut daw)) = (recovery::data_dir(&app_handle), app.state::<AppState>().daw.lock()) {
+                daw.recovery.open(dir);
+            }
 
             // Register bundled packs shipped inside Tauri's resource_dir (production builds).
             if let Ok(res_dir) = app.path().resource_dir() {
@@ -3095,6 +3129,16 @@ fn main() {
             rename_pattern,
             delete_pattern,
             open_link,
+            history::history_apply,
+            samples::sample_info,
+            samples::detect_slices,
+            samples::set_sample_stretch,
+            samples::slice_to_pattern,
+            recovery::autosave,
+            recovery::recovery_list,
+            recovery::recovery_restore,
+            recovery::recovery_discard,
+            recovery::set_version_author,
             document::project_new_dialog,
             document::project_save_as_dialog,
             document::project_import_folder_dialog,
@@ -3120,6 +3164,12 @@ fn main() {
             document::vcs_open_version,
             document::vcs_version_changes,
             document::vcs_export_version,
+            routing::set_insert_output,
+            routing::create_group,
+            routing::set_insert_send,
+            routing::set_insert_send_level,
+            routing::set_insert_name,
+            routing::set_fx_sidechain,
             get_telemetry,
             set_spectrum_bus,
             export_stems,
@@ -3197,6 +3247,9 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while building Ghostnote")
         .run(|app, event| {
+            if let tauri::RunEvent::Exit = &event {
+                recovery::flush(&app.state::<AppState>());
+            }
             // macOS hands a double-clicked file over as an event, not as an argument.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = &event {
@@ -3206,8 +3259,6 @@ fn main() {
                     }
                 }
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
         });
 }
 

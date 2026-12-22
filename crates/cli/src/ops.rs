@@ -17,7 +17,7 @@ use engine::{
     SongSchedule,
 };
 use ghostnote_project as gp;
-use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance};
+use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance, Sound, stretch::stretch};
 use serde::Serialize;
 use vst_host::{EditorHandle, VstFile, VstInfo};
 
@@ -143,12 +143,13 @@ impl Headless {
         Ok(d)
     }
 
-    fn instrument(&mut self, ch: &Channel, sr: f32) -> Result<Box<dyn PluginInstance>> {
+    fn instrument(&mut self, ch: &Channel, bpm: f32, sr: f32) -> Result<Box<dyn PluginInstance>> {
         let mut inst: Box<dyn PluginInstance> = if ch.plugin_id.starts_with("ext.") {
             self.load_vst(&ch.plugin_id, ch.plugin_path.as_deref(), sr)?.plugin
         } else if ch.plugin_id == SAMPLER_ID {
             let path = ch.sample_path.as_deref().ok_or("the sampler has no sample")?;
-            Box::new(SamplerInstance::new(self.sample(path)?, sr))
+            let ratio = ch.stretch_ratio(bpm);
+            Box::new(SamplerInstance::new(Sound::new(stretch(&self.sample(path)?, ratio), ratio, &ch.slices), sr))
         } else {
             self.registry.instantiate(&ch.plugin_id, sr).map_err(|e| e.to_string())?
         };
@@ -177,7 +178,7 @@ impl Headless {
             if only.is_some_and(|ids| !ids.contains(&ch.id)) {
                 continue;
             }
-            match self.instrument(ch, sr) {
+            match self.instrument(ch, project.bpm, sr) {
                 Ok(plugin) => g.channels.push(RenderChannel { channel_id: ch.id, plugin }),
                 Err(e) => g.warnings.push(format!("{} ({}): left out: {e}", ch.name, ch.plugin_id)),
             }
@@ -187,7 +188,6 @@ impl Headless {
             let wanted = match &fx {
                 Fx::All => true,
                 Fx::Inserts(list) => list.contains(&(b + 1)),
-                Fx::None => false,
             };
             if wanted {
                 for (slot, e) in ins.effects.iter().enumerate() {
@@ -220,7 +220,6 @@ pub enum Fx {
     All,
     /// Only these mixer tracks (1-based); no master effects.
     Inserts(Vec<usize>),
-    None,
 }
 
 pub struct Graph {
@@ -508,11 +507,9 @@ pub fn stems(l: &Loaded, h: &mut Headless, out_dir: &Path, sample_rate: u32, bit
         let file = out_dir.join(format!("{}.wav", engine::stem_file_stem(i, group)));
         refuse_overwrite(&file, overwrite)?;
         let stem = engine::stem_project(&l.project, group);
-        let fx = match group.insert {
-            Some(t) => Fx::Inserts(vec![t as usize]),
-            None => Fx::None,
-        };
-        let Graph { mut channels, mut insert_fx, mut master_fx, warnings: w } = h.graph(&stem, sample_rate as f32, Some(&group.channel_ids), fx);
+        let needs = engine::stem_needs(&l.project, group);
+        let fx = Fx::Inserts(needs.inserts);
+        let Graph { mut channels, mut insert_fx, mut master_fx, warnings: w } = h.graph(&stem, sample_rate as f32, Some(&needs.channel_ids), fx);
         warnings.extend(w);
         let mut audio = engine::render_song_with_fx(&stem, &mut channels, &mut insert_fx, &mut master_fx, sample_rate as f32, |p| {
             progress((i as f32 + p) / total as f32);
@@ -601,6 +598,8 @@ pub fn midi_import(l: &mut Loaded, h: &mut Headless, midi: &Path, save: bool) ->
             param_values,
             mixer_track: l.project.free_mixer_track(),
             sample_path: None,
+            stretch: None,
+            slices: Vec::new(),
             plugin_path: None,
         });
         for pat in &mut l.project.patterns {
@@ -663,4 +662,85 @@ pub fn plugin_install(l: &Loaded, h: &Headless, ids: &[String], progress: &mut d
         out.push(outcome);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine::{ArrangementClip, SampleStretch, StretchMode};
+
+    /// Where the sound rises out of silence, in seconds.
+    fn hits(audio: &RenderedAudio) -> Vec<f32> {
+        let (mut out, mut quiet) = (Vec::new(), usize::MAX / 2);
+        for (i, x) in audio.left.iter().enumerate() {
+            if x.abs() < 0.02 {
+                quiet += 1;
+                continue;
+            }
+            if quiet > audio.sample_rate as usize / 10 {
+                out.push(i as f32 / audio.sample_rate as f32);
+            }
+            quiet = 0;
+        }
+        out
+    }
+
+    #[test]
+    fn a_stretched_sample_is_in_time_at_any_tempo_and_when_sliced() {
+        const SR: u32 = 44_100;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("loop.wav");
+        // Four beats at 60 BPM: a short 200 Hz blip on each.
+        let data: Vec<f32> = (0..4 * SR as usize)
+            .map(|i| {
+                let t = (i % SR as usize) as f32 / SR as f32;
+                (std::f32::consts::TAU * 200.0 * t).cos() * 0.8 * (-t * 40.0).exp()
+            })
+            .collect();
+        engine::write_audio(&file, &RenderedAudio { left: data.clone(), right: data, sample_rate: SR }, ExportFormat::Wav { bits: 24 }).unwrap();
+
+        let mut p = Project::starter();
+        p.channels.truncate(1);
+        let ch = &mut p.channels[0];
+        let id = ch.id;
+        ch.plugin_id = SAMPLER_ID.into();
+        ch.param_values.clear();
+        ch.sample_path = Some(file.to_string_lossy().into_owned());
+        ch.stretch = Some(SampleStretch { mode: StretchMode::FollowTempo, source_bpm: 60.0, ratio: 1.0 });
+        let mut pattern = engine::Pattern::new("Loop", 16, &[id]);
+        pattern.ensure_track(id).notes.push(engine::PianoNote { id: 1, pitch: 60, start_step: 0.0, duration_steps: 16.0, velocity: 1.0 });
+        p.patterns = vec![pattern];
+        p.active_pattern = 0;
+        p.swing = 0.0;
+        p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 1.0, muted: false, offset_bars: 0.0 }];
+
+        let mut h = Headless::new(dir.path());
+        let mut check = |p: &Project, first: usize| {
+            let l = Loaded { project: p.clone(), dir: dir.path().to_path_buf(), document: None, warnings: Vec::new() };
+            let (audio, warnings) = render_audio(&l, &mut h, SR, &mut |_| {}).unwrap();
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let found = hits(&audio);
+            assert_eq!(found.len(), 4 - first, "{} BPM: {found:?}", p.bpm);
+            for (i, at) in found.iter().enumerate() {
+                let want = i as f32 * 60.0 / p.bpm;
+                assert!((at - want).abs() < 0.015, "{} BPM: a hit at {at} instead of {want}", p.bpm);
+            }
+        };
+        for bpm in [60.0, 90.0, 75.0] {
+            p.bpm = bpm;
+            check(&p, 0);
+        }
+        // A clip that starts one beat into the sound.
+        p.arrangement[0].offset_bars = 0.25;
+        p.arrangement[0].length_bars = 0.75;
+        check(&p, 1);
+
+        p.arrangement[0].offset_bars = 0.0;
+        p.arrangement[0].length_bars = 1.0;
+        p.patterns[0].ensure_track(id).notes.clear();
+        assert_eq!(p.write_slices(id, vec![0.0, 1.0, 2.0, 3.0], 4.0), Some(id));
+        check(&p, 0);
+        p.bpm = 100.0;
+        check(&p, 0);
+    }
 }

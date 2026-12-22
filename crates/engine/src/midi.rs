@@ -685,6 +685,8 @@ mod tests {
             param_values: vec![],
             mixer_track: None,
             sample_path: None,
+            stretch: None,
+            slices: Vec::new(),
             plugin_path: None,
         });
         let idx = apply_import(&mut p, &plan, &[id]).unwrap();
@@ -723,6 +725,8 @@ mod tests {
             param_values: vec![],
             mixer_track: None,
             sample_path: None,
+            stretch: None,
+            slices: Vec::new(),
             plugin_path: None,
         });
         apply_import(&mut p, &plan, &[id]).unwrap();

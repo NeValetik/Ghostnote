@@ -74,6 +74,18 @@ pub trait PluginInstance: Send {
         events: &[DspfEvent],
         host: &DspfHostInfo,
     );
+    /// The same as `process` for an effect that listens to another signal (a sidechain). Plugins
+    /// that can't do that ignore the key.
+    fn process_keyed(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        _key: (&[f32], &[f32]),
+        events: &[DspfEvent],
+        host: &DspfHostInfo,
+    ) {
+        self.process(left, right, events, host);
+    }
     /// How many samples later the output comes than the input.
     fn latency(&self) -> u32 {
         0
@@ -148,6 +160,17 @@ impl<P: DspfPlugin> PluginInstance for BuiltinInstance<P> {
         host: &DspfHostInfo,
     ) {
         self.plugin.process(left, right, events, host);
+    }
+
+    fn process_keyed(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        key: (&[f32], &[f32]),
+        events: &[DspfEvent],
+        host: &DspfHostInfo,
+    ) {
+        self.plugin.process_keyed(left, right, key, events, host);
     }
 }
 

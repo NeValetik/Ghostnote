@@ -56,7 +56,38 @@ export interface Channel {
   mixer_track: number | null;
   /** Audio file played by sampler channels. */
   sample_path?: string | null;
+  /** How the sample's length is changed, at the same pitch. Absent: played as it is. */
+  stretch?: SampleStretch | null;
+  /** Where the sample is cut, in seconds of the file; note 60 plays the first slice. */
+  slices?: number[];
 }
+
+export interface SampleStretch {
+  /** In time with the song at any tempo, or always `ratio` times its own length. */
+  mode: "follow_tempo" | "fixed";
+  /** The recording's own tempo. */
+  source_bpm: number;
+  ratio: number;
+}
+
+/** How many times longer than its file a channel's sample is played. Same as in the engine. */
+export function stretchRatio(channel: Channel, bpm: number): number {
+  const s = channel.stretch;
+  if (!s) return 1;
+  return Math.max(0.25, Math.min(4, s.mode === "follow_tempo" ? s.source_bpm / bpm : s.ratio));
+}
+
+/** The sampler's parameter ids, as in `sampler.rs`. */
+export const SAMPLER_PARAM = {
+  start: 5,
+  end: 6,
+  reverse: 7,
+  loop: 8,
+  cutoff: 9,
+  resonance: 10,
+  fadeIn: 11,
+  fadeOut: 12,
+} as const;
 
 /** Plugin id of the built-in sampler that plays dropped audio files. */
 export const SAMPLER_ID = "org.depeche.sampler";
@@ -73,6 +104,14 @@ export interface EffectSlot {
   plugin_path?: string | null;
   /** How much of the effect is heard, 0 to 1. Missing means 1. */
   mix?: number;
+  /** The mixer track (1-based) it listens to instead of its own input. */
+  sidechain?: number | null;
+}
+
+/** A copy of a mixer track, after its fader, that goes into another one. */
+export interface InsertSend {
+  target: number;
+  level: number;
 }
 
 export interface MixerInsert {
@@ -81,6 +120,11 @@ export interface MixerInsert {
   muted: boolean;
   solo: boolean;
   effects?: (EffectSlot | null)[];
+  /** A name of its own, for groups. */
+  name?: string | null;
+  /** The mixer track (1-based) it goes into. Missing means the master. */
+  output?: number | null;
+  sends?: InsertSend[];
 }
 
 export const MIXER_INSERTS = 16;

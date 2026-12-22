@@ -1,14 +1,43 @@
 import React, { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getSynthPeaks, isTauri } from "../bridge";
-import type { Channel, Pattern } from "../types";
+import { SAMPLER_PARAM, stretchRatio, type Channel, type Pattern } from "../types";
 import { sizeCanvas } from "./Waveform";
+import { accent } from "../settings/accent";
+import { useSetting } from "../settings/settings";
 import "./audioClips.css";
 
 const SAMPLER_ID = "org.depeche.sampler";
 
-/** The file behind a pattern that only plays one audio file from its start, or null. */
-export function audioClipPath(pattern: Pattern, channels: Channel[]): string | null {
+/** What an audio clip shows: a file, the part of it that plays, and how much longer it is played. */
+export interface ClipSound {
+  path: string;
+  /** Start and end as fractions of the file. */
+  from: number;
+  to: number;
+  reverse: boolean;
+  ratio: number;
+}
+
+/** The sound of a pattern that only plays one audio file from its start, or null. */
+export function audioClipSound(pattern: Pattern, channels: Channel[], bpm: number): ClipSound | null {
+  const channel = audioClipChannel(pattern, channels);
+  if (!channel?.sample_path) return null;
+  const value = (id: number, fallback: number) => channel.param_values.find(([p]) => p === id)?.[1] ?? fallback;
+  const from = value(SAMPLER_PARAM.start, 0) / 100;
+  return {
+    path: channel.sample_path,
+    from,
+    to: Math.max(from, value(SAMPLER_PARAM.end, 100) / 100),
+    reverse: value(SAMPLER_PARAM.reverse, 0) >= 0.5,
+    ratio: stretchRatio(channel, bpm),
+  };
+}
+
+export const audioClipPath = (pattern: Pattern, channels: Channel[]): string | null =>
+  audioClipChannel(pattern, channels)?.sample_path || null;
+
+function audioClipChannel(pattern: Pattern, channels: Channel[]): Channel | null {
   const used = pattern.tracks.filter((t) => t.notes.length > 0 || t.steps.some((s) => s.active));
   if (used.length !== 1) return null;
   const [track] = used;
@@ -17,7 +46,8 @@ export function audioClipPath(pattern: Pattern, channels: Channel[]): string | n
   if (note.start_step !== 0 || note.pitch !== 60) return null;
   const channel = channels.find((c) => c.id === track.channel_id);
   if (!channel || channel.plugin_id !== SAMPLER_ID) return null;
-  return channel.sample_path || null;
+  // Its first note plays only the first slice.
+  return channel.slices?.length ? null : channel;
 }
 
 /** Peak and RMS envelope of a file. Fine enough to stay a waveform when a whole song is zoomed in. */
@@ -104,35 +134,48 @@ function useEnvelope(path: string): Envelope | null {
   return loaded?.path === path ? loaded.env : null;
 }
 
-function draw(ctx: CanvasRenderingContext2D, env: Envelope, x0: number, x1: number, soundPx: number, h: number) {
+const WHOLE = { from: 0, to: 1, reverse: false };
+
+/** `soundPx` is the width of the part that plays. */
+function draw(
+  ctx: CanvasRenderingContext2D,
+  env: Envelope,
+  x0: number,
+  x1: number,
+  soundPx: number,
+  h: number,
+  part: { from: number; to: number; reverse: boolean } = WHOLE,
+) {
   const mid = h / 2;
   const amp = h * 0.48;
   const n = env.max.length;
   const body = new Path2D();
   const peaks = new Path2D();
   for (let x = x0; x < Math.min(x1, x0 + soundPx); x++) {
-    const from = Math.min(n - 1, Math.floor(((x - x0) / soundPx) * n));
-    const to = Math.min(n, Math.max(from + 1, Math.floor(((x - x0 + 1) / soundPx) * n)));
+    const place = (px: number) => (part.reverse ? part.to - (px / soundPx) * (part.to - part.from) : part.from + (px / soundPx) * (part.to - part.from));
+    const [a, b] = [place(x - x0), place(x - x0 + 1)];
+    const from = Math.max(0, Math.min(n - 1, Math.floor(Math.min(a, b) * n)));
+    const to = Math.min(n, Math.max(from + 1, Math.floor(Math.max(a, b) * n)));
     let lo = 0;
     let hi = 0;
     let sq = 0;
-    for (let b = from; b < to; b++) {
-      if (env.min[b] < lo) lo = env.min[b];
-      if (env.max[b] > hi) hi = env.max[b];
-      sq += env.rms[b] * env.rms[b];
+    for (let i = from; i < to; i++) {
+      if (env.min[i] < lo) lo = env.min[i];
+      if (env.max[i] > hi) hi = env.max[i];
+      sq += env.rms[i] * env.rms[i];
     }
     const r = Math.min(Math.sqrt(sq / (to - from)), hi, -lo);
     peaks.rect(x, mid - hi * amp, 1, Math.max(0.75, (hi - lo) * amp));
     if (r > 0) body.rect(x, mid - r * amp, 1, 2 * r * amp);
   }
-  ctx.fillStyle = "rgba(148, 134, 232, 0.5)";
+  ctx.fillStyle = accent(0.5);
   ctx.fill(peaks);
-  ctx.fillStyle = "#a99df0";
+  ctx.fillStyle = accent();
   ctx.fill(body);
 }
 
 interface ClipWaveformProps {
-  path: string;
+  sound: ClipSound;
   bpm: number;
   /** Bars after which the pattern, and so the sample, starts again. */
   loopBars: number;
@@ -144,11 +187,13 @@ interface ClipWaveformProps {
 }
 
 /** An audio clip's waveform, to scale with the timeline: a short sound stops short of the clip's end. */
-export const ClipWaveform: React.FC<ClipWaveformProps> = ({ path, bpm, loopBars, offsetBars, barPx, fallback }) => {
+export const ClipWaveform: React.FC<ClipWaveformProps> = ({ sound, bpm, loopBars, offsetBars, barPx, fallback }) => {
+  const { path, from, to, reverse, ratio } = sound;
   const env = useEnvelope(path);
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const accentId = useSetting("appearance.accent");
   const ready = env !== null;
 
   useEffect(() => {
@@ -165,12 +210,12 @@ export const ClipWaveform: React.FC<ClipWaveformProps> = ({ path, bpm, loopBars,
     const ctx = sizeCanvas(canvas, size.w, size.h);
     if (!ctx) return;
     ctx.clearRect(0, 0, size.w, size.h);
-    const soundPx = Math.max(1, Math.round((env.duration * bpm * barPx) / 240));
+    const soundPx = Math.max(1, Math.round((env.duration * (to - from) * ratio * bpm * barPx) / 240));
     const loopPx = Math.max(1, Math.round(loopBars * barPx));
     for (let x = -Math.round(offsetBars * barPx); x < size.w; x += loopPx) {
-      draw(ctx, env, x, Math.min(size.w, x + loopPx), soundPx, size.h);
+      draw(ctx, env, x, Math.min(size.w, x + loopPx), soundPx, size.h, { from, to, reverse });
     }
-  }, [env, size, bpm, loopBars, offsetBars, barPx]);
+  }, [env, size, bpm, loopBars, offsetBars, barPx, from, to, reverse, ratio, accentId]);
 
   if (!env) return <>{fallback}</>;
   return (
@@ -185,6 +230,7 @@ export const AudioThumb: React.FC<{ path: string; fallback: React.ReactNode }> =
   const env = useEnvelope(path);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(0);
+  const accentId = useSetting("appearance.accent");
   const ready = env !== null;
 
   useEffect(() => {
@@ -203,7 +249,7 @@ export const AudioThumb: React.FC<{ path: string; fallback: React.ReactNode }> =
     if (!ctx) return;
     ctx.clearRect(0, 0, width, h);
     draw(ctx, env, 0, width, width, h);
-  }, [env, width]);
+  }, [env, width, accentId]);
 
   if (!env) return <>{fallback}</>;
   return <canvas ref={canvasRef} className="picker-wave" aria-hidden />;

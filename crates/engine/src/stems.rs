@@ -1,8 +1,12 @@
 //! Stems: one audio file per mixer track, so a song can be mixed or remastered elsewhere.
 //!
 //! Each stem is the song rendered with only that track's instruments heard, through the track's
-//! own effects, volume and pan. Master effects and the master fader are left out, and every stem
+//! own effects, volume and pan, and on through the groups and sends it feeds. Master effects and the master fader are left out, and every stem
 //! has the same length so they line up when dropped into another project.
+//!
+//! An effect that listens to another track (sidechain) still does: that track is rendered along,
+//! unheard. The one exception is a key taken from a track the stem itself goes through, a group
+//! for instance. There the key has only the stem's own part in it.
 
 use std::collections::BTreeMap;
 
@@ -27,13 +31,8 @@ pub struct StemGroup {
 pub fn stem_groups(project: &Project) -> Vec<StemGroup> {
     let schedule = SongSchedule::build(project);
     let any_solo = project.channels.iter().any(|c| c.solo);
-    let any_insert_solo = project.mixer.iter().any(|m| m.solo);
-    let insert_audible = |track: u32| {
-        project
-            .mixer
-            .get(track as usize - 1)
-            .map_or(true, |m| if any_insert_solo { m.solo } else { !m.muted })
-    };
+    let heard = crate::routing::heard(project);
+    let insert_audible = |track: u32| heard[track as usize - 1];
 
     let mut by_insert: BTreeMap<Option<u32>, Vec<&crate::model::Channel>> = BTreeMap::new();
     for ch in &project.channels {
@@ -65,16 +64,40 @@ pub fn stem_groups(project: &Project) -> Vec<StemGroup> {
         .collect()
 }
 
-/// A copy of the project in which only `group` is heard and the master bus is left alone.
+/// What has to be loaded to render a stem.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StemNeeds {
+    /// Its instruments, and those that are only a sidechain key.
+    pub channel_ids: Vec<u32>,
+    /// The mixer tracks (1-based) whose effects it takes.
+    pub inserts: Vec<usize>,
+}
+
+pub fn stem_needs(project: &Project, group: &StemGroup) -> StemNeeds {
+    let mut needs = StemNeeds { channel_ids: group.channel_ids.clone(), inserts: Vec::new() };
+    if let Some(track) = group.insert {
+        let reach = crate::routing::reach(project, track as usize - 1);
+        let is_key = |c: &&crate::model::Channel| c.mixer_track.is_some_and(|t| reach.keys.contains(&(t as usize - 1)));
+        needs.channel_ids.extend(project.channels.iter().filter(is_key).map(|c| c.id));
+        needs.inserts = reach.heard.iter().chain(&reach.keys).map(|b| b + 1).collect();
+    }
+    needs
+}
+
+/// A copy of the project in which only `group` is heard and the master bus is left alone. Mutes
+/// and solos of mixer tracks stay, since they decide which way the group is heard.
 pub fn stem_project(project: &Project, group: &StemGroup) -> Project {
     let mut p = project.clone();
+    let any_solo = p.channels.iter().any(|c| c.solo);
+    let keys = group.insert.map_or(Vec::new(), |t| crate::routing::reach(project, t as usize - 1).keys);
     for ch in &mut p.channels {
-        ch.muted = !group.channel_ids.contains(&ch.id);
+        let is_key = ch.mixer_track.is_some_and(|t| keys.contains(&(t as usize).wrapping_sub(1)));
+        let audible = if any_solo { ch.solo } else { !ch.muted };
+        ch.muted = !(group.channel_ids.contains(&ch.id) || (is_key && audible));
         ch.solo = false;
     }
-    for ins in &mut p.mixer {
-        ins.muted = false;
-        ins.solo = false;
+    for &b in &keys {
+        crate::routing::keep_for_keys(&mut p.mixer[b], &keys);
     }
     p.master_volume = 1.0;
     p.automation.retain(|a| a.target != AutomationTarget::MasterVolume);

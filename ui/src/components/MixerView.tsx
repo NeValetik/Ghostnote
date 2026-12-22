@@ -4,10 +4,13 @@ import { DEPECHE_EQ_ID, FX_SLOTS, MIXER_INSERTS } from "../types";
 import { isInstrumentPlugin } from "../pluginKind";
 import { byVocalOrder, isVocalFx } from "../vocal";
 import { dawBridge } from "../bridge";
-import type { AutomationTarget, Channel, EffectSlot, MixerInsert, PluginDescriptor, Telemetry, VocalChain } from "../types";
+import type { AutomationTarget, Channel, EffectSlot, MixerInsert, PluginDescriptor, Project, Telemetry, VocalChain } from "../types";
 import { useAutomationMenu } from "../automationMenu";
 import { Fader } from "./Fader";
+import { Splitter } from "../dock/Splitter";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
+import { InsertRouting } from "./InsertRouting";
+import { isFed, trackName } from "../routing";
 import { usePaneFocus } from "../paneFocus";
 import { beginDrag, useDropTarget } from "../dnd";
 
@@ -23,6 +26,9 @@ interface MixerViewProps {
   onSelectChannel: (id: number) => void;
   onSetInsertMix: (track: number, insert: MixerInsert) => void;
   onSetChannelRoute: (channelId: number, mixerTrack: number | null) => void;
+  /** The project after a change to outputs, sends or names. */
+  onProject: (project: Project) => void;
+  onSetSendLevel: (track: number, target: number, level: number) => void;
   onMasterVolumeChange: (vol: number) => void;
   onSetFxSlot: (bus: number, slot: number, pluginId: string | null, customName?: string) => void;
   /** Puts a ready-made chain of vocal effects on a mixer track. */
@@ -76,6 +82,8 @@ interface StripProps {
   hasFx?: boolean;
   selected: boolean;
   empty?: boolean;
+  /** The group it goes into. */
+  into?: string;
   master?: boolean;
   meterKeys: string[];
   barRefs: React.MutableRefObject<Map<string, HTMLDivElement>>;
@@ -101,6 +109,7 @@ const ChannelStrip: React.FC<StripProps> = ({
   hasFx = false,
   selected,
   empty = false,
+  into,
   master = false,
   meterKeys,
   barRefs,
@@ -208,6 +217,11 @@ const ChannelStrip: React.FC<StripProps> = ({
     <div className="strip-name" title={name}>
       {name}
     </div>
+    {into && (
+      <div className="strip-out" title={`Goes into ${into}`}>
+        → {into}
+      </div>
+    )}
   </div>
   );
 };
@@ -224,6 +238,8 @@ export const MixerView: React.FC<MixerViewProps> = ({
   onSelectChannel,
   onSetInsertMix,
   onSetChannelRoute,
+  onProject,
+  onSetSendLevel,
   onMasterVolumeChange,
   onSetFxSlot,
   onApplyVocalChain,
@@ -305,11 +321,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
   }, [telemetryRef]);
 
   const anyInsertSolo = mixer.some((ins) => ins.solo);
-  const insertName = (track: number) => {
-    const fed = channels.filter((c) => c.mixer_track === track);
-    if (fed.length === 0) return `Insert ${track}`;
-    return fed.length === 1 ? fed[0].name : `${fed[0].name} +${fed.length - 1}`;
-  };
+  const insertName = (track: number) => trackName(channels, mixer, track);
 
   const activeBus = selectedMaster || selectedInsert == null ? 0 : selectedInsert;
   const activeLabel = activeBus === 0 ? "Master" : insertName(activeBus);
@@ -431,7 +443,8 @@ export const MixerView: React.FC<MixerViewProps> = ({
                 key={track}
                 index={String(track)}
                 name={insertName(track)}
-                empty={fed.length === 0}
+                empty={fed.length === 0 && !isFed(mixer, track)}
+                into={ins.output ? insertName(ins.output) : undefined}
                 hasFx={hasFx}
                 volume={ins.volume}
                 pan={ins.pan}
@@ -463,6 +476,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
           })}
         </div>
 
+        <Splitter id="mixer.effects" pane="after" size={220} min={180} max={460} label="Effects width" />
         <div className="mixer-fx-rack">
           <div className="fx-head">
             <span>{activeBus === 0 ? "Master FX" : "Effects"}</span>
@@ -598,7 +612,18 @@ export const MixerView: React.FC<MixerViewProps> = ({
               : "Click a slot to stack channel FX · chain runs 1 → 8"}
           </div>
 
-          <div className="fx-out">Out 1–2</div>
+          {activeBus === 0 ? (
+            <div className="fx-out">Out 1–2</div>
+          ) : (
+            <InsertRouting
+              track={activeBus}
+              channels={channels}
+              mixer={mixer}
+              onProject={onProject}
+              onSetSendLevel={onSetSendLevel}
+              onSetHint={onSetHint}
+            />
+          )}
         </div>
       </div>
 

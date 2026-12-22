@@ -6,7 +6,9 @@
  * component is under the pointer; each component hit-tests with `document.elementFromPoint`.
  */
 import { useEffect, useRef } from "react";
+import { isMac } from "./actions/keybindings";
 import { isTauri } from "./bridge";
+import { getSetting } from "./settings/settings";
 
 export const AUDIO_EXTENSIONS = ["wav", "mp3", "ogg", "flac", "aif", "aiff", "m4a"];
 
@@ -45,7 +47,9 @@ async function start() {
         return;
       }
       if (p.type === "enter" || p.type === "drop") lastPaths = p.paths.filter(isAudioPath);
-      const scale = window.devicePixelRatio || 1;
+      // On a Mac the pixel ratio doesn't include the zoom from Settings.
+      const zoom = isMac ? getSetting("appearance.zoom") / 100 : 1;
+      const scale = (window.devicePixelRatio || 1) * zoom;
       const e: OsDropEvent = { paths: lastPaths, x: p.position.x / scale, y: p.position.y / scale };
       if (e.paths.length === 0) return;
       if (p.type === "drop") {

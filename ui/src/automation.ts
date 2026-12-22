@@ -1,4 +1,5 @@
 /** Automation clips: what can be automated, labels, ranges, and the curve maths shared by the UI and the demo engine. */
+import { trackName } from "./routing";
 import type { AutomationClip, AutomationPoint, AutomationTarget, Channel, PluginDescriptor, Project } from "./types";
 import { MIXER_INSERTS } from "./types";
 import { playlistSize } from "./playlistSize";
@@ -45,11 +46,9 @@ export interface TargetParts {
   param: string;
 }
 
-/** The name a mixer track shows: the instrument feeding it, or "Insert N" when nothing does. */
+/** The name a mixer track shows: its own, or the instrument feeding it, or "Insert N" when nothing does. */
 export function insertName(project: Project, track: number): string {
-  const fed = project.channels.filter((c) => c.mixer_track === track);
-  if (fed.length === 0) return `Insert ${track}`;
-  return fed.length === 1 ? fed[0].name : `${fed[0].name} +${fed.length - 1}`;
+  return trackName(project.channels, project.mixer, track);
 }
 
 /** Spelled out, so a clip says what it controls without opening anything. */

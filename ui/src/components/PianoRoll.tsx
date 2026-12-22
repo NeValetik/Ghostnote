@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { getSetting, useSetting } from "../settings/settings";
 import {
   Play,
   Pause,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { patternLoopSteps, type Channel, type Pattern, type PianoNote, type Telemetry } from "../types";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
+import { accent, accentHi, accentRgb } from "../settings/accent";
 
 interface PianoRollProps {
   channel: Channel | undefined;
@@ -55,29 +57,14 @@ const ROW_H = 16;
 const BASE_STEP_W = 24; // 384 px per bar at 1x zoom (FL-like default)
 const ZOOM_MIN = 0.2;
 const ZOOM_MAX = 4;
-const MAX_HISTORY = 100;
 const FREE_MIN_DUR = 0.125;
 const freeStep = (v: number) => Math.round(v * 64) / 64;
 
 /** Shared across Piano Roll tabs so you can copy from one channel and paste into another. */
 let pianoClipboard: { notes: PianoNote[]; originBar: number } | null = null;
 
-/** Per-channel undo/redo history so switching tabs keeps your undo stack. */
-const channelHistory = new Map<number, { undo: PianoNote[][]; redo: PianoNote[][] }>();
-
 const cloneNotes = (list: PianoNote[]): PianoNote[] => list.map((n) => ({ ...n }));
-const notesEqual = (a: PianoNote[], b: PianoNote[]) =>
-  a.length === b.length &&
-  a.every(
-    (n, i) =>
-      n.id === b[i].id &&
-      n.pitch === b[i].pitch &&
-      n.start_step === b[i].start_step &&
-      n.duration_steps === b[i].duration_steps &&
-      n.velocity === b[i].velocity
-  );
 const pluralNotes = (n: number) => `${n} note${n === 1 ? "" : "s"}`;
-
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const isBlackKey = (midi: number) => [1, 3, 6, 8, 10].includes(midi % 12);
 const midiLabel = (midi: number) => `${NOTE_NAMES[midi % 12]}${Math.floor(midi / 12) - 1}`;
@@ -185,7 +172,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   isExpanded,
   onToggleExpand,
   onUpdateNotes,
-  onPreviewNoteOn,
+  onPreviewNoteOn: playNoteOn,
   onPreviewNoteOff,
   onSwitchToPlaylist,
   onSetHint,
@@ -194,7 +181,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [tool, setTool] = useState<Tool>("draw");
-  const [snapSteps, setSnapSteps] = useState<number>(1);
+  const onPreviewNoteOn: PianoRollProps["onPreviewNoteOn"] = (...note) => {
+    if (getSetting("roll.preview")) playNoteOn(...note);
+  };
+  const [snapSteps, setSnapSteps] = useState(() => Number(getSetting("roll.snap")));
   const [scale, setScale] = useState(loadScale);
   // Pitch classes (0 = the root) that belong to the highlighted scale; the renderer reads the ref.
   const scaleRef = useRef<{ root: number; pcs: Set<number> } | null>(null);
@@ -224,7 +214,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const localIdRef = useRef<number>(nextNoteId);
   const lastLenRef = useRef<number>(1);
   const dragRef = useRef<DragMode | null>(null);
-  const dragBeforeRef = useRef<PianoNote[] | null>(null);
   const numStepsRef = useRef(pattern.num_steps);
   numStepsRef.current = pattern.num_steps;
   const loopStepsRef = useRef(patternLoopSteps(pattern));
@@ -236,9 +225,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   // Notes of the pattern's other channels, drawn as muted gray "ghosts" under the editable ones.
   // Display only: they never enter notesRef, so they can't be selected, hit-tested or edited.
   const ghostNotesRef = useRef<PianoNote[]>([]);
-  ghostNotesRef.current = pattern.tracks
-    .filter((t) => t.channel_id !== channel?.id)
-    .flatMap((t) => t.notes);
+  const showGhosts = useSetting("roll.ghosts");
+  ghostNotesRef.current = showGhosts ? pattern.tracks.filter((t) => t.channel_id !== channel?.id).flatMap((t) => t.notes) : [];
   if (nextNoteId > localIdRef.current) {
     localIdRef.current = nextNoteId;
   }
@@ -462,8 +450,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           if (!p.down && g <= 0) presses.delete(midi);
           else glow.set(midi, Math.max(g, 0.05));
         }
-        const [cr, cg, cb] = channel?.color ?? [154, 140, 236];
-        const noteFill = "#9a8cec";
+        const [cr, cg, cb] = channel?.color ?? accentRgb();
+        const noteFill = accent();
         const scaleNow = scaleRef.current;
 
         ctx.fillStyle = "#1c1c1c";
@@ -485,8 +473,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
           if (scaleNow) {
             const rel = (pitch - scaleNow.root + 120) % 12;
-            if (rel === 0) ctx.fillStyle = "rgba(154,140,236,0.24)";
-            else if (scaleNow.pcs.has(rel)) ctx.fillStyle = "rgba(154,140,236,0.10)";
+            if (rel === 0) ctx.fillStyle = accent(0.24);
+            else if (scaleNow.pcs.has(rel)) ctx.fillStyle = accent(0.10);
             else ctx.fillStyle = "rgba(0,0,0,0.22)";
             ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
           }
@@ -539,7 +527,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         }
 
         if (endX >= KEY_WIDTH && endX <= gridRight) {
-          ctx.fillStyle = "rgba(154,140,236,0.38)";
+          ctx.fillStyle = accent(0.38);
           ctx.fillRect(Math.round(endX), GRID_TOP, 1, gridH);
         }
 
@@ -573,7 +561,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           const isSel = sel.has(n.id);
 
           ctx.globalAlpha = isSel ? 1 : 0.55 + n.velocity * 0.45;
-          ctx.fillStyle = isSel ? "#b8aef5" : noteFill;
+          ctx.fillStyle = isSel ? accentHi() : noteFill;
           ctx.beginPath();
           ctx.roundRect(x, y, w, h, 3);
           ctx.fill();
@@ -596,16 +584,16 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           const my = Math.min(drag.y0, drag.y1);
           const mw = Math.abs(drag.x1 - drag.x0);
           const mh = Math.abs(drag.y1 - drag.y0);
-          ctx.fillStyle = "rgba(154,140,236,0.12)";
+          ctx.fillStyle = accent(0.12);
           ctx.fillRect(mx, my, mw, mh);
-          ctx.strokeStyle = "rgba(184,174,245,0.7)";
+          ctx.strokeStyle = accentHi(0.7);
           ctx.strokeRect(mx + 0.5, my + 0.5, mw, mh);
         }
 
         // Playhead
         const t = telemetryRef.current;
         const phX = stepToX(t.playhead_step % loopSteps, stepW);
-        ctx.fillStyle = t.is_playing ? "rgba(178,168,242,0.9)" : "rgba(178,168,242,0.3)";
+        ctx.fillStyle = t.is_playing ? accentHi(0.9) : accentHi(0.3);
         ctx.fillRect(phX, GRID_TOP, 1, gridH);
         ctx.restore();
 
@@ -636,7 +624,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           if (scaleNow) {
             const rel = (pitch - scaleNow.root + 120) % 12;
             if (rel === 0 || scaleNow.pcs.has(rel)) {
-              ctx.fillStyle = rel === 0 ? "#b8aef5" : "rgba(154,140,236,0.7)";
+              ctx.fillStyle = rel === 0 ? accentHi() : accent(0.7);
               ctx.fillRect(KEY_WIDTH - 7, y + 3, 4, ROW_H - 7);
             }
           }
@@ -674,10 +662,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const thumbHovered = sbHover === "thumb" || sbHover === "thumb-left" || sbHover === "thumb-right";
         const tx = Math.round(sb.thumbX) + 1;
         const tw = Math.max(18, Math.round(sb.thumbW) - 2);
-        ctx.fillStyle = thumbActive ? "#67628b" : thumbHovered ? "#646464" : "#525252";
+        ctx.fillStyle = thumbActive ? accent(0.55) : thumbHovered ? "#646464" : "#525252";
         ctx.fillRect(tx, 2, tw, HSCROLL_H - 4);
         ctx.strokeStyle = thumbActive
-          ? "#b8aef5"
+          ? accentHi()
           : thumbHovered
             ? "#919191"
             : "#767676";
@@ -696,7 +684,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         ) => {
           ctx.fillStyle = active ? "#606060" : hovered ? "#444444" : "#323232";
           ctx.fillRect(bx + 1, by + 1, bw - 2, bh - 2);
-          ctx.strokeStyle = active ? "#b8aef5" : hovered ? "#787878" : "#525252";
+          ctx.strokeStyle = active ? accentHi() : hovered ? "#787878" : "#525252";
           ctx.lineWidth = 1;
           ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
           ctx.strokeStyle = active || hovered ? "#f3f3f3" : "#cbcbcb";
@@ -798,9 +786,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const vThumbHover = sbHover === "vthumb";
         const vty = Math.round(vm.thumbY) + 1;
         const vth = Math.max(18, Math.round(vm.thumbH) - 2);
-        ctx.fillStyle = vThumbActive ? "#67628b" : vThumbHover ? "#646464" : "#525252";
+        ctx.fillStyle = vThumbActive ? accent(0.55) : vThumbHover ? "#646464" : "#525252";
         ctx.fillRect(vm.vx + 2, vty, VSCROLL_W - 4, vth);
-        ctx.strokeStyle = vThumbActive ? "#b8aef5" : vThumbHover ? "#919191" : "#767676";
+        ctx.strokeStyle = vThumbActive ? accentHi() : vThumbHover ? "#919191" : "#767676";
         ctx.lineWidth = 1;
         ctx.strokeRect(vm.vx + 2.5, vty + 0.5, VSCROLL_W - 5, vth - 1);
 
@@ -841,9 +829,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           const barH = Math.max(4, n.velocity * (VEL_LANE_H - 12));
           const y = velTop + VEL_LANE_H - 4 - barH;
           const isSel = sel.has(n.id);
-          ctx.fillStyle = isSel ? "rgba(184,174,245,0.7)" : "rgba(148,134,232,0.5)";
+          ctx.fillStyle = isSel ? accentHi(0.7) : accent(0.5);
           ctx.fillRect(x + 1.5, y, 2, barH);
-          ctx.fillStyle = isSel ? "#b8aef5" : noteFill;
+          ctx.fillStyle = isSel ? accentHi() : noteFill;
           ctx.beginPath();
           ctx.arc(x + 2.5, y, 3, 0, Math.PI * 2);
           ctx.fill();
@@ -889,66 +877,15 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // --- Note edit & history helpers -----------------------------------------
-  const getHistory = () => {
-    const id = channel?.id ?? -1;
-    let h = channelHistory.get(id);
-    if (!h) {
-      h = { undo: [], redo: [] };
-      channelHistory.set(id, h);
-    }
-    return h;
-  };
-
-  const pushUndo = (snapshot?: PianoNote[]) => {
-    if (!channel) return;
-    const snap = cloneNotes(snapshot ?? notesRef.current);
-    const h = getHistory();
-    if (h.undo.length > 0 && notesEqual(h.undo[h.undo.length - 1], snap)) return;
-    h.undo.push(snap);
-    if (h.undo.length > MAX_HISTORY) h.undo.shift();
-    h.redo = [];
-  };
-
+  // --- Note edit helpers (undo is the project's: see ui/src/history) -------
   const commit = (next: PianoNote[]) => {
     if (!channel) return;
     notesRef.current = next;
     onUpdateNotes(channel.id, next);
   };
 
-  const undo = () => {
-    if (!channel) return;
-    const h = getHistory();
-    const prev = h.undo.pop();
-    if (!prev) {
-      onSetHint("Nothing to undo");
-      return;
-    }
-    h.redo.push(cloneNotes(notesRef.current));
-    commit(prev);
-    const validIds = new Set(prev.map((n) => n.id));
-    setSelected((s) => new Set([...s].filter((id) => validIds.has(id))));
-    onSetHint("Undo");
-  };
-
-  const redo = () => {
-    if (!channel) return;
-    const h = getHistory();
-    const next = h.redo.pop();
-    if (!next) {
-      onSetHint("Nothing to redo");
-      return;
-    }
-    h.undo.push(cloneNotes(notesRef.current));
-    commit(next);
-    const validIds = new Set(next.map((n) => n.id));
-    setSelected((s) => new Set([...s].filter((id) => validIds.has(id))));
-    onSetHint("Redo");
-  };
-
-  const deleteNotes = (ids: Set<number>, recordUndo = false) => {
+  const deleteNotes = (ids: Set<number>) => {
     if (ids.size === 0) return;
-    if (recordUndo) pushUndo();
     commit(notesRef.current.filter((n) => !ids.has(n.id)));
     setSelected((prev) => {
       const next = new Set([...prev].filter((id) => !ids.has(id)));
@@ -964,7 +901,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const originBar = Math.floor(minStart / 16) * 16;
     pianoClipboard = { notes: cloneNotes(src), originBar };
     if (cut) {
-      deleteNotes(new Set(src.map((n) => n.id)), true);
+      deleteNotes(new Set(src.map((n) => n.id)));
       onSetHint(`Cut ${pluralNotes(src.length)}`);
     } else {
       onSetHint(`Copied ${pluralNotes(src.length)}`);
@@ -1019,7 +956,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     while (collides(offset) && guard++ < 512) {
       offset += stride;
     }
-    pushUndo();
     const created: PianoNote[] = clip.notes.map((n) => ({
       ...n,
       id: localIdRef.current++,
@@ -1039,7 +975,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const src = sel.size > 0 ? notesRef.current.filter((n) => sel.has(n.id)) : notesRef.current;
     if (src.length === 0) return;
     const delta = blockStride(src);
-    pushUndo();
     const created: PianoNote[] = src.map((n) => ({
       ...n,
       id: localIdRef.current++,
@@ -1055,7 +990,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     if (notesRef.current.length === 0) return;
     const sel = selectedRef.current;
     const targets = sel.size > 0 ? sel : null;
-    pushUndo();
     commit(
       notesRef.current.map((n) => {
         if (targets && !targets.has(n.id)) return n;
@@ -1125,17 +1059,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           pasteClipboard();
           return;
         }
-        if (e.code === "KeyZ") {
-          e.preventDefault();
-          if (e.shiftKey) redo();
-          else undo();
-          return;
-        }
-        if (e.code === "KeyY") {
-          e.preventDefault();
-          redo();
-          return;
-        }
         if (e.code === "KeyQ") {
           e.preventDefault();
           quantize();
@@ -1146,7 +1069,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           if (notesRef.current.length === 0) return;
           const delta = e.key === "ArrowUp" ? 12 : -12;
           const targets = sel.size > 0 ? sel : null;
-          pushUndo();
           commit(
             notesRef.current.map((n) =>
               !targets || targets.has(n.id)
@@ -1167,7 +1089,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       if (sel.size === 0) return;
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
-        deleteNotes(sel, true);
+        deleteNotes(sel);
         return;
       }
       const dPitch = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
@@ -1176,7 +1098,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       e.preventDefault();
       const pitchMove = dPitch * (e.shiftKey ? 12 : 1);
       const stepMove = dStep * (e.shiftKey ? 0.25 : snapSteps);
-      pushUndo();
       commit(
         notesRef.current.map((n) =>
           sel.has(n.id)
@@ -1395,7 +1316,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     }
 
     if (y >= velTop && x >= KEY_WIDTH && x < w - VSCROLL_W) {
-      dragBeforeRef.current = cloneNotes(notesRef.current);
       dragRef.current = { type: "velocity" };
       editVelocityAt(x, y, velTop, stepW);
       return;
@@ -1414,7 +1334,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
 
     // Right-click deletes with any tool.
     if (e.button === 2) {
-      dragBeforeRef.current = cloneNotes(notesRef.current);
       if (hit) deleteNotes(new Set([hit.note.id]));
       dragRef.current = { type: "erase" };
       return;
@@ -1423,7 +1342,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
 
     switch (tool) {
       case "delete":
-        dragBeforeRef.current = cloneNotes(notesRef.current);
         if (hit) deleteNotes(new Set([hit.note.id]));
         dragRef.current = { type: "erase" };
         return;
@@ -1433,7 +1351,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const n = hit.note;
         const cut = e.altKey ? freeStep(step) : snapRound(step);
         if (cut > n.start_step && cut < n.start_step + n.duration_steps) {
-          pushUndo();
           const right: PianoNote = {
             ...n,
             id: localIdRef.current++,
@@ -1449,7 +1366,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       }
 
       case "paint": {
-        dragBeforeRef.current = cloneNotes(notesRef.current);
         const pitch = yToPitch(y);
         const len = lastLenRef.current;
         const start = Math.max(0, Math.floor(step / len) * len);
@@ -1469,11 +1385,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             return;
           }
           if (hit.isResizeEdge) {
-            dragBeforeRef.current = cloneNotes(notesRef.current);
             dragRef.current = { type: "resize", noteId: hit.note.id };
             return;
           }
-          dragBeforeRef.current = cloneNotes(notesRef.current);
           const ids = selected.has(hit.note.id) ? selected : new Set([hit.note.id]);
           setSelected(ids);
           onPreviewNoteOn(channel.id, hit.note.pitch, hit.note.velocity);
@@ -1495,7 +1409,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       case "draw":
       default: {
         if (hit) {
-          dragBeforeRef.current = cloneNotes(notesRef.current);
           onPreviewNoteOn(channel.id, hit.note.pitch, hit.note.velocity);
           if (hit.isResizeEdge) {
             dragRef.current = { type: "resize", noteId: hit.note.id };
@@ -1515,7 +1428,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             startMove(hit.note, x, stepW, ids);
           }
         } else {
-          dragBeforeRef.current = cloneNotes(notesRef.current);
           const pitch = yToPitch(y);
           const len = lastLenRef.current;
           const start = Math.max(0, e.altKey ? freeStep(step) : snapFloor(step));
@@ -1764,13 +1676,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         if (n) lastLenRef.current = n.duration_steps;
       }
     }
-    // Record a single undo entry if this pointer interaction actually changed the notes.
-    if (dragBeforeRef.current) {
-      if (!notesEqual(dragBeforeRef.current, notesRef.current)) {
-        pushUndo(dragBeforeRef.current);
-      }
-      dragBeforeRef.current = null;
-    }
     dragRef.current = null;
   };
 
@@ -1864,7 +1769,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           <button
             className="icon-btn sm"
             onClick={() => {
-              if (notesRef.current.length > 0) pushUndo();
               commit([]);
               setSelected(new Set());
             }}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ListMusic, Music, X } from "lucide-react";
 import type { Channel } from "../types";
+import { accentRgb } from "../settings/accent";
 
 /**
  * Editor tabs for the main pane, like VS Code: the playlist is always the first tab, and each
@@ -80,6 +81,16 @@ export function useEditorTabs(
     }
   }, []);
 
+  /** Puts a tab in the place of another one. */
+  const move = useCallback((channelId: number, over: number) => {
+    const cur = [...tabsRef.current];
+    const from = cur.findIndex((t) => t.channelId === channelId);
+    const to = cur.findIndex((t) => t.channelId === over);
+    if (from < 0 || to < 0 || from === to) return;
+    cur.splice(to, 0, ...cur.splice(from, 1));
+    update(cur);
+  }, []);
+
   const showPlaylist = useCallback(() => {
     setActive("playlist");
     revealRef.current?.();
@@ -114,7 +125,7 @@ export function useEditorTabs(
     if (typeof activeRef.current === "number" && !ids.has(activeRef.current)) setActive("playlist");
   }, [channels]);
 
-  return { tabs, active, openRoll, pin, close, showPlaylist, activate, followSelection };
+  return { tabs, active, openRoll, pin, close, move, showPlaylist, activate, followSelection };
 }
 
 interface EditorTabStripProps {
@@ -124,6 +135,7 @@ interface EditorTabStripProps {
   onActivate: (editor: ActiveEditor) => void;
   onPin: (channelId: number) => void;
   onClose: (channelId: number) => void;
+  onMove: (channelId: number, over: number) => void;
 }
 
 export const EditorTabStrip: React.FC<EditorTabStripProps> = ({
@@ -133,6 +145,7 @@ export const EditorTabStrip: React.FC<EditorTabStripProps> = ({
   onActivate,
   onPin,
   onClose,
+  onMove,
 }) => {
   const stripRef = useRef<HTMLDivElement>(null);
 
@@ -141,8 +154,44 @@ export const EditorTabStrip: React.FC<EditorTabStripProps> = ({
     stripRef.current?.querySelector(".editor-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active, tabs.length]);
 
+  /** Tabs change places while one is dragged over the others. */
+  const startMove = (e: React.PointerEvent, channelId: number) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    const x = e.clientX;
+    let moving = false;
+    const onMoveTab = (ev: PointerEvent) => {
+      if (!moving && Math.abs(ev.clientX - x) < 5) return;
+      moving = true;
+      const strip = stripRef.current;
+      const self = strip?.querySelector<HTMLElement>(`[data-roll="${channelId}"]`);
+      self?.classList.add("moving");
+      const over = [...(strip?.querySelectorAll<HTMLElement>("[data-roll]") ?? [])].find((t) => {
+        const r = t.getBoundingClientRect();
+        return t !== self && ev.clientX >= r.left && ev.clientX < r.right;
+      });
+      if (!self || !over) return;
+      // Only past the middle, or tabs of different widths would swap back and forth.
+      const r = over.getBoundingClientRect();
+      const right = self.getBoundingClientRect().left < r.left;
+      if (right ? ev.clientX > r.left + r.width / 2 : ev.clientX < r.left + r.width / 2) onMove(channelId, Number(over.dataset.roll));
+    };
+    const end = (ev: Event) => {
+      // The last moves may have come before the tabs were drawn in their new places.
+      if (ev.type === "pointerup" && moving) onMoveTab(ev as PointerEvent);
+      stripRef.current?.querySelectorAll(".moving").forEach((t) => t.classList.remove("moving"));
+      window.removeEventListener("pointermove", onMoveTab);
+      ["pointerup", "pointercancel", "blur"].forEach((t) => window.removeEventListener(t, end));
+    };
+    window.addEventListener("pointermove", onMoveTab);
+    ["pointerup", "pointercancel", "blur"].forEach((t) => window.addEventListener(t, end));
+  };
+
+  // With only the playlist open there is nothing to choose from; the window's title is enough.
+  if (tabs.length === 0) return null;
+
   return (
     <div
+      data-window-handle=""
       className="editor-tabs"
       ref={stripRef}
       onWheel={(e) => {
@@ -161,11 +210,13 @@ export const EditorTabStrip: React.FC<EditorTabStripProps> = ({
       {tabs.map((t) => {
         const ch = channels.find((c) => c.id === t.channelId);
         if (!ch) return null;
-        const [r, g, b] = ch.color ?? [154, 140, 236];
+        const [r, g, b] = ch.color ?? accentRgb();
         return (
           <div
             key={t.channelId}
             role="tab"
+            data-roll={t.channelId}
+            onPointerDown={(e) => startMove(e, t.channelId)}
             className={`editor-tab ${active === t.channelId ? "active" : ""} ${t.preview ? "preview" : ""}`}
             onClick={() => onActivate(t.channelId)}
             onDoubleClick={() => onPin(t.channelId)}

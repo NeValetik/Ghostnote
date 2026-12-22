@@ -1,0 +1,692 @@
+/* Title bar, dialogs, command search, settings and the edit history. */
+
+/* Room for the system's window buttons on a Mac. */
+:root[data-platform="mac"] .topbar {
+  padding-left: calc(88px / var(--zoom, 1));
+  padding-right: 12px;
+}
+
+:root[data-motion="off"] *,
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}
+
+.topbar:not(:has(.win-controls)) {
+  padding-right: 12px;
+}
+
+.dialog-slot {
+  display: contents;
+}
+
+/* ---- dialog frame ---- */
+.dlg {
+  display: flex;
+  flex-direction: column;
+  max-height: min(720px, calc(100vh - 64px));
+  outline: none;
+}
+
+.dlg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 14px 10px 20px;
+}
+
+.dlg-head h2 {
+  margin: 0;
+  color: var(--text-hi);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.dlg-body {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 20px 20px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* The field a search or guide led to. */
+.field-revealed {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 4px;
+}
+
+/* ---- settings ---- */
+.set-section + .set-section {
+  margin-top: 22px;
+}
+
+.set-section h3 {
+  margin: 0 0 4px;
+  color: var(--text-hi);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 48px;
+  padding: 7px 0;
+}
+
+.set-row + .set-row,
+.keys-row + .keys-row {
+  border-top: 1px solid var(--line);
+}
+
+.set-label {
+  color: var(--text-hi);
+}
+
+.set-text {
+  max-width: 360px;
+  color: var(--text-sub);
+  font-size: 11.5px;
+}
+
+.set-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
+.set-number input {
+  width: 64px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line-hi);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--text-hi);
+  font: inherit;
+  text-align: right;
+}
+
+.set-number input:focus {
+  border-color: var(--accent);
+}
+
+.switch {
+  flex: none;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bg-4);
+  transition: background var(--fast) var(--ease);
+}
+
+.switch span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #dcdcdc;
+  transition: transform var(--fast) var(--ease);
+}
+
+.switch.on {
+  background: var(--accent);
+}
+
+.switch.on span {
+  background: #fff;
+  transform: translateX(16px);
+}
+
+.switch:focus-visible,
+.cmd-list button:focus-visible,
+.edits-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.keys-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+}
+
+.keys-row kbd,
+.cmd kbd {
+  color: var(--text-sub);
+  font-family: inherit;
+  font-size: 11.5px;
+}
+
+/* ---- command search ---- */
+.cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 410;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 72px;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.cmd {
+  display: flex;
+  flex-direction: column;
+  width: 580px;
+  max-width: calc(100vw - 32px);
+  max-height: min(460px, calc(100vh - 120px));
+  overflow: hidden;
+  border: 1px solid var(--line-hi);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
+}
+
+.cmd-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-sub);
+}
+
+.cmd-input input {
+  flex: 1;
+  height: 46px;
+  border: 0;
+  background: transparent;
+  color: var(--text-hi);
+  font: inherit;
+  font-size: 14px;
+}
+
+.cmd-list {
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.cmd-list button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.cmd-list button.active {
+  background: var(--bg-3);
+  color: var(--text-hi);
+}
+
+.cmd-group {
+  flex: none;
+  width: 112px;
+  overflow: hidden;
+  color: var(--text-sub);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-empty {
+  padding: 20px;
+  color: var(--text-sub);
+  text-align: center;
+}
+
+/* ---- edit history ---- */
+.edits {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.edits-bar {
+  display: flex;
+  gap: 2px;
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.edits-space {
+  flex: 1;
+}
+
+.edits-list {
+  flex: 1;
+  min-height: 0;
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.edits-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.edits-row:hover {
+  background: var(--bg-2);
+}
+
+.edits-row.current {
+  background: var(--bg-3);
+  color: var(--text-hi);
+}
+
+.edits-row.undone {
+  color: var(--text-dim);
+}
+
+.edits-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edits-time {
+  flex: none;
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.status-copy {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+}
+
+.status-copy:hover {
+  color: var(--text-hi);
+}
+
+/* ---- moving and resizing windows ---- */
+
+/* The borders between windows are thin to look at but easy to grab, and show where they are. */
+.dockview-theme-ghostnote .dv-split-view-container > .dv-sash-container > .dv-sash::before {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.dockview-theme-ghostnote .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash::before {
+  inset: 0 -4px;
+}
+
+.dockview-theme-ghostnote .dv-sash::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 120ms var(--ease);
+}
+
+.dockview-theme-ghostnote .dv-sash:hover::after,
+.dockview-theme-ghostnote .dv-sash:active::after,
+.splitter:hover::after,
+.splitter.active::after,
+.splitter:focus-visible::after {
+  background: var(--accent);
+}
+
+.dock-frame {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* A tab is a card on the darker title bar, so it reads as a thing to take hold of. */
+.dockview-theme-ghostnote {
+  --dv-tabs-and-actions-container-background-color: var(--bg-0);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bg-3);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-2);
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+}
+
+.dockview-theme-ghostnote .dv-tabs-and-actions-container {
+  container-type: inline-size;
+}
+
+.dockview-theme-ghostnote .dv-tab {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dockview-theme-ghostnote .dv-tab:hover {
+  background: var(--bg-3);
+  color: var(--text-hi);
+}
+
+.dock-tab {
+  position: relative;
+  gap: 7px;
+}
+
+:root[data-corners] .dock-tab.dock-tab {
+  padding: 0 26px 0 10px;
+}
+
+.dock-tab-icon {
+  flex: none;
+  color: var(--text-sub);
+}
+
+.dv-active-tab .dock-tab-icon {
+  color: var(--text);
+}
+
+.dock-tab-close {
+  position: absolute;
+  right: 5px;
+  display: inline-flex;
+  padding: 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-sub);
+  opacity: 0;
+}
+
+.dv-tab:hover .dock-tab-close,
+.dv-active-group .dv-active-tab .dock-tab-close,
+.dock-tab-close:focus-visible {
+  opacity: 1;
+}
+
+.dock-tab-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-hi);
+}
+
+/* Tabs get narrower together instead of being cut off. */
+.dockview-theme-ghostnote .dv-tabs-and-actions-container > .dv-scrollable {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.dockview-theme-ghostnote .dv-tabs-container {
+  width: 100%;
+}
+
+.dockview-theme-ghostnote .dv-tab {
+  flex: 0 1 auto;
+  min-width: 44px;
+}
+
+.dock-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dockview-theme-ghostnote .dv-right-actions-container {
+  flex: none;
+}
+
+@container (max-width: 280px) {
+  .dock-tab-icon {
+    display: none;
+  }
+}
+
+/* The rack's title row in a narrow window. */
+.pane-head {
+  container-type: inline-size;
+}
+
+@container (max-width: 380px) {
+  .pane-head .mini-lbl,
+  .pane-head .pane-title {
+    display: none;
+  }
+}
+
+/* The rest of the title bar moves the whole window; the dots say so. */
+.dockview-theme-ghostnote .dv-void-container {
+  position: relative;
+  min-width: 24px;
+  cursor: grab;
+}
+
+.dockview-theme-ghostnote .dv-void-container::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 34px;
+  height: 11px;
+  margin: auto;
+  background: radial-gradient(circle, var(--text-sub) 1.2px, transparent 1.6px) 0 0 / 6px 6px;
+  opacity: 0.3;
+  transition: opacity 120ms var(--ease);
+}
+
+.dockview-theme-ghostnote .dv-void-container:hover::after {
+  opacity: 1;
+}
+
+.dockview-theme-ghostnote .dv-tabs-and-actions-container:has(.dv-void-container:hover) {
+  background: var(--bg-2);
+}
+
+.editor-tab.moving {
+  opacity: 0.6;
+}
+
+/* While one is dragged: the window itself fades, the pointer carries its name and what a drop does. */
+.dock-moving {
+  opacity: 0.4;
+}
+
+.dock-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9002;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 12px;
+  border: 1px solid var(--line-hi);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  color: var(--text-sub);
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.dock-ghost strong {
+  color: var(--text-hi);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.dock-ghost.can-drop span {
+  color: var(--accent-hi);
+}
+
+.dock-compass {
+  position: fixed;
+  z-index: 9001;
+  display: none;
+  width: 102px;
+  height: 102px;
+  pointer-events: none;
+}
+
+.dock-compass.shown {
+  display: block;
+}
+
+.dock-compass > div {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-hi);
+  border-radius: 7px;
+  background: var(--bg-2);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+/* A small window with the part that would be taken filled in. */
+.dock-compass > div::before,
+.dock-compass > div::after {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border: 1px solid var(--text-sub);
+  border-radius: 3px;
+}
+
+.dock-compass > div::after {
+  border: 0;
+  border-radius: 2px;
+  background: var(--text-sub);
+}
+
+.dock-compass > [data-spot="left"]::after {
+  right: 15px;
+}
+
+.dock-compass > [data-spot="right"]::after {
+  left: 15px;
+}
+
+.dock-compass > [data-spot="top"]::after {
+  bottom: 15px;
+}
+
+.dock-compass > [data-spot="bottom"]::after {
+  top: 15px;
+}
+
+.dock-compass > .on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.dock-compass > .on::before {
+  border-color: #fff;
+}
+
+.dock-compass > .on::after {
+  background: #fff;
+}
+
+body.dock-dragging,
+body.dock-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+.dock-zone {
+  position: fixed;
+  z-index: 9000;
+  display: none;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-tint);
+  pointer-events: none;
+}
+
+.dock-zone.shown {
+  display: block;
+  transition: left 90ms var(--ease), top 90ms var(--ease), width 90ms var(--ease), height 90ms var(--ease);
+}
+
+.dock-zone.line {
+  border: 0;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.splitter {
+  position: relative;
+  z-index: 20;
+  flex: none;
+  width: 0;
+  outline: none;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+body.split-dragging,
+body.split-dragging * {
+  cursor: ew-resize !important;
+  user-select: none;
+}
+
+.splitter::before {
+  content: "";
+  position: absolute;
+  inset: 0 -5px;
+}
+
+.splitter::after {
+  content: "";
+  position: absolute;
+  inset: 0 -1px;
+  border-radius: 1px;
+}
+
+/* It sits in the middle of the gap it replaces. */
+.splitter-mixer-effects {
+  margin: 0 -3px;
+}
+
+.status-gear {
+  display: inline-flex;
+  padding: 3px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-sub);
+}
+
+.status-gear:hover {
+  background: var(--bg-3);
+  color: var(--text-hi);
+}

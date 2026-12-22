@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { openDialog } from "../dialogs/dialogStore";
 import { Heart, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "../bridge";
@@ -9,9 +10,8 @@ import "./AboutDialog.css";
 
 const VERSION: string = (JSON.parse(pkg) as { version: string }).version;
 const SEEN_KEY = "ghostnote.seenVersion";
-const OPEN_EVENT = "ghostnote:about";
 
-type Tab = "about" | "news" | "plugins";
+export type AboutTab = "about" | "news" | "plugins";
 
 interface RegistryEntry {
   name: string;
@@ -51,8 +51,8 @@ export const ExternalLink: React.FC<{ href: string; label?: React.ReactNode }> =
 };
 
 /** Opens the About window, on either of its tabs. */
-export function openAbout(tab: Tab) {
-  window.dispatchEvent(new CustomEvent<Tab>(OPEN_EVENT, { detail: tab }));
+export function openAbout(tab: AboutTab) {
+  void openDialog("about", { args: { tab } });
 }
 
 /** The few bits of markdown the changelog uses: two heading levels, lists, paragraphs and `code`. */
@@ -89,55 +89,49 @@ function renderChangelog(md: string): React.ReactNode[] {
   return out;
 }
 
-/** Help > About and Help > What's new, plus a notice shown once after the version changes. */
-export const AboutDialog: React.FC = () => {
-  const [tab, setTab] = useState<Tab | null>(null);
+/** Shown once after the version changes. */
+export const VersionNotice: React.FC = () => {
   const [notice, setNotice] = useState(() => localStorage.getItem(SEEN_KEY) !== VERSION);
-
-  useEffect(() => {
-    const onOpen = (e: Event) => setTab((e as CustomEvent<Tab>).detail);
-    window.addEventListener(OPEN_EVENT, onOpen);
-    return () => window.removeEventListener(OPEN_EVENT, onOpen);
-  }, []);
-
-  const open = tab !== null;
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      // The dialog owns the keyboard: no notes or shortcuts while it is up.
-      e.stopPropagation();
-      if (e.key === "Escape") setTab(null);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [open]);
-
   const dismiss = () => {
     localStorage.setItem(SEEN_KEY, VERSION);
     setNotice(false);
   };
+  if (!notice) return null;
+  return (
+    <div className="about-notice" role="status">
+      <span>You're on Ghostnote {VERSION}</span>
+      <button
+        className="primary"
+        onClick={() => {
+          dismiss();
+          openAbout("news");
+        }}
+      >
+        What's new
+      </button>
+      <button onClick={dismiss} title="Dismiss" aria-label="Dismiss">
+        <X size={13} />
+      </button>
+    </div>
+  );
+};
+
+/** Help > About and Help > What's new. */
+export const AboutPanel: React.FC<{ initialTab: AboutTab; onClose: () => void }> = ({ initialTab, onClose }) => {
+  const [tab, setTab] = useState<AboutTab>(initialTab);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // The dialog owns the keyboard: no notes or shortcuts while it is up.
+      e.stopPropagation();
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
 
   return (
-    <>
-      {notice && !open && (
-        <div className="about-notice" role="status">
-          <span>You're on Ghostnote {VERSION}</span>
-          <button
-            className="primary"
-            onClick={() => {
-              dismiss();
-              setTab("news");
-            }}
-          >
-            What's new
-          </button>
-          <button onClick={dismiss} title="Dismiss" aria-label="Dismiss">
-            <X size={13} />
-          </button>
-        </div>
-      )}
-      {open && (
-        <div className="gitreq-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setTab(null)}>
+        <div className="gitreq-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
           <div className="gitreq about" role="dialog" aria-modal="true" aria-label="About Ghostnote">
             <div className="gitreq-titlebar">
               <span className="gitreq-titlebar-mark" aria-hidden="true" />
@@ -202,13 +196,11 @@ export const AboutDialog: React.FC = () => {
             </div>
             <div className="gitreq-foot">
               <span className="gitreq-hint" />
-              <button type="button" className="gitreq-btn default" onClick={() => setTab(null)}>
+              <button type="button" className="gitreq-btn default" onClick={onClose}>
                 Close
               </button>
             </div>
           </div>
         </div>
-      )}
-    </>
   );
 };

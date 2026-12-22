@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use engine::{
-    ArrangementClip, Channel, ChannelPattern, EffectSlot, FX_SLOTS, MIXER_INSERTS, MixerInsert,
+    ArrangementClip, Channel, ChannelPattern, EffectSlot, FX_SLOTS, InsertSend, MIXER_INSERTS, MixerInsert,
     PianoNote, Pattern, Project, StepCell,
 };
 use sha2::{Digest, Sha256};
@@ -66,6 +66,8 @@ pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
             solo: ch.solo,
             mixer_track: ch.mixer_track,
             sample: samples.get(&ch.id).cloned(),
+            stretch: ch.stretch,
+            slices: ch.slices.clone(),
             params: params_of(&ch.param_values),
         };
         out.insert(channel_file_name(ch.id, &ch.name), to_json(&file));
@@ -112,6 +114,9 @@ pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
                 muted: ins.muted,
                 solo: ins.solo,
                 effects: effects_to_files(&ins.effects),
+                name: ins.name.clone(),
+                output: ins.output,
+                sends: ins.sends.iter().map(|s| SendFile { target: s.target, level: s.level }).collect(),
             })
             .collect(),
         master_effects: effects_to_files(&project.master_effects),
@@ -202,6 +207,7 @@ fn effects_to_files(slots: &[Option<EffectSlot>]) -> Vec<EffectFile> {
                 name: fx.name.clone(),
                 enabled: fx.enabled,
                 mix: fx.mix,
+                sidechain: fx.sidechain,
                 params: params_of(&fx.param_values),
             })
         })
@@ -470,6 +476,8 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
                 param_values: f.params.iter().map(|p| (p.id, p.value)).collect(),
                 mixer_track: f.mixer_track,
                 sample_path,
+                stretch: f.stretch,
+                slices: f.slices,
                 plugin_path: None, // resolved from the plugin id by the app
             }
         })
@@ -512,7 +520,16 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
         for ins in file.inserts {
             let mut effects: Vec<Option<EffectSlot>> = vec![None; FX_SLOTS];
             place_effects(&mut effects, ins.effects);
-            mixer.push(MixerInsert { volume: ins.volume, pan: ins.pan, muted: ins.muted, solo: ins.solo, effects });
+            mixer.push(MixerInsert {
+                volume: ins.volume,
+                pan: ins.pan,
+                muted: ins.muted,
+                solo: ins.solo,
+                effects,
+                name: ins.name,
+                output: ins.output,
+                sends: ins.sends.iter().map(|s| InsertSend { target: s.target, level: s.level }).collect(),
+            });
         }
         place_effects(&mut master_effects, file.master_effects);
     }
@@ -561,6 +578,7 @@ fn place_effects(slots: &mut [Option<EffectSlot>], files: Vec<EffectFile>) {
                 param_values: fx.params.iter().map(|p| (p.id, p.value)).collect(),
                 plugin_path: None,
                 mix: fx.mix.clamp(0.0, 1.0),
+                sidechain: fx.sidechain,
             });
         }
     }

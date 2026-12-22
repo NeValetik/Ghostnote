@@ -153,6 +153,10 @@ pub struct EffectSlot {
     /// the same for every effect, built in or VST, like the mix knob on a slot in FL Studio.
     #[serde(default = "full_mix")]
     pub mix: f32,
+    /// The mixer insert (1-based) this effect listens to instead of its own input, for effects
+    /// that can: `crate::routing::takes_sidechain`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidechain: Option<u32>,
 }
 
 impl EffectSlot {
@@ -163,6 +167,15 @@ impl EffectSlot {
             self.param_values.push((param_id, value));
         }
     }
+}
+
+/// A copy of an insert's signal, after its fader, that goes into another insert.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct InsertSend {
+    /// The insert it goes to (1-based).
+    pub target: u32,
+    /// How loud, 0 to 1.5.
+    pub level: f32,
 }
 
 /// One mixer insert track: a bus that channels can be routed into.
@@ -176,6 +189,14 @@ pub struct MixerInsert {
     /// Stacked effect slots processed in order 0..FX_SLOTS.
     #[serde(default)]
     pub effects: Vec<Option<EffectSlot>>,
+    /// A name of its own, for groups. Without one it goes by the instruments in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The insert it goes into (1-based); `None` is the master.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<InsertSend>,
 }
 
 impl Default for MixerInsert {
@@ -186,6 +207,9 @@ impl Default for MixerInsert {
             muted: false,
             solo: false,
             effects: vec![None; FX_SLOTS],
+            name: None,
+            output: None,
+            sends: Vec::new(),
         }
     }
 }
@@ -208,6 +232,13 @@ pub struct Channel {
     /// Audio file played by sampler channels.
     #[serde(default)]
     pub sample_path: Option<String>,
+    /// How the sample's length is changed, at the same pitch. `None` plays it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stretch: Option<crate::stretch::SampleStretch>,
+    /// Where the sample is cut, in seconds of the original file, ascending. Middle C (60) plays
+    /// the first slice, the next key the second, and so on. Empty: the whole sample, pitched by note.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slices: Vec<f32>,
     /// File of an external VST2/VST3 plugin, so projects reopen it even if scanning changes.
     #[serde(default)]
     pub plugin_path: Option<String>,
@@ -403,6 +434,8 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                stretch: None,
+                slices: Vec::new(),
                 plugin_path: None,
                 param_values: vec![(0, 48.0), (1, 175.0), (2, 260.0), (3, 28.0)],
             },
@@ -417,6 +450,8 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                stretch: None,
+                slices: Vec::new(),
                 plugin_path: None,
                 param_values: vec![(0, 185.0), (1, 75.0), (2, 165.0), (3, 22.0)],
             },
@@ -431,6 +466,8 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                stretch: None,
+                slices: Vec::new(),
                 plugin_path: None,
                 param_values: vec![(0, 48.0), (1, 72.0), (2, 48.0)],
             },
@@ -445,6 +482,8 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                stretch: None,
+                slices: Vec::new(),
                 plugin_path: None,
                 param_values: vec![(0, 175.0), (1, 10.0), (2, 58.0)],
             },
@@ -459,6 +498,8 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                stretch: None,
+                slices: Vec::new(),
                 plugin_path: None,
                 param_values: vec![
                     (0, 0.0),    // Saw
@@ -482,6 +523,8 @@ impl Project {
                 solo: false,
                 mixer_track: None,
                 sample_path: None,
+                stretch: None,
+                slices: Vec::new(),
                 plugin_path: None,
                 param_values: vec![
                     (0, 1.0),    // Square
@@ -610,6 +653,7 @@ impl Project {
             ins.effects.resize(FX_SLOTS, None);
         }
         self.master_effects.resize(FX_SLOTS, None);
+        crate::routing::sanitize(&mut self.mixer, &mut self.master_effects);
         for ch in &mut self.channels {
             if let Some(t) = ch.mixer_track {
                 if t == 0 || t as usize > MIXER_INSERTS {
@@ -620,9 +664,13 @@ impl Project {
     }
 
     /// Lowest insert no channel is routed to yet, one without effects if there is any: they were
-    /// put there for something.
+    /// put there for something. Groups and tracks that others send to are not free.
     pub fn free_mixer_track(&self) -> Option<u32> {
-        let free = |t: &u32| !self.channels.iter().any(|c| c.mixer_track == Some(*t));
+        let fed = |t: &u32| {
+            self.mixer.iter().any(|m| m.output == Some(*t) || m.sends.iter().any(|s| s.target == *t))
+                || self.mixer.get(*t as usize - 1).is_some_and(|m| m.name.is_some())
+        };
+        let free = |t: &u32| !self.channels.iter().any(|c| c.mixer_track == Some(*t)) && !fed(t);
         let bare = |t: &u32| self.mixer.get(*t as usize - 1).is_none_or(|m| m.effects.iter().all(Option::is_none));
         let all = 1..=MIXER_INSERTS as u32;
         all.clone().find(|t| free(t) && bare(t)).or_else(|| all.clone().find(free))

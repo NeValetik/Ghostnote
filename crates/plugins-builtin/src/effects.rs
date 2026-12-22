@@ -331,12 +331,31 @@ impl DspfPlugin for CompressorFx {
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], _events: &[DspfEvent], _host: &DspfHostInfo) {
+        self.compress(left, right, None);
+    }
+
+    fn process_keyed(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        key: (&[f32], &[f32]),
+        _events: &[DspfEvent],
+        _host: &DspfHostInfo,
+    ) {
+        self.compress(left, right, Some(key));
+    }
+}
+
+impl CompressorFx {
+    /// Turns the signal down by how loud it is, or by how loud `key` is.
+    fn compress(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>) {
         let atk = (-1.0 / ((self.attack_ms * 0.001) * self.sr).max(1.0)).exp();
         let rel = (-1.0 / ((self.release_ms * 0.001) * self.sr).max(1.0)).exp();
         let makeup = db_to_gain(self.makeup_db);
         let knee = 4.0_f32;
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            let det = l.abs().max(r.abs());
+        for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+            let (key_l, key_r) = key.map_or((*l, *r), |(kl, kr)| (kl[i], kr[i]));
+            let det = key_l.abs().max(key_r.abs());
             let coeff = if det > self.env { atk } else { rel };
             self.env = det + coeff * (self.env - det);
             let env_db = 20.0 * self.env.max(1e-6).log10();

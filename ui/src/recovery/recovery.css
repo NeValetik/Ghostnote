@@ -1,0 +1,44 @@
+/* Recovering unsaved work. */
+.recov-lead {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.recov-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recov-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.recov-text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-sub);
+  font-size: 11.5px;
+}
+
+.recov-text strong {
+  color: var(--text-hi);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.recov-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1840,6 +1840,7 @@ dependencies = [
  "dspf-host",
  "log",
  "mp3lame-encoder",
+ "plugins-builtin",
  "rtrb",
  "serde",
  "serde_json",

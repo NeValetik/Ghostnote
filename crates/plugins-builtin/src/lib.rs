@@ -5,6 +5,7 @@ pub mod effects;
 pub mod equalizer;
 pub mod pluck;
 pub mod sampler;
+pub mod stretch;
 pub mod sub_synth;
 pub mod vocal;
 pub mod wave_synth;
@@ -16,7 +17,7 @@ pub use effects::{
 };
 pub use equalizer::{DEPECHE_EQ_ID, DepecheEqualizer};
 pub use pluck::{PLUCK_ID, PluckSynth};
-pub use sampler::{SAMPLER_ID, SampleData, SamplerInstance, decode_file, sampler_params};
+pub use sampler::{SAMPLER_ID, SampleData, SamplerInstance, Sound, SoundSlot, decode_file, sampler_params};
 pub use sub_synth::SubSynth;
 pub use vocal::{
     DEESSER_ID, DOUBLER_ID, DeEsserFx, DoublerFx, GATE_ID, GateFx, HARMONY_ID, HarmonyFx, STRIP_ID, TUNE_ID, TuneFx,

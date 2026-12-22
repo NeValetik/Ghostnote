@@ -209,6 +209,8 @@ impl DepecheApp {
             param_values: Vec::new(),
             mixer_track: self.project.free_mixer_track(),
             sample_path: None,
+            stretch: None,
+            slices: Vec::new(),
             plugin_path: None,
         };
         if let Some(init) = self.instantiate_for_channel(&ch) {

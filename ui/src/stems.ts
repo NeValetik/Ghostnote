@@ -1,6 +1,7 @@
 /** Which stems an export will write: the same grouping the engine uses (one per mixer track). */
 import type { Project } from "./types";
 import { MIXER_INSERTS } from "./types";
+import { heardTracks } from "./routing";
 
 export interface Stem {
   /** Mixer track (1-based), or `null` for instruments routed straight to master. */
@@ -26,16 +27,13 @@ function playingChannels(project: Project): Set<number> {
 export function stemList(project: Project): Stem[] {
   const playing = playingChannels(project);
   const anySolo = project.channels.some((c) => c.solo);
-  const anyInsertSolo = project.mixer.some((m) => m.solo);
+  const heard = heardTracks(project);
   const groups = new Map<number | null, string[]>();
   for (const ch of project.channels) {
     const audible = anySolo ? ch.solo : !ch.muted;
     if (!audible || !playing.has(ch.id)) continue;
     const track = ch.mixer_track != null && ch.mixer_track >= 1 && ch.mixer_track <= MIXER_INSERTS ? ch.mixer_track : null;
-    if (track !== null) {
-      const ins = project.mixer[track - 1];
-      if (ins && (anyInsertSolo ? !ins.solo : ins.muted)) continue;
-    }
+    if (track !== null && !heard.has(track)) continue;
     groups.set(track, [...(groups.get(track) ?? []), ch.name]);
   }
   return [...groups.entries()]

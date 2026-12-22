@@ -1,0 +1,117 @@
+/* Output, sends and sidechain of mixer tracks. */
+.routing {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 45%;
+  padding-top: 6px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+}
+
+.routing-row {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 4px;
+}
+
+.routing-label {
+  width: 38px;
+  flex-shrink: 0;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.routing-name,
+.routing select,
+.routing-sidechain select {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--line-hi);
+  border-radius: 6px;
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 10.5px;
+}
+
+.routing-name::placeholder {
+  color: var(--text-dim);
+}
+
+.routing-name:focus-visible,
+.routing select:focus-visible,
+.routing-sidechain select:focus-visible {
+  outline: 1px solid var(--text-sub);
+  outline-offset: 0;
+}
+
+.routing-members {
+  flex-shrink: 0;
+  padding: 0 4px 0 48px;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.routing-target {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.routing-level {
+  width: 30px;
+  color: var(--text-sub);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  text-align: right;
+}
+
+.routing-add {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  color: var(--text-dim);
+}
+
+.routing .routing-add select {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-sub);
+}
+
+.routing .routing-add select:hover {
+  background: var(--bg-2);
+}
+
+.routing-sidechain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+/* The group a strip goes into, under its name. */
+.strip-out {
+  width: 100%;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 9px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

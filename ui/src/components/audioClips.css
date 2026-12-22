@@ -12,7 +12,7 @@
 }
 
 .picker-item.audio {
-  background: rgba(148, 134, 232, 0.035);
+  background: rgba(var(--accent-rgb), 0.035);
   box-shadow: inset 0 0 0 1px transparent;
   transition:
     background var(--fast) var(--ease),
@@ -21,26 +21,26 @@
 }
 
 .picker-item.audio:hover {
-  background: rgba(148, 134, 232, 0.11);
-  box-shadow: inset 0 0 0 1px rgba(148, 134, 232, 0.28);
+  background: rgba(var(--accent-rgb), 0.11);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.28);
 }
 
 .picker-item.audio.active {
-  background: rgba(148, 134, 232, 0.27);
-  box-shadow: inset 0 0 0 1px #a99df0;
+  background: rgba(var(--accent-rgb), 0.27);
+  box-shadow: inset 0 0 0 1px var(--accent-hi);
   color: #fff;
 }
 
 .picker-item.audio .picker-bar {
-  background: rgba(148, 134, 232, 0.35);
+  background: rgba(var(--accent-rgb), 0.35);
 }
 
 .picker-item.audio.active .picker-bar {
-  background: #c3b9ff;
+  background: var(--accent-hi);
 }
 
 .picker-item.audio .picker-kind svg {
-  color: #a99df0;
+  color: var(--accent-hi);
   opacity: 0.5;
   transition: opacity var(--fast) var(--ease);
 }
@@ -50,7 +50,7 @@
 }
 
 .picker-item.audio.active .picker-kind svg {
-  color: #d6ceff;
+  color: var(--accent-hi);
   opacity: 1;
 }
 
@@ -74,14 +74,14 @@
 }
 
 .pl-clip.audio {
-  background: rgba(148, 134, 232, 0.1);
-  border-color: rgba(148, 134, 232, 0.34);
+  background: rgba(var(--accent-rgb), 0.1);
+  border-color: rgba(var(--accent-rgb), 0.34);
 }
 
 .pl-clip.audio.clip-selected {
-  background: rgba(148, 134, 232, 0.26);
-  border-color: #c3b9ff;
-  box-shadow: 0 0 0 1px #c3b9ff;
+  background: rgba(var(--accent-rgb), 0.26);
+  border-color: var(--accent-hi);
+  box-shadow: 0 0 0 1px var(--accent-hi);
 }
 
 /* Crop handles on both edges of a sound. */
@@ -98,10 +98,10 @@
 
 .pl-clip.audio:hover .pl-clip-trim,
 .pl-clip.audio:hover .pl-clip-resize {
-  background: rgba(169, 157, 240, 0.22);
+  background: rgba(var(--accent-rgb), 0.22);
 }
 
 .pl-clip.audio .pl-clip-trim:hover,
 .pl-clip.audio .pl-clip-resize:hover {
-  background: rgba(169, 157, 240, 0.55);
+  background: rgba(var(--accent-rgb), 0.55);
 }

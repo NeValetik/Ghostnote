@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "../bridge";
 
+export const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+
 /** Minimize / maximize-restore / close for the undecorated Tauri window. */
 export const WindowControls: React.FC = () => {
   const [maximized, setMaximized] = useState(false);
@@ -23,7 +25,8 @@ export const WindowControls: React.FC = () => {
     };
   }, []);
 
-  if (!isTauri) return null;
+  // On a Mac the system draws its own buttons over the title bar (tauri.macos.conf.json).
+  if (!isTauri || isMac) return null;
   const win = getCurrentWindow();
 
   return (

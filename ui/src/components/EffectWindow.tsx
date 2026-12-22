@@ -224,6 +224,8 @@ export interface EffectWindowProps {
   busLabel: string;
   fx: EffectSlot;
   desc: PluginDescriptor;
+  /** Picks the track the effect listens to, for effects that can. */
+  sidechain?: React.ReactNode;
   onSetParam: (bus: number, slot: number, paramId: number, value: number) => void;
   onSetEnabled: (bus: number, slot: number, enabled: boolean) => void;
   onSetMix: (bus: number, slot: number, mix: number) => void;
@@ -239,6 +241,7 @@ export const EffectWindow: React.FC<EffectWindowProps> = ({
   busLabel,
   fx,
   desc,
+  sidechain,
   onSetParam,
   onSetEnabled,
   onSetMix,
@@ -285,7 +288,9 @@ export const EffectWindow: React.FC<EffectWindowProps> = ({
           <button className="rec-btn" onClick={() => void keyFromSong()} title="Works the key out from the song's notes">
             Key from the song
           </button>
-        ) : undefined
+        ) : (
+          sidechain
+        )
       }
       onClose={onClose}
       onSetHint={onSetHint}

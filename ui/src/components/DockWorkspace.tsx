@@ -8,7 +8,9 @@ import {
   type IDockviewPanelProps,
 } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
-import { Maximize2, Minimize2, Pin, PictureInPicture2, X } from "lucide-react";
+import { enableDockDrag } from "../dock/dockDrag";
+import { getSetting, useSetting } from "../settings/settings";
+import { AudioWaveform, FolderOpen, Gauge, GitBranch, Grid3x3, History, ListMusic, Maximize2, Minimize2, Pin, PictureInPicture2, SlidersHorizontal, SlidersVertical, X, type LucideIcon } from "lucide-react";
 
 /**
  * FL Studio-style window manager. Every tool (browser, channel rack, playlist / piano roll, mixer,
@@ -16,7 +18,7 @@ import { Maximize2, Minimize2, Pin, PictureInPicture2, X } from "lucide-react";
  * as a floating window, maximize, or resize by its edges. The layout is saved between sessions.
  */
 
-export type DockPanelId = "browser" | "rack" | "editor" | "mixer" | "device" | "git" | "meters";
+export type DockPanelId = "browser" | "rack" | "editor" | "mixer" | "device" | "git" | "edits" | "meters";
 export type OptionalPanelId = DockPanelId;
 
 const PANEL_TITLES: Record<DockPanelId, string> = {
@@ -25,7 +27,8 @@ const PANEL_TITLES: Record<DockPanelId, string> = {
   editor: "Playlist / Piano roll",
   mixer: "Mixer",
   device: "Device Rack",
-  git: "History",
+  git: "Versions",
+  edits: "Edits",
   meters: "Meters",
 };
 
@@ -36,6 +39,7 @@ const CLOSABLE: Record<DockPanelId, boolean> = {
   mixer: true,
   device: true,
   git: true,
+  edits: true,
   meters: true,
 };
 
@@ -48,14 +52,40 @@ const PanelBody: React.FC<IDockviewPanelProps> = ({ api }) => {
   return <div className="dock-panel-body">{nodes[api.id as DockPanelId]}</div>;
 };
 
-const PanelTab: React.FC<IDockviewPanelHeaderProps> = ({ api }) => (
-  <div className="dock-tab">
-    <span className="dock-tab-title">{api.title}</span>
-  </div>
-);
+const PANEL_ICONS: Record<DockPanelId, LucideIcon> = {
+  browser: FolderOpen,
+  rack: Grid3x3,
+  editor: ListMusic,
+  mixer: SlidersVertical,
+  device: SlidersHorizontal,
+  git: GitBranch,
+  edits: History,
+  meters: Gauge,
+};
+
+const PanelTab: React.FC<IDockviewPanelHeaderProps> = ({ api }) => {
+  const id = api.id as DockPanelId;
+  const Icon = PANEL_ICONS[id] ?? AudioWaveform;
+  return (
+    <div
+      className="dock-tab"
+      data-panel={id}
+      title={`${api.title}: drag to move, double-click to fill the workspace`}
+      onAuxClick={(e) => e.button === 1 && CLOSABLE[id] && api.close()}
+    >
+      <Icon className="dock-tab-icon" size={13} aria-hidden="true" />
+      <span className="dock-tab-title">{api.title}</span>
+      {CLOSABLE[id] && (
+        <button className="dock-tab-close" title="Close" aria-label={`Close ${api.title}`} onClick={() => api.close()}>
+          <X size={11} />
+        </button>
+      )}
+    </div>
+  );
+};
 
 /** Per-window buttons at the right end of the header: float / dock, maximize / restore, close. */
-const HeaderActions: React.FC<IDockviewHeaderActionsProps> = ({ group, containerApi, activePanel }) => {
+const HeaderActions: React.FC<IDockviewHeaderActionsProps> = ({ group, containerApi }) => {
   const [, bump] = useState(0);
   useEffect(() => {
     const subs = [
@@ -71,8 +101,16 @@ const HeaderActions: React.FC<IDockviewHeaderActionsProps> = ({ group, container
   const toggleFloat = () => {
     if (group.api.isMaximized()) group.api.exitMaximized();
     if (floating) {
-      const anchor = containerApi.groups.find((g) => g !== group && g.api.location.type === "grid");
-      group.api.moveTo(anchor ? { group: anchor, position: "right" } : { position: "right" });
+      // Back to the side this window normally lives on.
+      const has = (id: DockPanelId) => group.panels.some((p) => p.id === id);
+      const keep = containerApi.groups.filter((g) => g !== group && g.api.location.type === "grid" && g.api.width < containerApi.width / 2).map((g) => ({ g, width: g.api.width }));
+      const low = has("mixer") || has("device") || has("meters");
+      const position = low ? "bottom" : has("browser") ? (getSetting("layout.browserSide") as "left" | "right") : "right";
+      const panel = group.activePanel;
+      const size = low ? { height: Math.round(containerApi.height * 0.45) } : { width: has("browser") ? 232 : Math.round(containerApi.width * 0.35) };
+      group.api.moveTo({ position });
+      keep.forEach(({ g, width }) => g.api.setSize({ width }));
+      panel?.api.setSize(size);
     } else {
       const w = Math.min(640, Math.round(containerApi.width * 0.6));
       const h = Math.min(420, Math.round(containerApi.height * 0.6));
@@ -101,19 +139,13 @@ const HeaderActions: React.FC<IDockviewHeaderActionsProps> = ({ group, container
       >
         {maximized ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
       </button>
-      {/* Closability comes from the table, not saved layout params, so old layouts can't hide it. */}
-      {activePanel && CLOSABLE[activePanel.id as DockPanelId] && (
-        <button className="dock-action dock-action-close" title="Close window" onClick={() => activePanel.api.close()}>
-          <X size={12} />
-        </button>
-      )}
     </div>
   );
 };
 
 const COMPONENTS = { panel: PanelBody };
 const TAB_COMPONENTS = { tab: PanelTab };
-const THEME = { name: "ghostnote", className: "dockview-theme-ghostnote", gap: 3 };
+const THEME = { name: "ghostnote", className: "dockview-theme-ghostnote", gap: 6 };
 
 function addPanel(
   api: DockviewApi,
@@ -132,10 +164,10 @@ function addPanel(
   });
 }
 
-/** Source Control opens as a tab next to the browser when there is one. */
-function addGitPanel(api: DockviewApi) {
+/** Versions and the edit history open as tabs next to the browser when there is one. */
+function addGitPanel(api: DockviewApi, id: "git" | "edits" = "git") {
   const browser = api.getPanel("browser");
-  return addPanel(api, "git", browser ? { referencePanel: browser, direction: "within" } : { direction: "left" });
+  return addPanel(api, id, browser ? { referencePanel: browser, direction: "within" } : { direction: "left" });
 }
 
 /** Meters sit to the right of the mixer when there is one. */
@@ -153,9 +185,10 @@ function buildDefaultLayout(api: DockviewApi, visible: Record<OptionalPanelId, b
   addPanel(api, "editor", { referencePanel: rack, direction: "right" });
   // (rack and editor are always part of the default layout)
   const mixer = visible.mixer ? addPanel(api, "mixer", { direction: "below" }) : null;
-  const browser = visible.browser ? addPanel(api, "browser", { direction: "left" }) : null;
+  const browser = visible.browser ? addPanel(api, "browser", { direction: getSetting("layout.browserSide") as "left" | "right" }) : null;
   if (visible.device) addPanel(api, "device", { direction: "below" });
   if (visible.git) addGitPanel(api);
+  if (visible.edits) addGitPanel(api, "edits");
   if (visible.meters) addMetersPanel(api);
 
   const w = api.width;
@@ -232,7 +265,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
   useEffect(() => {
     const api = apiRef.current;
     if (!ready || !api) return;
-    (["rack", "editor", "browser", "mixer", "device", "git", "meters"] as const).forEach((id) => {
+    (["rack", "editor", "browser", "mixer", "device", "git", "edits", "meters"] as const).forEach((id) => {
       const existing = api.getPanel(id);
       if (visible[id] && !existing) {
         const anchor = api.getPanel("rack") ?? api.getPanel("editor");
@@ -242,15 +275,15 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
         } else if (id === "editor") {
           const rack = api.getPanel("rack");
           addPanel(api, id, rack ? { referencePanel: rack, direction: "right" } : { direction: "right" }).api.setActive();
-        } else if (id === "browser") addPanel(api, id, { direction: "left" });
-        else if (id === "git") addGitPanel(api).api.setActive();
+        } else if (id === "browser") addPanel(api, id, { direction: getSetting("layout.browserSide") as "left" | "right" }).api.setSize({ width: 232 });
+        else if (id === "git" || id === "edits") addGitPanel(api, id).api.setActive();
         else if (id === "meters") addMetersPanel(api).api.setActive();
         else addPanel(api, id, anchor ? { referencePanel: anchor, direction: "below" } : { direction: "below" });
       } else if (!visible[id] && existing) {
         api.removePanel(existing);
       }
     });
-  }, [ready, visible.rack, visible.editor, visible.browser, visible.mixer, visible.device, visible.git, visible.meters]);
+  }, [ready, visible.rack, visible.editor, visible.browser, visible.mixer, visible.device, visible.git, visible.edits, visible.meters]);
 
   // Maximize / restore the editor from its own expand button or Esc.
   useEffect(() => {
@@ -260,6 +293,27 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
     if (editorExpanded && !editor.group.api.isMaximized()) editor.group.api.maximize();
     else if (!editorExpanded && editor.group.api.isMaximized()) editor.group.api.exitMaximized();
   }, [ready, editorExpanded]);
+
+  // Dockview's own dragging doesn't work in the desktop app; see dock/dockDrag.ts.
+  const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (ready && apiRef.current && hostRef.current) return enableDockDrag(apiRef.current, hostRef.current);
+  }, [ready]);
+
+  // Settings > Layout: move the browser, with its tabs, to the chosen side.
+  const browserSide = useSetting("layout.browserSide") as "left" | "right";
+  const sideRef = useRef(browserSide);
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!ready || !api || sideRef.current === browserSide) return;
+    sideRef.current = browserSide;
+    const group = api.getPanel("browser")?.group;
+    if (!group || api.groups.length < 2) return;
+    if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
+    const width = group.api.width;
+    group.api.moveTo({ position: browserSide });
+    api.getPanel("browser")?.api.setSize({ width });
+  }, [ready, browserSide]);
 
   const firstReset = useRef(resetToken);
   useEffect(() => {
@@ -278,8 +332,11 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
 
   return (
     <DockPanelsContext.Provider value={panels}>
+      <div className="dock-frame" ref={hostRef}>
       <DockviewReact
         className="dock-root"
+        disableDnd
+        disableTabsOverflowList
         components={COMPONENTS}
         tabComponents={TAB_COMPONENTS}
         defaultTabComponent={PanelTab}
@@ -288,6 +345,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = ({
         floatingGroupBounds="boundedWithinViewport"
         onReady={onReady}
       />
+      </div>
     </DockPanelsContext.Provider>
   );
 };

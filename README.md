@@ -233,15 +233,22 @@ hashes, into `plugins/vst3` and `plugins/vst2`. They are gitignored and never co
 
 ## Keyboard shortcuts
 
+On a Mac, `Ctrl` is `Cmd`. All but the note keys and `Esc` can be changed in Help > Keyboard shortcuts.
+
 | Key | Action |
 | --- | --- |
 | `Space` | Play / pause, stop recording |
 | `Shift` + `R` | Record, and stop recording |
 | `L` | Switch between pattern and song mode |
-| `F5` / `F6` / `F7` | Studio / Channel rack / Piano roll |
-| `F9` | Show or hide the mixer |
-| `Alt` + `F8` | Show or hide the browser |
-| `Ctrl` + `Shift` + `G` | Show or hide Source Control |
+| `Ctrl` + `K`, `Ctrl` + `Shift` + `P` or `F1` | Search commands, windows and settings |
+| `Ctrl` + `,` | Settings |
+| `Ctrl` + `Z` / `Ctrl` + `Shift` + `Z` | Undo / redo |
+| `Ctrl` + `O` / `Ctrl` + `S` / `Ctrl` + `Shift` + `S` | Open / save / save as |
+| `Ctrl` + `=` / `Ctrl` + `-` / `Ctrl` + `0` | Zoom in / out / reset |
+| `F5` / `F6` / `F7` | Playlist / Channel rack full screen / switch between playlist and piano roll |
+| `F9` or `Ctrl` + `J` | Show or hide the mixer |
+| `Ctrl` + `B` or `Alt` + `F8` | Show or hide the browser |
+| `Ctrl` + `Shift` + `G` | Show or hide Versions |
 | `Z`–`M`, `Q`–`I` | Play notes from the computer keyboard |
 | `[` / `]` | Change keyboard octave |
 | `Esc` | Leave a maximized window |
