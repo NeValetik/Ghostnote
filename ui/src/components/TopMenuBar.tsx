@@ -6,6 +6,8 @@ import { formatShortcut, shortcutFor } from "../actions/keybindings";
 import { openDialog } from "../dialogs/dialogStore";
 import { AccountButton } from "../account";
 import {
+  ChevronRight,
+  Menu,
   Search,
   Play,
   Pause,
@@ -131,7 +133,7 @@ interface TopMenuBarProps {
   onToggleQwerty: () => void;
 }
 
-type OpenMenu = "file" | "edit" | "add" | "plugins" | "view" | "help" | null;
+type OpenMenu = "all" | "file" | "edit" | "add" | "plugins" | "view" | "help" | null;
 
 const SCOPE_W = 120;
 const SCOPE_H = 28;
@@ -310,7 +312,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
     setOpenMenu(null);
   };
 
-  const menus: [Exclude<OpenMenu, null>, string][] = [
+  const menus: [Exclude<OpenMenu, null | "all">, string][] = [
     ["file", "File"],
     ["edit", "Edit"],
     ["add", "Add"],
@@ -526,6 +528,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               <Keys of="app.search" />
             </button>
             <button onClick={run(() => void openDialog("guides"))}>Guides</button>
+            <button onClick={run(() => void openDialog("agents"))}>Agents…</button>
             <button onClick={run(() => void openDialog("shortcuts"))}>
               <span>Keyboard shortcuts…</span>
               <Keys of="app.shortcuts" />
@@ -558,6 +561,23 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
             </div>
           ))}
         </nav>
+        <div className="tb-menus-one tb-menu-item">
+          <button className={`tb-menu-btn ${openMenu ? "open" : ""}`} aria-label="Menu" title="Menu" aria-expanded={openMenu !== null} onClick={() => setOpenMenu(openMenu ? null : "all")}>
+            <Menu size={14} />
+          </button>
+          {openMenu && (
+            <div className="dropdown">
+              {openMenu === "all"
+                ? menus.map(([id, label]) => (
+                    <button key={id} onClick={() => setOpenMenu(id)}>
+                      <span>{label}</span>
+                      <ChevronRight size={12} />
+                    </button>
+                  ))
+                : renderMenu(openMenu)}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="tb-center">
@@ -642,48 +662,48 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           <Search size={14} />
         </button>
 
-        <span className="tb-sep" />
+        <span className="tb-sep tb-extra" />
 
         <button
-          className={`icon-btn ${qwertyEnabled ? "active" : ""}`}
+          className={`icon-btn tb-extra ${qwertyEnabled ? "active" : ""}`}
           onClick={onToggleQwerty}
           title="Computer keyboard as piano"
         >
           <Keyboard size={14} />
         </button>
         <button
-          className={`icon-btn ${project.metronome ? "active" : ""}`}
+          className={`icon-btn tb-extra ${project.metronome ? "active" : ""}`}
           onClick={onMetronomeToggle}
           title="Metronome"
         >
           <Timer size={14} />
         </button>
 
-        <span className="tb-sep" />
+        <span className="tb-sep tb-extra" />
 
         <button
-          className={`icon-btn ${showBrowser ? "active" : ""}`}
+          className={`icon-btn tb-extra ${showBrowser ? "active" : ""}`}
           onClick={onToggleBrowser}
           title={tip("Browser", "view.browser")}
         >
           <PanelLeft size={14} />
         </button>
         <button
-          className={`icon-btn ${view === "rack" ? "active" : ""}`}
+          className={`icon-btn tb-extra ${view === "rack" ? "active" : ""}`}
           onClick={() => onSetView(view === "rack" ? "studio" : "rack")}
           title={tip("Channel rack", "view.rackOnly")}
         >
           <Grid3X3 size={14} />
         </button>
         <button
-          className={`icon-btn ${showMixer ? "active" : ""}`}
+          className={`icon-btn tb-extra ${showMixer ? "active" : ""}`}
           onClick={onToggleMixer}
           title={tip("Mixer", "view.mixer")}
         >
           <Sliders size={14} />
         </button>
         <button
-          className={`icon-btn ${showDeviceRack ? "active" : ""}`}
+          className={`icon-btn tb-extra ${showDeviceRack ? "active" : ""}`}
           onClick={onToggleDeviceRack}
           title="Synth controls"
         >

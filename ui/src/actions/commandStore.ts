@@ -15,6 +15,8 @@ export interface AppCommand {
   checked?: boolean;
   /** Can be run by id but isn't listed in the search. */
   hidden?: boolean;
+  /** Agents can't run it: it uses the microphone, or drops work that undo can't bring back. */
+  userOnly?: boolean;
   /** Its keys also work while a text field has the focus. */
   whileTyping?: boolean;
   /** Holding the keys runs it again and again. */

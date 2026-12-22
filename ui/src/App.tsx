@@ -28,6 +28,7 @@ import { settingsDialogs } from "./settings/SettingsDialog";
 import { getSetting, setSetting, useSetting } from "./settings/settings";
 import { useAppearance } from "./settings/useAppearance";
 import { editHistory } from "./history";
+import { AgentsStatus, agentDialogs, connectAgents } from "./agents";
 import { EditHistoryView } from "./history/EditHistoryView";
 import { useAutosave } from "./recovery/useAutosave";
 import { recoveryDialogs } from "./recovery";
@@ -450,6 +451,20 @@ export const App: React.FC = () => {
       setHintText(`${way === "undo" ? "Undid" : "Redid"}: ${step?.label ?? "last change"}`);
     }, reportError);
   };
+
+  const undoAgent = () =>
+    void editHistory.undoAgent().then((proj) => {
+      if (!proj) return;
+      showProject(proj);
+      setHintText("Undid what the agent changed");
+    }, reportError);
+  const onAgentProjectRef = useRef<(proj: Project, label: string) => void>(() => {});
+  onAgentProjectRef.current = (proj, label) => {
+    editHistory.recordAgent(proj, label);
+    showProject(proj);
+    setHintText(label);
+  };
+  useEffect(() => connectAgents((proj, label) => onAgentProjectRef.current(proj, label)), []);
 
   useEffect(() => onDialogProblem(setHintText), []);
 
@@ -1385,6 +1400,7 @@ export const App: React.FC = () => {
       setHint: setHintText,
     }),
     ...accountDialogs,
+    ...agentDialogs(undoAgent),
     ...recoveryDialogs(({ project: proj, file, warnings }) => {
       editHistory.restart("Recovered");
       showProject(proj);
@@ -1617,6 +1633,7 @@ export const App: React.FC = () => {
               COPY {new Date(lastCopy).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
             </button>
           )}
+          <AgentsStatus />
           <span className="status-item">{project.channels.length} CH</span>
           <MidiInputMenu selectedChannelId={selectedChannelId} onSetHint={setHintText} />
           <AudioOutputMenu

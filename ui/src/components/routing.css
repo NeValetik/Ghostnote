@@ -40,6 +40,19 @@
   font-size: 10.5px;
 }
 
+/* The system's own look for lists does not fit in here. */
+.routing select,
+.routing-sidechain select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 18px;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  background-position: right 9px center, right 5px center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  color-scheme: dark;
+}
+
 .routing-name::placeholder {
   color: var(--text-dim);
 }

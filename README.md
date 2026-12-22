@@ -42,7 +42,7 @@ gaps they leave:
 | A project breaks a year later: "missing plugin", a plugin update that sounds different | Plugins are requested by ID and recorded in a lock file; opening a project lists what is missing and downloads open-source plugins with a checked SHA-256 |
 | Proprietary, hard-to-read project formats | An open, documented project file (SQLite holding readable JSON), plus the open [DSPF](docs/DSPF_SPEC.md) plugin format |
 | "What if the chorus were half-time?" means copying the project | Versions of a song are branches inside the project file |
-| Limited scripting, no way for tools or agents to drive the app | A scriptable engine; an MCP server is planned |
+| Limited scripting, no way for tools or agents to drive the app | A scriptable engine; an MCP server that agents can use on the open project |
 | Rendering needs the GUI | The engine already renders offline, so a command-line render is a natural next step |
 | Locked to one OS, or paid-only | Windows, macOS and Linux, free and open source |
 
@@ -78,6 +78,8 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
 - **Command line and MCP.** `ghostnote` renders, exports and checks projects without the app, and
   `ghostnote mcp` lets an AI agent do the same, including writing a whole song from a description
   and rendering it. See [`docs/CLI.md`](docs/CLI.md).
+- **Agents.** Claude Code and others can work in the project you have open, with every change in the
+  undo history. See [`docs/AGENTS_IN_APP.md`](docs/AGENTS_IN_APP.md).
 
 **Sound**
 
@@ -116,7 +118,7 @@ effects and the open **DSPF** format.
   ordering and bypass.
 - **Parameters.** Up to 256 parameters per plugin are exposed for automation-style control from the UI.
 - **Discovery.** Plugins are found in `plugins/vst3`, `plugins/vst2`, the folders you add under
-  **Plugins > Plugin folders…**, and the system plugin folders.
+  **Plugins > Plugin folders…**, and the system plugin folders, both shared and your own.
   Use the rescan button in the browser panel after installing one.
 - **Ready-made plugins.** The **Get free plugins** button in the Browser (or `npm run fetch-plugins`)
   downloads open-source ones, one at a time or all at once. The full list, with licenses and links to

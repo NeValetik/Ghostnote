@@ -4,6 +4,8 @@
 
 ### Added
 
+- Agents: let Claude Code, or another assistant that speaks MCP, work in the open project. Each change is a named step you can undo. Off until you allow it, in Help > Agents. See `docs/AGENTS_IN_APP.md`.
+- Plugins installed for one user only are found too (`~/Library/Audio/Plug-Ins`, `%LOCALAPPDATA%\Programs\Common\VST3`, `~/.vst3`, `~/.vst`).
 - Undo and redo for the whole project (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z). The Edit history panel lists every edit by name; click one to go back to it.
 - Unsaved work is copied every few seconds, away from your project file. After a crash, or after quitting without saving, Ghostnote offers it back at the next start.
 - Search commands, windows and single settings with Ctrl/Cmd+K, and open them right at the field you need.
@@ -28,6 +30,7 @@
 
 ### Fixed
 
+- The title bar no longer overlaps itself in a narrow window: labels go first, then the menus become one button.
 - Windows can be moved in the desktop app: take one by its tab or by the dots on its title bar. Arrows on the window under the pointer show the places it can go, and a label says what a drop will do. Floating windows dock the same way. The other windows keep their size, and borders are easier to grab.
 - Dock window puts the mixer back at the bottom and the browser at its side, not always on the right.
 - Folders inside a sample pack open on the first click. It took two.

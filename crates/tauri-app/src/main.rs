@@ -15,6 +15,8 @@ use engine::{
     EngineCommand, ExportFormat, FX_SLOTS, MIXER_INSERTS, Pattern, PianoNote,
     PluginGarbage, Project, RecordPhase, RenderChannel, RenderFxSlot, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
 };
+mod agent_clients;
+mod agents;
 mod document;
 mod history;
 mod midi_in;
@@ -3031,6 +3033,9 @@ fn base64_encode(input: &[u8]) -> String {
 
 fn main() {
     env_logger::init();
+    if agents::run_if_asked() {
+        return;
+    }
 
     let daw = DawState::new();
     let telemetry = Arc::clone(&daw.engine.telemetry);
@@ -3063,9 +3068,11 @@ fn main() {
             }
         }))
         .manage(app_state)
+        .manage(agents::Agents::default())
         .setup(|app| {
             let app_handle = app.handle().clone();
             samples::start(app_handle.clone());
+            agents::start(&app_handle);
 
             if let (Some(dir), Ok(mut daw)) = (recovery::data_dir(&app_handle), app.state::<AppState>().daw.lock()) {
                 daw.recovery.open(dir);
@@ -3134,6 +3141,11 @@ fn main() {
             delete_pattern,
             open_link,
             history::history_apply,
+            agents::agents_state,
+            agents::agents_set_access,
+            agents::agents_reply,
+            agent_clients::agent_clients,
+            agent_clients::agent_connect,
             samples::sample_info,
             samples::detect_slices,
             samples::set_sample_stretch,
@@ -3253,6 +3265,7 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = &event {
                 recovery::flush(&app.state::<AppState>());
+                agents::stop(app);
             }
             // macOS hands a double-clicked file over as an event, not as an argument.
             #[cfg(target_os = "macos")]

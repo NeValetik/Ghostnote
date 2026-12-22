@@ -91,6 +91,9 @@ Every tool but `ghostnote_instruments` and `ghostnote_plugin` takes `project`. T
 The server has no access beyond what the user who started it has, so point it only at projects
 you want an agent to touch.
 
+The `ghostnote_app_*` tools work on the project open in the app instead; see
+[AGENTS_IN_APP.md](AGENTS_IN_APP.md).
+
 ### Writing a song with an agent
 
 An agent can compose without opening the app: ask `ghostnote_instruments` what exists, then send the

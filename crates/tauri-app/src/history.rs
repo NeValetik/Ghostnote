@@ -102,7 +102,7 @@ impl DawState {
     }
 
     /// Makes `then` the open project, changing only what is different.
-    fn apply_project(&mut self, mut then: Project) {
+    pub(crate) fn apply_project(&mut self, mut then: Project) {
         then.normalize();
         then.active_pattern = then.active_pattern.min(then.patterns.len() - 1);
         // Ids are never handed out twice, not even after an undo.

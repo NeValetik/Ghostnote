@@ -22,10 +22,10 @@ use serde_json::{Value, json};
 use crate::ops::{self, Headless, LoadedVst, Result};
 
 const RATE: f32 = 44_100.0;
-const MAX_BARS_PER_PATTERN: u32 = 4;
+pub(crate) const MAX_BARS_PER_PATTERN: u32 = 4;
 const MAX_PATTERNS: usize = 128;
 const MAX_NOTES: usize = 40_000;
-const PALETTE: [[u8; 3]; 8] = [
+pub(crate) const PALETTE: [[u8; 3]; 8] = [
     [198, 93, 71],
     [204, 152, 68],
     [122, 162, 142],
@@ -41,7 +41,8 @@ const PALETTE: [[u8; 3]; 8] = [
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
-    /// Where to write the `.gnote` file.
+    /// Where to write the `.gnote` file. Not needed for the song open in the app.
+    #[serde(default)]
     pub project: String,
     /// Replace the file if it exists.
     #[serde(default)]
@@ -279,15 +280,15 @@ pub struct PatternOut {
 
 /* ================================================================= finding sounds */
 
-struct Found {
-    id: String,
-    name: String,
-    path: Option<PathBuf>,
+pub(crate) struct Found {
+    pub id: String,
+    pub name: String,
+    pub path: Option<PathBuf>,
     /// `None` for VSTs, whose category is only known once loaded.
-    effect: Option<bool>,
+    pub effect: Option<bool>,
 }
 
-fn candidates(h: &Headless) -> Vec<Found> {
+pub(crate) fn candidates(h: &Headless) -> Vec<Found> {
     let mut out: Vec<Found> = h
         .registry()
         .list()
@@ -311,7 +312,7 @@ fn candidates(h: &Headless) -> Vec<Found> {
 
 /// Finds one plugin from what the caller typed: the id, the name, the last part of the id
 /// (`pluck`), or a part of the name, in that order of preference.
-fn find_plugin(all: &[Found], query: &str, effect: bool) -> Result<Found> {
+pub(crate) fn find_plugin(all: &[Found], query: &str, effect: bool) -> Result<Found> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Err("a sound is named by an empty string".into());
@@ -351,7 +352,7 @@ fn find_plugin(all: &[Found], query: &str, effect: bool) -> Result<Found> {
     Err(format!("no plugin matches `{query}`. Call ghostnote_instruments to see what is installed."))
 }
 
-fn params_of(h: &Headless, f: &Found) -> Vec<ParamInfo> {
+pub(crate) fn params_of(h: &Headless, f: &Found) -> Vec<ParamInfo> {
     if f.id == SAMPLER_ID {
         return sampler_params();
     }
@@ -361,7 +362,7 @@ fn params_of(h: &Headless, f: &Found) -> Vec<ParamInfo> {
     h.registry().instantiate(&f.id, RATE).map(|i: Box<dyn PluginInstance>| i.params().to_vec()).unwrap_or_default()
 }
 
-fn find_param<'a>(params: &'a [ParamInfo], key: &str, who: &str) -> Result<&'a ParamInfo> {
+pub(crate) fn find_param<'a>(params: &'a [ParamInfo], key: &str, who: &str) -> Result<&'a ParamInfo> {
     let k = key.trim().to_lowercase();
     params.iter().find(|p| p.name.to_lowercase() == k || p.id.to_string() == k).ok_or_else(|| {
         let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
@@ -416,17 +417,17 @@ fn describe(p: &ParamInfo, vst: &LoadedVst) -> String {
 }
 
 /// A plugin as a song will use it.
-struct Sound {
-    params: Vec<ParamInfo>,
-    values: Vec<(u32, f32)>,
+pub(crate) struct Sound {
+    pub params: Vec<ParamInfo>,
+    pub values: Vec<(u32, f32)>,
     /// Kept so that automation can read values in the plugin's own words.
-    vst: Option<LoadedVst>,
+    pub vst: Option<LoadedVst>,
     /// Why it won't be heard in renders made here.
-    problem: Option<String>,
+    pub problem: Option<String>,
 }
 
 /// Loads the plugin's parameters, then a preset, then the caller's overrides.
-fn set_up(h: &Headless, found: &Found, preset: Option<&str>, over: &BTreeMap<String, Setting>, instrument: bool, who: &str) -> Result<Sound> {
+pub(crate) fn set_up(h: &Headless, found: &Found, preset: Option<&str>, over: &BTreeMap<String, Setting>, instrument: bool, who: &str) -> Result<Sound> {
     let mut sound = Sound { params: Vec::new(), values: Vec::new(), vst: None, problem: None };
     if found.path.is_none() {
         if preset.is_some() {
@@ -517,7 +518,7 @@ fn list_samples(root: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn find_sample(query: &str, root: &Path) -> Result<PathBuf> {
+pub(crate) fn find_sample(query: &str, root: &Path) -> Result<PathBuf> {
     let direct = PathBuf::from(query);
     if direct.is_file() {
         return Ok(fs::canonicalize(&direct).unwrap_or(direct));
@@ -666,7 +667,7 @@ pub fn parse_pitch(s: &str) -> Result<u8> {
     u8::try_from(midi).ok().filter(|m| *m <= 127).ok_or_else(|| format!("`{s}` is outside the MIDI range"))
 }
 
-fn pitches(p: &Pitch) -> Result<Vec<u8>> {
+pub(crate) fn pitches(p: &Pitch) -> Result<Vec<u8>> {
     let one = |m: &u8| if *m <= 127 { Ok(*m) } else { Err(format!("{m} is outside the MIDI range 0-127")) };
     match p {
         Pitch::Midi(m) => Ok(vec![one(m)?]),
@@ -686,7 +687,7 @@ fn pitches(p: &Pitch) -> Result<Vec<u8>> {
 }
 
 /// Steps and velocities for a hit pattern. Text repeats to fill `total` steps.
-fn hit_steps(h: &Hits, total: f32) -> Result<Vec<(f32, f32)>> {
+pub(crate) fn hit_steps(h: &Hits, total: f32) -> Result<Vec<(f32, f32)>> {
     match h {
         Hits::Steps(list) => list
             .iter()
@@ -728,13 +729,13 @@ fn wobble(channel: u32, pattern: usize, start: f32) -> (f32, f32) {
     (next() + next() - 1.0, next() + next() - 1.0)
 }
 
-fn key(name: &str) -> String {
+pub(crate) fn key(name: &str) -> String {
     name.trim().to_lowercase()
 }
 
 /// The pattern that holds a sample channel's whole file as one long note, the way the app stores
 /// audio dropped on the playlist, and the file's length in bars.
-fn audio_pattern(project: &mut Project, channel: u32) -> Result<(usize, f64)> {
+pub(crate) fn audio_pattern(project: &mut Project, channel: u32) -> Result<(usize, f64)> {
     let ch = project.channels.iter().find(|c| c.id == channel).ok_or("no such channel")?;
     let name = ch.name.clone();
     let path = ch.sample_path.clone().ok_or_else(|| format!("channel `{name}` has no `sample`, so it can't be an audio clip"))?;
@@ -748,6 +749,25 @@ fn audio_pattern(project: &mut Project, channel: u32) -> Result<(usize, f64)> {
     Ok((project.patterns.len() - 1, steps / 16.0))
 }
 
+/// What a channel plays: the plugin, the file for a sampler, and what to call it.
+pub(crate) fn source(known: &[Found], samples_root: &Path, spec: &ChannelSpec, who: &str) -> Result<(Found, Option<String>, String)> {
+    match (&spec.instrument, &spec.sample) {
+    (Some(_), Some(_)) => Err(format!("{who}: give `instrument` or `sample`, not both")),
+    (None, None) => Err(format!("{who}: needs an `instrument` or a `sample`")),
+    (Some(i), None) => {
+        let f = find_plugin(known, i, false).map_err(|e| format!("{who}: {e}"))?;
+        let sound = f.name.clone();
+        Ok((f, None, sound))
+    }
+    (None, Some(s)) => {
+        let file = find_sample(s, samples_root).map_err(|e| format!("{who}: {e}"))?;
+        let f = Found { id: SAMPLER_ID.into(), name: "Sampler".into(), path: None, effect: Some(false) };
+        let sound = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok((f, Some(file.to_string_lossy().into_owned()), sound))
+    }
+    }
+}
+
 pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
     let req: Request = serde_json::from_value(args.clone()).map_err(|e| format!("the song description is not valid: {e}"))?;
     let path = PathBuf::from(&req.project);
@@ -757,6 +777,54 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
     if path.exists() && !req.overwrite {
         return Err(format!("{} already exists; pass overwrite: true to replace it", path.display()));
     }
+    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Song".into());
+    let Built { mut project, bars: end_bar, channels: channels_out, patterns: patterns_out, mut warnings } = build(&req, &name, plugins_dir)?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let (_doc, report) = gp::Document::create(&path, &mut project, "Composed with the Ghostnote MCP server").map_err(|e| e.to_string())?;
+    warnings.extend(report.warnings);
+
+    let rendered = match &req.render_to {
+        None => None,
+        Some(out) => {
+            let loaded = ops::load_project(&path)?;
+            let out = PathBuf::from(out);
+            let opts = ops::RenderOptions::for_file(&out, None, None, None)?;
+            let mut hh = Headless::new(plugins_dir);
+            Some(ops::render(&loaded, &mut hh, &out, opts, req.overwrite, &mut |_| {})?)
+        }
+    };
+    if let Some(r) = &rendered {
+        warnings.extend(r.warnings.iter().cloned());
+    }
+
+    let seconds = (end_bar * 4.0 * 60.0 / project.bpm as f64) as f32;
+    serde_json::to_value(Composed {
+        project: path.to_string_lossy().into_owned(),
+        bpm: project.bpm,
+        bars: end_bar,
+        seconds,
+        channels: channels_out,
+        patterns: patterns_out,
+        clips: project.arrangement.len(),
+        warnings,
+        rendered,
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// A described song as a project, not written anywhere yet.
+pub(crate) struct Built {
+    pub project: Project,
+    pub bars: f64,
+    pub channels: Vec<ChannelOut>,
+    pub patterns: Vec<PatternOut>,
+    pub warnings: Vec<String>,
+}
+
+/// Makes the song. `name` is used when the description doesn't give one.
+pub(crate) fn build(req: &Request, name: &str, plugins_dir: &Path) -> Result<Built> {
     if req.channels.is_empty() {
         return Err("`channels` needs at least one sound".into());
     }
@@ -772,7 +840,7 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
     let known = candidates(&h);
     let samples_root = samples_dir(plugins_dir);
     let mut project = Project::blank();
-    project.name = req.name.clone().unwrap_or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Song".into()));
+    project.name = req.name.clone().unwrap_or_else(|| name.to_string());
     if let Some(bpm) = req.bpm {
         if !(20.0..=300.0).contains(&bpm) {
             return Err("`bpm` must be between 20 and 300".into());
@@ -803,21 +871,7 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
         if by_name.contains_key(&key(&spec.name)) {
             return Err(format!("{who}: two channels share this name"));
         }
-        let (found, sample_path, sound) = match (&spec.instrument, &spec.sample) {
-            (Some(_), Some(_)) => return Err(format!("{who}: give `instrument` or `sample`, not both")),
-            (None, None) => return Err(format!("{who}: needs an `instrument` or a `sample`")),
-            (Some(i), None) => {
-                let f = find_plugin(&known, i, false).map_err(|e| format!("{who}: {e}"))?;
-                let sound = f.name.clone();
-                (f, None, sound)
-            }
-            (None, Some(s)) => {
-                let file = find_sample(s, &samples_root).map_err(|e| format!("{who}: {e}"))?;
-                let f = Found { id: SAMPLER_ID.into(), name: "Sampler".into(), path: None, effect: Some(false) };
-                let sound = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                (f, Some(file.to_string_lossy().into_owned()), sound)
-            }
-        };
+        let (found, sample_path, sound) = source(&known, &samples_root, spec, &who)?;
         let instrument = set_up(&h, &found, spec.preset.as_deref(), &spec.params, true, &who)?;
         let id = project.alloc_channel_id();
         let renders_here = instrument.problem.is_none();
@@ -1073,43 +1127,10 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
     // The plugins were only needed for their values; a render loads its own.
     drop(sounds);
     project.normalize();
-
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
-    let (_doc, report) = gp::Document::create(&path, &mut project, "Composed with the Ghostnote MCP server").map_err(|e| e.to_string())?;
-    warnings.extend(report.warnings);
-
-    let rendered = match &req.render_to {
-        None => None,
-        Some(out) => {
-            let loaded = ops::load_project(&path)?;
-            let out = PathBuf::from(out);
-            let opts = ops::RenderOptions::for_file(&out, None, None, None)?;
-            let mut hh = Headless::new(plugins_dir);
-            Some(ops::render(&loaded, &mut hh, &out, opts, req.overwrite, &mut |_| {})?)
-        }
-    };
-    if let Some(r) = &rendered {
-        warnings.extend(r.warnings.iter().cloned());
-    }
-
-    let seconds = (end_bar * 4.0 * 60.0 / project.bpm as f64) as f32;
-    serde_json::to_value(Composed {
-        project: path.to_string_lossy().into_owned(),
-        bpm: project.bpm,
-        bars: end_bar,
-        seconds,
-        channels: channels_out,
-        patterns: patterns_out,
-        clips: project.arrangement.len(),
-        warnings,
-        rendered,
-    })
-    .map_err(|e| e.to_string())
+    Ok(Built { project, bars: end_bar, channels: channels_out, patterns: patterns_out, warnings })
 }
 
-fn effect_slot(h: &Headless, known: &[Found], fx: &EffectSpec, who: &str, warnings: &mut Vec<String>) -> Result<EffectSlot> {
+pub(crate) fn effect_slot(h: &Headless, known: &[Found], fx: &EffectSpec, who: &str, warnings: &mut Vec<String>) -> Result<EffectSlot> {
     let found = find_plugin(known, &fx.plugin, true).map_err(|e| format!("{who}: {e}"))?;
     let effect = set_up(h, &found, fx.preset.as_deref(), &fx.params, false, &format!("{who} {}", found.name))?;
     if let Some(e) = &effect.problem {

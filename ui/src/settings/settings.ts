@@ -205,6 +205,15 @@ export const SETTINGS = {
 /** Rows of the Settings window that open another window instead of holding a value. */
 export const SETTING_LINKS = [
   {
+    id: "agents.open",
+    section: "Agents",
+    label: "Agents",
+    description: "Let Claude Code or another assistant work in the open project, and see what it did.",
+    keywords: "claude ai mcp allow assistant клод ии агент ассистент помощник доступ",
+    button: "Open agents",
+    dialog: "agents",
+  },
+  {
     id: "guides.open",
     section: "Guides",
     label: "Guides",
