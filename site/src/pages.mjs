@@ -1,4 +1,4 @@
-import { REPO, REPO_URL, SPONSOR_URL, VERSION, TAGLINE, DESCRIPTION, href, abs, esc } from "./config.mjs";
+import { REPO, REPO_URL, SPONSOR_URL, PLUGINS_URL, VERSION, TAGLINE, DESCRIPTION, href, abs, esc } from "./config.mjs";
 import { icons } from "./icons.mjs";
 import { page, breadcrumbs } from "./layout.mjs";
 import { DOCS, DOC_GROUPS, docUrl, renderDoc, editUrl } from "./docs.mjs";
@@ -107,7 +107,7 @@ export function home({ version = VERSION }) {
       <p class="eyebrow">Bring your own sounds</p>
       <h2>VST3, VST2 and an open plugin format</h2>
       <p>Load third-party instruments and effects next to the built-in ones. Open-source synths such as Dexed and Surge XT can be fetched with one command, and DSPF lets you write your own plugin in Rust, C, C++, Zig or Nim.</p>
-      <p class="more"><a href="${href("/docs/plugins/")}">Plugin compatibility ${icons.arrow}</a> <a href="${href("/docs/dspf/")}">Write a plugin ${icons.arrow}</a></p>
+      <p class="more"><a href="${PLUGINS_URL}">Play our own plugins ${icons.arrow}</a> <a href="${href("/docs/plugins/")}">Plugin compatibility ${icons.arrow}</a> <a href="${href("/docs/dspf/")}">Write a plugin ${icons.arrow}</a></p>
     </header>
     <div class="formats reveal">
       <div class="format"><strong>VST3</strong><span>Instrument and effect</span></div>
@@ -241,7 +241,7 @@ npm run tauri:build    # or build an installer</code></pre></div>
 
 <section class="sec wrap">
   <header class="sec-head left"><h2>Add some sounds</h2>
-  <p>Ghostnote ships with drums, a synth, a sampler and effects. For more, fetch open-source VST synths such as Dexed and Surge XT with <code>npm run fetch-plugins</code> (verified against pinned SHA-256 hashes), or drop your own VST3 and VST2 plugins into <code>plugins/</code>. <a href="${href("/docs/plugins/")}">Plugin compatibility</a></p></header>
+  <p>Ghostnote ships with drums, a synth, a sampler and effects. For more, get our own <a href="${PLUGINS_URL}">guitar and synth</a>, fetch open-source VST synths such as Dexed and Surge XT with <code>npm run fetch-plugins</code> (verified against pinned SHA-256 hashes), or drop your own VST3 and VST2 plugins into <code>plugins/</code>. <a href="${href("/docs/plugins/")}">Plugin compatibility</a></p></header>
 </section>`;
   return page({ title: "Downloads", path: "/downloads/", body, description: "Download Ghostnote for Windows, macOS and Linux, or build it from source. Free and open source." });
 }

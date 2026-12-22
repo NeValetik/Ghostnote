@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-// GHOSTNOTE_BASE lets the GitHub Pages build run from a sub-path (e.g. "/Ghostnote/").
+// GHOSTNOTE_BASE lets the GitHub Pages build run from a sub-path (e.g. "/preview/").
 export default defineConfig({
   base: process.env.GHOSTNOTE_BASE ?? "/",
   plugins: [react()],

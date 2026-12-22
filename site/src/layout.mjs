@@ -1,4 +1,4 @@
-import { BASE, VERSION, REPO, REPO_URL, SPONSOR_URL, TAGLINE, DESCRIPTION, abs, href, esc } from "./config.mjs";
+import { BASE, VERSION, REPO, REPO_URL, SPONSOR_URL, PLUGINS_URL, TAGLINE, DESCRIPTION, abs, href, esc } from "./config.mjs";
 import { icons } from "./icons.mjs";
 
 const NAV = [
@@ -90,7 +90,8 @@ ${body}
         <li><a href="${href("/preview/")}">Live demo</a></li>
         <li><a href="${href("/downloads/")}">Downloads</a></li>
         <li><a href="${href("/docs/features/")}">Features</a></li>
-        <li><a href="${href("/docs/plugins/")}">Plugins</a></li>
+        <li><a href="${PLUGINS_URL}">Our plugins</a></li>
+        <li><a href="${href("/docs/plugins/")}">Plugin compatibility</a></li>
       </ul>
     </div>
     <div>

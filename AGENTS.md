@@ -45,8 +45,8 @@ npm run tauri:build  # bundled desktop installer
 from `README.md` sections, `docs/*.md` and `CONTRIBUTING.md`, so edit those, not generated HTML.
 
 ```sh
-cd site && npm install && npm run build   # writes site/dist (base path from SITE_URL, default /Ghostnote/)
-cd ../ui && GHOSTNOTE_BASE=/Ghostnote/preview/ VITE_DEMO=1 npm run build -- --outDir ../site/dist/preview --emptyOutDir
+cd site && npm install && npm run build   # writes site/dist (address from SITE_URL, default https://ghostnotedaw.com/)
+cd ../ui && GHOSTNOTE_BASE=/preview/ VITE_DEMO=1 npm run build -- --outDir ../site/dist/preview --emptyOutDir
 ```
 
 `.github/workflows/pages.yml` does both on every push to `main` and serves the demo at `/preview/`.
