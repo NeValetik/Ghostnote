@@ -1421,6 +1421,7 @@ dependencies = [
  "log",
  "midir",
  "plugins-builtin",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
@@ -3817,6 +3818,7 @@ checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
  "bitflags 2.13.2",
  "dispatch2",
+ "libc",
  "objc2 0.6.5",
 ]
 
@@ -6419,11 +6421,19 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "vst-host"
 version = "1.2.0"
 dependencies = [
+ "block2 0.6.2",
  "dspf-api",
  "dspf-host",
+ "image",
  "libloading 0.8.9",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "tempfile",
  "vst3",
  "windows-sys 0.59.0",
+ "x11rb",
 ]
 
 [[package]]

@@ -70,19 +70,47 @@ pub(crate) fn binary_path(path: &Path) -> PathBuf {
     if !path.is_dir() {
         return path.to_path_buf();
     }
-    let stem = path.file_stem().map(|s| s.to_os_string()).unwrap_or_default();
-    let (arch_dir, ext) = if cfg!(target_os = "windows") {
-        (if cfg!(target_arch = "aarch64") { "arm64-win" } else { "x86_64-win" }, "vst3")
-    } else if cfg!(target_os = "linux") {
-        (if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" }, "so")
-    } else {
-        ("MacOS", "")
-    };
-    let mut file = path.join("Contents").join(arch_dir).join(stem);
-    if !ext.is_empty() {
-        file.set_extension(ext);
+    #[cfg(target_os = "macos")]
+    return crate::bundle::binary_path(path);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let (arch_dir, ext) = if cfg!(target_os = "windows") {
+            (if cfg!(target_arch = "aarch64") { "arm64-win" } else { "x86_64-win" }, "vst3")
+        } else {
+            (if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" }, "so")
+        };
+        // Not `set_extension`, which would cut a name like "Synth 1.5" short.
+        let mut name = path.file_stem().map(|s| s.to_os_string()).unwrap_or_default();
+        name.push(".");
+        name.push(ext);
+        path.join("Contents").join(arch_dir).join(name)
     }
-    file
+}
+
+/// Runs the plugin's own start-up code. VST3 asks for this right after loading the library.
+#[allow(unused_variables)]
+fn enter_module(path: &Path, lib: &Library) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        if let Ok(init) = lib.get::<unsafe extern "system" fn() -> bool>(b"InitDll\0") {
+            init();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    crate::bundle::enter(path, lib)?;
+    #[cfg(target_os = "linux")]
+    unsafe {
+        use libloading::os::unix::{Library as UnixLibrary, RTLD_LAZY};
+        // The plugin wants the library's handle, to find where it was installed. Opening it again
+        // gives the same one; it is never closed, like the library itself.
+        if let Ok(entry) = lib.get::<unsafe extern "C" fn(*mut c_void) -> bool>(b"ModuleEntry\0") {
+            let same = UnixLibrary::open(Some(binary_path(path)), RTLD_LAZY).map_err(|e| e.to_string())?;
+            if !entry(same.into_raw()) {
+                return Err("The plugin failed to start".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn with_factory<R>(path: &Path, f: impl FnOnce(&ComPtr<IPluginFactory>) -> R) -> Result<R, String> {
@@ -102,11 +130,8 @@ fn with_factory<R>(path: &Path, f: impl FnOnce(&ComPtr<IPluginFactory>) -> R) ->
             .map_err(|e| format!("Could not load {}: {e}", bin.display()))?;
         // Leaked on purpose; see the note above `Module`.
         let lib: &'static Library = Box::leak(Box::new(lib));
+        enter_module(path, lib)?;
         unsafe {
-            #[cfg(target_os = "windows")]
-            if let Ok(init) = lib.get::<unsafe extern "system" fn() -> bool>(b"InitDll\0") {
-                init();
-            }
             let get_factory = lib
                 .get::<unsafe extern "system" fn() -> *mut IPluginFactory>(b"GetPluginFactory\0")
                 .map_err(|_| "Not a VST3 plugin (no GetPluginFactory)".to_string())?;
@@ -1342,6 +1367,18 @@ impl Drop for Vst3Plugin {
 mod tests {
     use super::*;
     use vst3::ComRef;
+
+    #[test]
+    fn a_dot_in_a_bundles_name_is_part_of_the_name() {
+        let file = binary_path(&std::env::temp_dir().join("no-such-plugin"));
+        assert!(file.ends_with("no-such-plugin"), "a single file is its own library");
+
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("Synth 1.5.vst3");
+        std::fs::create_dir(&bundle).unwrap();
+        let name = binary_path(&bundle).file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("Synth 1.5"), "{name}");
+    }
 
     /// Needs a VST3 instrument that bends: `GHOSTNOTE_TEST_VST3=/path/to/Synth.vst3`.
     #[test]

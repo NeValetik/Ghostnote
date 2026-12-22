@@ -25,6 +25,9 @@ tauri-plugin-single-instance = "2"
 log = { workspace = true }
 env_logger = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "0.6"
+
 [dev-dependencies]
 tempfile.workspace = true
 

@@ -6,6 +6,9 @@ name: CI
 #            so they run on all three desktop systems.
 #   engine   the audio engine (rendering, stems, MIDI, loudness) and the `ghostnote`
 #            command-line tool, which the tests run as a real process.
+#   windows  opens the windows of real plugins on macOS and Linux and uses them. Pictures of
+#            them are kept with the run.
+#   app      the desktop app compiles on macOS and Linux.
 
 on:
   push:
@@ -79,3 +82,99 @@ jobs:
           node ui/scripts/build-plugin.mjs guitar
           node ui/scripts/build-plugin.mjs orchestra
           cargo test -p ghostnote-cli -- --ignored
+
+  windows:
+    name: plugin windows (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      DEXED: https://github.com/asb2m10/dexed/releases/download/v1.1.1
+      DRAGONFLY: https://github.com/michaelwillis/dragonfly-reverb/releases/download/3.2.10
+      GHOSTNOTE_TEST_PICTURES: ${{ github.workspace }}/pictures
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: mkdir -p pictures/desktop test-plugins
+      - run: cargo test -p vst-host --test plugin_windows --no-run
+
+      - name: Plugins to test with (Linux)
+        if: runner.os == 'Linux'
+        working-directory: test-plugins
+        run: |
+          curl -sSfLO "$DEXED/Dexed-1.1.1-lnx.zip"
+          curl -sSfLO "$DRAGONFLY/dragonfly-reverb-3.2.10-linux-x86_64.tar.xz"
+          sha256sum -c <<'SUMS'
+          54127bb66a88e5dff23001d2c4141b47da233f71290b02be070e3f7326cb7ba6  Dexed-1.1.1-lnx.zip
+          59f1593120de82e31dd194e2ab1536af14fec2b3ec6ec45abf6d9c8ac02ef430  dragonfly-reverb-3.2.10-linux-x86_64.tar.xz
+          SUMS
+          unzip -q Dexed-1.1.1-lnx.zip
+          tar xf dragonfly-reverb-3.2.10-linux-x86_64.tar.xz
+          d="$PWD" r="$PWD/dragonfly-reverb-3.2.10"
+          echo "GHOSTNOTE_TEST_WINDOWS=$d/Dexed.vst3;$r/DragonflyHallReverb.vst3;$r/DragonflyHallReverb-vst.so" >> "$GITHUB_ENV"
+      - name: Use their windows (Linux, no window manager)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox libasound2t64 libfreetype6 libfontconfig1 libgl1 libgl1-mesa-dri
+          xvfb-run -a -s "-screen 0 1600x1000x24" cargo test -p vst-host --test plugin_windows
+      - name: Use their windows (Linux, on a desktop)
+        if: runner.os == 'Linux'
+        run: |
+          export GHOSTNOTE_TEST_PICTURES="$GHOSTNOTE_TEST_PICTURES/desktop"
+          xvfb-run -a -s "-screen 0 1600x1000x24" bash -c 'openbox & sleep 1; cargo test -p vst-host --test plugin_windows'
+
+      - name: Plugins to test with (macOS)
+        if: runner.os == 'macOS'
+        working-directory: test-plugins
+        run: |
+          curl -sSfLO "$DEXED/Dexed-1.1.1-macOS.zip"
+          curl -sSfLO "$DRAGONFLY/dragonfly-reverb-3.2.10-macos-universal.dmg"
+          shasum -a 256 -c <<'SUMS'
+          d65ec1deea4172dc993aa60e5a96e439702be19e18b72050c4a2243bc7e1fba6  Dexed-1.1.1-macOS.zip
+          e0b854b92a4e51ce5851320fb1a9f91ab1a4309f997de070e175b3e5cab4adaf  dragonfly-reverb-3.2.10-macos-universal.dmg
+          SUMS
+          unzip -q Dexed-1.1.1-macOS.zip
+          hdiutil attach -quiet -readonly -mountpoint "$PWD/image" dragonfly-reverb-3.2.10-macos-universal.dmg
+          for pkg in $(find image -name '*.pkg'); do pkgutil --expand-full "$pkg" "expanded-$(basename "$pkg" .pkg)"; done
+          find . -name '*.vst3' -o -name '*.vst'
+          list="$PWD/Dexed.vst3"
+          for name in DragonflyHallReverb.vst3 DragonflyHallReverb.vst; do
+            found="$(find "$PWD" -name "$name" -not -path '*/Contents/*' | head -n1)"
+            test -n "$found"
+            list="$list;$found"
+          done
+          echo "GHOSTNOTE_TEST_WINDOWS=$list" >> "$GITHUB_ENV"
+      - name: Use their windows (macOS)
+        if: runner.os == 'macOS'
+        run: cargo test -p vst-host --test plugin_windows
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: plugin-windows-${{ matrix.os }}
+          path: pictures
+          if-no-files-found: ignore
+
+  app:
+    name: app (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the libraries Tauri needs (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libasound2-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: mkdir -p ui/dist   # where the interface would be
+      - run: cargo check -p depeche-tauri
