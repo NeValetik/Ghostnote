@@ -11,6 +11,7 @@ use dspf_api::{DspfEvent, DspfHostInfo};
 use dspf_host::PluginInstance;
 
 use crate::audio::soft_limit;
+use crate::delay::DelayLine;
 use crate::model::{AutomationClip, AutomationShape, AutomationTarget, MIXER_INSERTS, Project};
 
 /// Steps (16th notes) per bar on the playlist.
@@ -33,11 +34,23 @@ pub struct RenderFxSlot {
     pub plugin: Box<dyn PluginInstance>,
     /// Wet/dry: 1 is the effect alone, 0 the untouched signal.
     pub mix: f32,
+    dry: DelayLine,
+}
+
+impl RenderFxSlot {
+    pub fn new(slot: usize, plugin: Box<dyn PluginInstance>, mix: f32) -> Self {
+        Self { slot, plugin, mix, dry: DelayLine::default() }
+    }
+}
+
+fn chain_latency(chain: &[RenderFxSlot]) -> usize {
+    chain.iter().map(|fx| fx.plugin.latency() as usize).sum()
 }
 
 /// Runs an effect on a bus and blends the result with what went in. At 0 the effect still runs,
 /// so reverb and delay tails are alive when the knob comes back up. `dry_*` are scratch buffers
-/// at least as long as the block.
+/// at least as long as the block; `dry_line` holds the untouched signal back for as long as the
+/// effect takes.
 pub fn process_with_mix(
     plugin: &mut dyn PluginInstance,
     mix: f32,
@@ -45,16 +58,23 @@ pub fn process_with_mix(
     right: &mut [f32],
     dry_left: &mut [f32],
     dry_right: &mut [f32],
+    dry_line: &mut DelayLine,
     host: &DspfHostInfo,
 ) {
     let frames = left.len().min(right.len());
-    if mix >= 0.999 {
+    let latency = plugin.latency() as usize;
+    if mix >= 0.999 && latency == 0 {
         plugin.process(left, right, &[], host);
         return;
     }
     dry_left[..frames].copy_from_slice(&left[..frames]);
     dry_right[..frames].copy_from_slice(&right[..frames]);
+    // Kept going at 100 % too, so turning the knob down doesn't bring back old sound.
+    dry_line.process(&mut dry_left[..frames], &mut dry_right[..frames], latency);
     plugin.process(left, right, &[], host);
+    if mix >= 0.999 {
+        return;
+    }
     let m = mix.clamp(0.0, 1.0);
     for i in 0..frames {
         left[i] = dry_left[i] + (left[i] - dry_left[i]) * m;
@@ -332,6 +352,8 @@ pub fn render_song_with_fx(
     let steps_per_sample = (bpm / 60.0) * 4.0 / sample_rate as f64;
     let song_samples = (song_steps / steps_per_sample).ceil() as usize;
     let max_samples = song_samples + (MAX_TAIL_SECONDS * sample_rate) as usize;
+    let mut align: Vec<DelayLine> = (0..MIXER_INSERTS).map(|_| DelayLine::default()).collect();
+    let mut align_direct = DelayLine::default();
 
     let notes = song.events;
     let mut cursors: HashMap<u32, usize> = HashMap::new();
@@ -359,6 +381,10 @@ pub fn render_song_with_fx(
         is_playing: true,
     };
 
+    // Effects that look ahead make everything come out late. The file starts when the song does.
+    let slowest = insert_fx.iter().map(|c| chain_latency(c)).max().unwrap_or(0);
+    let skip = slowest + chain_latency(master_fx);
+
     // Faders and pans as automation moves them while rendering.
     let mut chan_mix: HashMap<u32, (f32, f32)> = project.channels.iter().map(|c| (c.id, (c.volume, c.pan))).collect();
     let mut insert_mix: Vec<(f32, f32)> = project.mixer.iter().map(|m| (m.volume, m.pan)).collect();
@@ -378,8 +404,8 @@ pub fn render_song_with_fx(
     let mut pos = 0usize;
     let mut released = false;
 
-    while pos < max_samples {
-        let frames = BLOCK.min(max_samples - pos);
+    while pos < max_samples + skip {
+        let frames = BLOCK.min(max_samples + skip - pos);
         let block_start = pos as f64 * steps_per_sample;
         let block_end = (pos + frames) as f64 * steps_per_sample;
 
@@ -476,22 +502,26 @@ pub fn render_song_with_fx(
             released = true;
         }
 
+        align_direct.process(&mut mix_l[..frames], &mut mix_r[..frames], slowest);
         for b in 0..MIXER_INSERTS {
             let Some(ins) = project.mixer.get(b) else { continue };
             let audible = if any_insert_solo { ins.solo } else { !ins.muted };
             let has_fx = insert_fx.get(b).is_some_and(|v| !v.is_empty());
-            if (!bus_used[b] && !has_fx) || !audible {
+            if (!bus_used[b] && !has_fx && !align[b].is_busy()) || !audible {
                 continue;
             }
             if !bus_used[b] {
                 bus_l[b][..frames].fill(0.0);
                 bus_r[b][..frames].fill(0.0);
             }
+            let mut late = 0;
             if let Some(slots) = insert_fx.get_mut(b) {
+                late = chain_latency(slots);
                 for fx in slots.iter_mut() {
-                    process_with_mix(&mut *fx.plugin, fx.mix, &mut bus_l[b][..frames], &mut bus_r[b][..frames], &mut dry_l, &mut dry_r, &host);
+                    process_with_mix(&mut *fx.plugin, fx.mix, &mut bus_l[b][..frames], &mut bus_r[b][..frames], &mut dry_l, &mut dry_r, &mut fx.dry, &host);
                 }
             }
+            align[b].process(&mut bus_l[b][..frames], &mut bus_r[b][..frames], slowest.saturating_sub(late));
             let (ins_volume, ins_pan) = insert_mix.get(b).copied().unwrap_or((ins.volume, ins.pan));
             let gain_l = ((1.0 - ins_pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins_volume;
             let gain_r = ((1.0 + ins_pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins_volume;
@@ -502,14 +532,14 @@ pub fn render_song_with_fx(
         }
 
         for fx in master_fx.iter_mut() {
-            process_with_mix(&mut *fx.plugin, fx.mix, &mut mix_l[..frames], &mut mix_r[..frames], &mut dry_l, &mut dry_r, &host);
+            process_with_mix(&mut *fx.plugin, fx.mix, &mut mix_l[..frames], &mut mix_r[..frames], &mut dry_l, &mut dry_r, &mut fx.dry, &host);
         }
 
-        for i in 0..frames {
+        for i in skip.saturating_sub(pos).min(frames)..frames {
             let l = soft_limit(mix_l[i] * master_volume);
             let r = soft_limit(mix_r[i] * master_volume);
             if l.abs() > SILENCE || r.abs() > SILENCE {
-                last_loud = pos + i;
+                last_loud = left.len();
             }
             left.push(l);
             right.push(r);
@@ -517,7 +547,8 @@ pub fn render_song_with_fx(
         pos += frames;
 
         // Past the song: stop once the tail has been quiet for half a second.
-        if pos > song_samples && pos - last_loud.max(song_samples) > (sample_rate * 0.5) as usize {
+        let written = left.len();
+        if written > song_samples && written - last_loud.max(song_samples) > (sample_rate * 0.5) as usize {
             break;
         }
         if !progress((pos.min(song_samples) as f32 / song_samples as f32).min(0.99)) {

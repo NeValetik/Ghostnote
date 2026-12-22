@@ -193,7 +193,7 @@ impl Headless {
                 for (slot, e) in ins.effects.iter().enumerate() {
                     if let Some(e) = e.as_ref().filter(|e| e.enabled) {
                         match self.effect(e, sr) {
-                            Ok(plugin) => chain.push(RenderFxSlot { slot, plugin, mix: e.mix }),
+                            Ok(plugin) => chain.push(RenderFxSlot::new(slot, plugin, e.mix)),
                             Err(err) => g.warnings.push(format!("insert {} effect {}: left out: {err}", b + 1, e.name)),
                         }
                     }
@@ -205,7 +205,7 @@ impl Headless {
             for (slot, e) in project.master_effects.iter().enumerate() {
                 if let Some(e) = e.as_ref().filter(|e| e.enabled) {
                     match self.effect(e, sr) {
-                        Ok(plugin) => g.master_fx.push(RenderFxSlot { slot, plugin, mix: e.mix }),
+                        Ok(plugin) => g.master_fx.push(RenderFxSlot::new(slot, plugin, e.mix)),
                         Err(err) => g.warnings.push(format!("master effect {}: left out: {err}", e.name)),
                     }
                 }

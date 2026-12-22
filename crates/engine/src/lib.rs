@@ -1,6 +1,7 @@
 //! Audio engine, sequencer, and project model for Ghostnote.
 
 pub mod audio;
+pub mod delay;
 pub mod loudness;
 pub mod midi;
 pub mod model;

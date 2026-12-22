@@ -552,7 +552,7 @@ impl DawState {
                 for (slot, fx_opt) in ins.effects.iter().enumerate() {
                     if let Some(fx) = fx_opt.as_ref().filter(|f| f.enabled) {
                         match self.render_fx_instance(b + 1, slot, fx, sample_rate) {
-                            Ok(plugin) => chain.push(RenderFxSlot { slot, plugin, mix: fx.mix }),
+                            Ok(plugin) => chain.push(RenderFxSlot::new(slot, plugin, fx.mix)),
                             Err(err) => log::warn!("Export: skipping FX {}: {err}", fx.name),
                         }
                     }
@@ -565,7 +565,7 @@ impl DawState {
             for (slot, fx_opt) in project.master_effects.iter().enumerate() {
                 if let Some(fx) = fx_opt.as_ref().filter(|f| f.enabled) {
                     match self.render_fx_instance(0, slot, fx, sample_rate) {
-                        Ok(plugin) => master_fx.push(RenderFxSlot { slot, plugin, mix: fx.mix }),
+                        Ok(plugin) => master_fx.push(RenderFxSlot::new(slot, plugin, fx.mix)),
                         Err(err) => log::warn!("Export: skipping Master FX {}: {err}", fx.name),
                     }
                 }

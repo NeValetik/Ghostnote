@@ -9,6 +9,7 @@ use dspf_api::{DspfEvent, DspfEventKind, DspfHostInfo};
 use dspf_host::PluginInstance;
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::delay::DelayLine;
 use crate::loudness::{LUFS_FLOOR, LoudnessMeter};
 use crate::render::SongSchedule;
 use crate::model::{AutomationTarget, MixerInsert, Pattern, FX_SLOTS, MIXER_INSERTS};
@@ -287,6 +288,22 @@ struct FxSlotRuntime {
     plugin: Box<dyn PluginInstance>,
     enabled: bool,
     mix: f32,
+    dry: DelayLine,
+}
+
+impl FxSlotRuntime {
+    fn new(plugin: Box<dyn PluginInstance>, enabled: bool, mix: f32) -> Self {
+        Self { plugin, enabled, mix: mix.clamp(0.0, 1.0), dry: DelayLine::default() }
+    }
+
+    fn latency(&self) -> usize {
+        if self.enabled { self.plugin.latency() as usize } else { 0 }
+    }
+}
+
+/// How late the output of a chain of effects is, in samples.
+fn chain_latency(chain: &[Option<FxSlotRuntime>]) -> usize {
+    chain.iter().flatten().map(FxSlotRuntime::latency).sum()
 }
 
 struct AudioState {
@@ -319,6 +336,10 @@ struct AudioState {
     bus_right: Vec<Vec<f32>>,
     insert_fx: Vec<Vec<Option<FxSlotRuntime>>>,
     master_fx: Vec<Option<FxSlotRuntime>>,
+    /// Holds back every mixer track until the slowest one is done.
+    align: Vec<DelayLine>,
+    /// The same for channels that go straight to the master.
+    align_direct: DelayLine,
     fft_ring: [f32; FFT_SIZE],
     fft_pos: usize,
     fft_hop: usize,
@@ -516,12 +537,12 @@ impl AudioState {
                         let old = if bus == 0 {
                             self.master_fx
                                 .get_mut(slot)
-                                .and_then(|c| std::mem::replace(c, plugin.map(|p| FxSlotRuntime { plugin: p, enabled, mix: mix.clamp(0.0, 1.0) })))
+                                .and_then(|c| std::mem::replace(c, plugin.map(|p| FxSlotRuntime::new(p, enabled, mix))))
                         } else {
                             self.insert_fx
                                 .get_mut(bus - 1)
                                 .and_then(|v| v.get_mut(slot))
-                                .and_then(|c| std::mem::replace(c, plugin.map(|p| FxSlotRuntime { plugin: p, enabled, mix: mix.clamp(0.0, 1.0) })))
+                                .and_then(|c| std::mem::replace(c, plugin.map(|p| FxSlotRuntime::new(p, enabled, mix))))
                         };
                         if let Some(old) = old {
                             self.discard(old.plugin);
@@ -758,6 +779,8 @@ impl AudioState {
             self.mix_right.resize(frames, 0.0);
             self.ch_left.resize(frames, 0.0);
             self.ch_right.resize(frames, 0.0);
+            self.dry_left.resize(frames, 0.0);
+            self.dry_right.resize(frames, 0.0);
             for bus in self.bus_left.iter_mut().chain(self.bus_right.iter_mut()) {
                 bus.resize(frames, 0.0);
             }
@@ -923,6 +946,10 @@ impl AudioState {
                 .store(ch_peak.to_bits(), Ordering::Relaxed);
         }
 
+        // Every track waits for the one whose effects take longest.
+        let slowest = self.insert_fx.iter().map(|c| chain_latency(c)).max().unwrap_or(0);
+        self.align_direct.process(&mut self.mix_left[..frames], &mut self.mix_right[..frames], slowest);
+
         // Insert buses: stacked FX chain, fader, pan, mute/solo, then into master.
         let spectrum_bus = self.telemetry.spectrum_bus.load(Ordering::Relaxed) as usize;
         let mut spectrum_fed = false;
@@ -931,7 +958,7 @@ impl AudioState {
             let ins = &self.inserts[b];
             let audible = if any_insert_solo { ins.solo } else { !ins.muted };
             let has_fx = self.insert_fx[b].iter().any(|s| s.as_ref().is_some_and(|f| f.enabled));
-            if (!bus_used[b] && !has_fx) || !audible {
+            if (!bus_used[b] && !has_fx && !self.align[b].is_busy()) || !audible {
                 self.telemetry.insert_peaks[b].store(0.0_f32.to_bits(), Ordering::Relaxed);
                 if spectrum_bus == b + 1 {
                     self.feed_spectrum_silence(frames);
@@ -944,6 +971,7 @@ impl AudioState {
                 self.bus_right[b][..frames].fill(0.0);
             }
             // Process stacked effects 0..FX_SLOTS in series.
+            let late = chain_latency(&self.insert_fx[b]);
             for slot in &mut self.insert_fx[b] {
                 if let Some(fx) = slot {
                     if fx.enabled {
@@ -954,11 +982,13 @@ impl AudioState {
                             &mut self.bus_right[b][..frames],
                             &mut self.dry_left,
                             &mut self.dry_right,
+                            &mut fx.dry,
                             &host_info,
                         );
                     }
                 }
             }
+            self.align[b].process(&mut self.bus_left[b][..frames], &mut self.bus_right[b][..frames], slowest - late);
             let gain_l = ((1.0 - ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
             let gain_r = ((1.0 + ins.pan) * 0.5).sqrt() * std::f32::consts::SQRT_2 * ins.volume;
             let mut peak = 0.0_f32;
@@ -987,6 +1017,7 @@ impl AudioState {
                         &mut self.mix_right[..frames],
                         &mut self.dry_left,
                         &mut self.dry_right,
+                        &mut fx.dry,
                         &host_info,
                     );
                 }
@@ -1293,6 +1324,8 @@ impl AudioEngine {
                 .map(|_| (0..FX_SLOTS).map(|_| None).collect())
                 .collect(),
             master_fx: (0..FX_SLOTS).map(|_| None).collect(),
+            align: (0..MIXER_INSERTS).map(|_| DelayLine::ready()).collect(),
+            align_direct: DelayLine::ready(),
             fft_ring: [0.0; FFT_SIZE],
             fft_pos: 0,
             fft_hop: 0,
@@ -1647,6 +1680,8 @@ mod resume_tests {
             bus_right: vec![vec![0.0; 2048]; MIXER_INSERTS],
             insert_fx: (0..MIXER_INSERTS).map(|_| (0..FX_SLOTS).map(|_| None).collect()).collect(),
             master_fx: (0..FX_SLOTS).map(|_| None).collect(),
+            align: (0..MIXER_INSERTS).map(|_| DelayLine::ready()).collect(),
+            align_direct: DelayLine::ready(),
             fft_ring: [0.0; FFT_SIZE],
             fft_pos: 0,
             fft_hop: 0,
