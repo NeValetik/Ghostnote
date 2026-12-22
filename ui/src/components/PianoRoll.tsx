@@ -11,6 +11,7 @@ import {
   Magnet,
   Music2,
   AlignStartVertical,
+  Circle,
   Trash2,
   WandSparkles,
   ZoomIn,
@@ -33,6 +34,10 @@ interface PianoRollProps {
   telemetryRef: React.MutableRefObject<Telemetry>;
   isPlayingPattern?: boolean;
   onTogglePlayPattern?: () => void;
+  /** Notes played on a keyboard go into the pattern, which loops over at least `minLoop` steps. */
+  recordingNotes?: boolean;
+  minLoop?: number;
+  onToggleRecordNotes?: () => void;
   isExpanded?: boolean;
   onToggleExpand?: () => void;
   onUpdateNotes: (channelId: number, notes: PianoNote[]) => void;
@@ -171,6 +176,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   channel,
   pattern,
   nextNoteId,
+  recordingNotes = false,
+  minLoop = 0,
+  onToggleRecordNotes,
   telemetryRef,
   isPlayingPattern,
   onTogglePlayPattern,
@@ -224,7 +232,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const numStepsRef = useRef(pattern.num_steps);
   numStepsRef.current = pattern.num_steps;
   const loopStepsRef = useRef(patternLoopSteps(pattern));
-  loopStepsRef.current = patternLoopSteps(pattern);
+  loopStepsRef.current = Math.max(minLoop, patternLoopSteps(pattern));
 
   const track = channel ? pattern.tracks.find((t) => t.channel_id === channel.id) : undefined;
   const notes = track?.notes ?? [];
@@ -1765,6 +1773,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
               >
                 {isPlayingPattern ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
               </button>
+              {onToggleRecordNotes && (
+                <button
+                  className={`icon-btn sm ${recordingNotes ? "rec-notes-on" : ""}`}
+                  onClick={onToggleRecordNotes}
+                  title={recordingNotes ? "Stop recording notes (Shift+N)" : "Record the notes you play into the pattern (Shift+N)"}
+                  aria-label="Record notes"
+                  aria-pressed={recordingNotes}
+                >
+                  <Circle size={10} fill="currentColor" />
+                </button>
+              )}
               <span className="tb-sep" />
             </>
           )}

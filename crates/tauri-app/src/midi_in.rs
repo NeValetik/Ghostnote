@@ -14,7 +14,7 @@ use tauri::{Emitter, Manager};
 pub enum MidiMsg {
     NoteOn { channel: u8, note: u8, velocity: u8 },
     NoteOff { channel: u8, note: u8 },
-    /// Sustain, mod wheel and the rest of the controllers; reported to the UI only.
+    /// Sustain, mod wheel and the rest of the controllers. Only sustain does something.
     Controller { channel: u8, controller: u8, value: u8 },
 }
 
@@ -51,9 +51,67 @@ impl MidiState {
 
 #[derive(Serialize, Clone)]
 struct MidiActivity {
-    note: Option<u8>,
+    note: u8,
     velocity: u8,
     on: bool,
+    channel_id: u32,
+    /// The step of the pattern that was heard when the key moved.
+    step: f64,
+}
+
+/// A note to start, or with velocity 0 to stop, on a channel of the project.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Played {
+    channel_id: u32,
+    note: u8,
+    velocity: u8,
+}
+
+const SUSTAIN: u8 = 64;
+
+/// The keys of one keyboard and its sustain pedal, which keeps notes sounding after their keys are
+/// let go. A note stops on the channel it started on, even if another one is selected since.
+struct Keys {
+    sounding: [Option<u32>; 128],
+    pressed: [bool; 128],
+    pedal: bool,
+}
+
+impl Default for Keys {
+    fn default() -> Self {
+        Self { sounding: [None; 128], pressed: [false; 128], pedal: false }
+    }
+}
+
+impl Keys {
+    fn handle(&mut self, msg: MidiMsg, channel_id: u32) -> Vec<Played> {
+        match msg {
+            MidiMsg::NoteOn { note, velocity, .. } => {
+                let at = note as usize;
+                self.pressed[at] = true;
+                // Struck again while the pedal held it: the old one ends.
+                let old = self.sounding[at].replace(channel_id);
+                let end = old.map(|channel_id| Played { channel_id, note, velocity: 0 });
+                end.into_iter().chain([Played { channel_id, note, velocity }]).collect()
+            }
+            MidiMsg::NoteOff { note, .. } => {
+                self.pressed[note as usize] = false;
+                if self.pedal { Vec::new() } else { self.release(note).into_iter().collect() }
+            }
+            MidiMsg::Controller { controller: SUSTAIN, value, .. } => {
+                self.pedal = value >= 64;
+                if self.pedal {
+                    return Vec::new();
+                }
+                (0..128u8).filter(|n| !self.pressed[*n as usize]).collect::<Vec<_>>().into_iter().filter_map(|n| self.release(n)).collect()
+            }
+            MidiMsg::Controller { .. } => Vec::new(),
+        }
+    }
+
+    fn release(&mut self, note: u8) -> Option<Played> {
+        self.sounding[note as usize].take().map(|channel_id| Played { channel_id, note, velocity: 0 })
+    }
 }
 
 /// Names of the MIDI input ports, as the operating system lists them.
@@ -77,6 +135,7 @@ pub fn connect(app: &tauri::AppHandle, state: &MidiState, name: Option<String>) 
         .find(|p| midi.port_name(p).is_ok_and(|n| n == name))
         .ok_or_else(|| format!("MIDI input \"{name}\" is not connected"))?;
     let handle = app.clone();
+    let mut keys = Keys::default();
     let connection = midi
         .connect(
             &port,
@@ -84,28 +143,26 @@ pub fn connect(app: &tauri::AppHandle, state: &MidiState, name: Option<String>) 
             move |_stamp, bytes, _| {
                 let Some(msg) = parse(bytes) else { return };
                 let app_state = handle.state::<crate::AppState>();
-                let target = app_state.midi.target();
-                let note_event = match msg {
-                    MidiMsg::NoteOn { note, velocity, .. } => Some((note, velocity, true)),
-                    MidiMsg::NoteOff { note, .. } => Some((note, 0, false)),
-                    MidiMsg::Controller { .. } => None,
-                };
-                let Some((note, velocity, on)) = note_event else { return };
+                // Before waiting for anything: this is when the key was pressed.
+                let step = app_state.telemetry.heard_step();
+                let mut played = Vec::new();
                 if let Ok(daw) = app_state.daw.lock() {
-                    let channel_id = if target != 0 && daw.project.channels.iter().any(|c| c.id == target) {
-                        target
-                    } else if let Some(c) = daw.project.channels.first() {
-                        c.id
-                    } else {
-                        return;
-                    };
-                    daw.engine.send(if on {
-                        EngineCommand::PreviewNoteOn { channel_id, note, velocity: (velocity as f32 / 127.0).clamp(0.05, 1.0) }
-                    } else {
-                        EngineCommand::PreviewNoteOff { channel_id, note }
-                    });
+                    let target = app_state.midi.target();
+                    let channels = &daw.project.channels;
+                    let Some(channel) = channels.iter().find(|c| c.id == target).or(channels.first()).map(|c| c.id) else { return };
+                    played = keys.handle(msg, channel);
+                    for p in &played {
+                        let (channel_id, note) = (p.channel_id, p.note);
+                        daw.engine.send(if p.velocity > 0 {
+                            EngineCommand::PreviewNoteOn { channel_id, note, velocity: (p.velocity as f32 / 127.0).clamp(0.05, 1.0) }
+                        } else {
+                            EngineCommand::PreviewNoteOff { channel_id, note }
+                        });
+                    }
                 }
-                let _ = handle.emit("midi-activity", MidiActivity { note: Some(note), velocity, on });
+                for Played { channel_id, note, velocity } in played {
+                    let _ = handle.emit("midi-activity", MidiActivity { note, velocity, on: velocity > 0, channel_id, step });
+                }
             },
             (),
         )
@@ -128,6 +185,24 @@ mod tests {
     #[test]
     fn note_on_with_zero_velocity_is_a_note_off() {
         assert_eq!(parse(&[0x90, 60, 0]), Some(MidiMsg::NoteOff { channel: 0, note: 60 }));
+    }
+
+    #[test]
+    fn the_pedal_holds_notes_until_it_is_let_go() {
+        let mut keys = Keys::default();
+        let on = |note| MidiMsg::NoteOn { channel: 0, note, velocity: 90 };
+        let off = |note| MidiMsg::NoteOff { channel: 0, note };
+        let pedal = |value| MidiMsg::Controller { channel: 0, controller: 64, value };
+        let p = |channel_id, note, velocity| Played { channel_id, note, velocity };
+        assert_eq!(keys.handle(on(60), 7), [p(7, 60, 90)]);
+        assert_eq!(keys.handle(pedal(127), 7), []);
+        assert_eq!(keys.handle(off(60), 7), []);
+        assert_eq!(keys.handle(on(60), 7), [p(7, 60, 0), p(7, 60, 90)], "struck again");
+        assert_eq!(keys.handle(on(64), 7), [p(7, 64, 90)]);
+        assert_eq!(keys.handle(off(64), 7), []);
+        assert_eq!(keys.handle(pedal(0), 7), [p(7, 64, 0)], "60 is still pressed");
+        assert_eq!(keys.handle(off(60), 9), [p(7, 60, 0)], "ends where it began");
+        assert_eq!(keys.handle(off(60), 9), []);
     }
 
     #[test]

@@ -1443,7 +1443,16 @@ function makeDemoProject(id?: DemoSongId): Project {
 
 let mockProject = makeDemoProject();
 let midiTarget = 0;
-const midiListeners = new Set<(e: { note: number; velocity: number; on: boolean }) => void>();
+/** A key of a MIDI keyboard went down or up; `step` is the one heard in the pattern then. */
+export interface MidiActivity {
+  note: number;
+  velocity: number;
+  on: boolean;
+  channel_id: number;
+  step: number;
+}
+
+const midiListeners = new Set<(e: MidiActivity) => void>();
 
 type MidiAccessLike = { inputs: Map<string, { name?: string | null; onmidimessage: ((ev: { data?: Uint8Array | null }) => void) | null }> };
 let webMidi: Promise<MidiAccessLike | null> | null = null;
@@ -1479,6 +1488,7 @@ function mockSongLength(): number {
     .reduce((m, c) => Math.max(m, (c.bar + c.length_bars) * 16), 0);
 }
 let mockPlayhead = 0;
+let mockMinLoop = 0;
 let mockLastStep = -1;
 
 // ---------------------------------------------------------------------------
@@ -1573,7 +1583,7 @@ export const dawBridge = {
       const dt = (now - lastTime) / 1000;
       lastTime = now;
       const activePat = mockProject.patterns[mockProject.active_pattern] ?? mockProject.patterns[0];
-      let numSteps = patternLoopSteps(activePat);
+      let numSteps = Math.max(mockMinLoop, patternLoopSteps(activePat));
       if (mockSongMode) {
         numSteps = mockSongLength();
       }
@@ -2412,10 +2422,18 @@ export const dawBridge = {
     return structuredClone(mockProject);
   },
 
-  async previewNoteOn(channelId: number, note: number, velocity: number) {
-    if (isTauri) return invoke<void>("preview_note_on", { channelId, note, velocity });
+  /** Plays a note. Returns the step of the pattern that was heard when it came. */
+  async previewNoteOn(channelId: number, note: number, velocity: number): Promise<number> {
+    if (isTauri) return invoke<number>("preview_note_on", { channelId, note, velocity });
     const ch = mockProject.channels.find((c) => c.id === channelId);
     auditionSynthPreview(ch?.name ?? "synth", note);
+    return mockPlayhead;
+  },
+
+  /** Loops the pattern over at least this many steps while notes are recorded; 0 is its own length. */
+  async setMinLoop(steps: number) {
+    if (isTauri) return invoke<void>("set_min_loop", { steps });
+    mockMinLoop = steps;
   },
 
   async previewNoteOff(channelId: number, note: number) {
@@ -2443,7 +2461,7 @@ export const dawBridge = {
       if (!msg || msg.kind === "cc") return;
       const ch = mockProject.channels.find((c) => c.id === midiTarget) ?? mockProject.channels[0];
       if (ch && msg.kind === "on") auditionSynthPreview(ch.name, msg.note);
-      midiListeners.forEach((fn) => fn({ note: msg.note, velocity: msg.kind === "on" ? msg.velocity : 0, on: msg.kind === "on" }));
+      midiListeners.forEach((fn) => fn({ note: msg.note, velocity: msg.kind === "on" ? msg.velocity : 0, on: msg.kind === "on", channel_id: ch?.id ?? 0, step: mockPlayhead }));
     };
     return name;
   },
@@ -2455,15 +2473,15 @@ export const dawBridge = {
   },
 
   /** Notes arriving from hardware, for the activity light. */
-  onMidiActivity(cb: (e: { note: number; velocity: number; on: boolean }) => void): () => void {
+  onMidiActivity(cb: (e: MidiActivity) => void): () => void {
     if (!isTauri) {
       midiListeners.add(cb);
       return () => midiListeners.delete(cb);
     }
     let stop: UnlistenFn | null = null;
     let active = true;
-    void listen<{ note: number | null; velocity: number; on: boolean }>("midi-activity", (ev) => {
-      if (active && ev.payload.note != null) cb({ note: ev.payload.note, velocity: ev.payload.velocity, on: ev.payload.on });
+    void listen<MidiActivity>("midi-activity", (ev) => {
+      if (active) cb(ev.payload);
     }).then((fn) => (active ? (stop = fn) : fn()));
     return () => {
       active = false;

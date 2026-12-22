@@ -3,7 +3,7 @@
 use std::f32::consts::TAU;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use dspf_api::{DspfEvent, DspfEventKind, DspfHostInfo};
@@ -28,6 +28,11 @@ const MAX_CHANNEL_METERS: usize = 32;
 
 /// Live lock-free telemetry read by the UI thread at 60 FPS.
 pub struct AudioTelemetry {
+    /// For [`heard_step`](Self::heard_step): the pattern step heard at zero on the recorder's clock,
+    /// steps per second, and the loop's length.
+    heard_origin_bits: AtomicU64,
+    heard_rate_bits: AtomicU64,
+    loop_steps: AtomicU32,
     playhead_step_bits: AtomicU32,
     is_playing: AtomicBool,
     song_mode: AtomicBool,
@@ -72,6 +77,9 @@ pub enum RecordPhase {
 impl AudioTelemetry {
     pub fn new(sample_rate: u32) -> Self {
         Self {
+            heard_origin_bits: AtomicU64::new(0.0_f64.to_bits()),
+            heard_rate_bits: AtomicU64::new(0.0_f64.to_bits()),
+            loop_steps: AtomicU32::new(16),
             playhead_step_bits: AtomicU32::new(0.0_f32.to_bits()),
             is_playing: AtomicBool::new(false),
             song_mode: AtomicBool::new(false),
@@ -150,6 +158,21 @@ impl AudioTelemetry {
 
     pub fn playhead_step(&self) -> f32 {
         f32::from_bits(self.playhead_step_bits.load(Ordering::Relaxed))
+    }
+
+    /// The step of the looping pattern that is heard right now, with the output's delay taken off,
+    /// so that a note played along lands where the player heard it. The playhead when stopped.
+    pub fn heard_step(&self) -> f64 {
+        self.heard_step_at(clock())
+    }
+
+    fn heard_step_at(&self, now: f64) -> f64 {
+        let get = |bits: &AtomicU64| f64::from_bits(bits.load(Ordering::Relaxed));
+        let rate = get(&self.heard_rate_bits);
+        if !self.is_playing() || rate <= 0.0 {
+            return self.playhead_step() as f64;
+        }
+        (get(&self.heard_origin_bits) + now * rate).rem_euclid(self.loop_steps.load(Ordering::Relaxed).max(1) as f64)
     }
 
     pub fn is_playing(&self) -> bool {
@@ -300,6 +323,8 @@ pub enum EngineCommand {
     },
     /// Play the arrangement (true) or loop the current pattern (false).
     SetSongMode(bool),
+    /// Loop the pattern over at least this many steps, so that notes can be recorded past its end.
+    SetMinLoop(usize),
     /// The arrangement's notes, rebuilt whenever patterns or the playlist change.
     UpdateSong(Arc<SongSchedule>),
     /// Move the playhead, in steps (a song position in song mode).
@@ -431,6 +456,7 @@ struct AudioState {
     is_playing: bool,
     playhead_step: f64,
     pattern: Pattern,
+    min_loop: usize,
     song_mode: bool,
     song: Arc<SongSchedule>,
     /// Playback is about to (re)start at the playhead: pick up notes that began before it.
@@ -499,6 +525,7 @@ impl AudioState {
                 // While recording, the song runs its course: the take has to line up with it.
                 EngineCommand::SetSongMode(_) | EngineCommand::SetPosition(_) | EngineCommand::SetBpm(_)
                     if self.record.is_some() => {}
+                EngineCommand::SetMinLoop(steps) => self.min_loop = steps,
                 EngineCommand::SetSongMode(on) => {
                     if on != self.song_mode {
                         self.song_mode = on;
@@ -517,7 +544,7 @@ impl AudioState {
                     let limit = if self.song_mode {
                         self.song.length_steps
                     } else {
-                        self.pattern.effective_len_steps() as f64
+                        self.loop_len() as f64
                     };
                     self.playhead_step = if limit > 0.0 { step.max(0.0).rem_euclid(limit) } else { 0.0 };
                     self.telemetry
@@ -560,7 +587,7 @@ impl AudioState {
                 EngineCommand::SetMasterVolume(vol) => self.master_volume = vol.clamp(0.0, 1.5),
                 EngineCommand::SetMetronome(enabled) => self.metronome_enabled = enabled,
                 EngineCommand::UpdatePattern(pat) => {
-                    let eff_steps = pat.effective_len_steps() as f64;
+                    let eff_steps = pat.effective_len_steps().max(self.min_loop) as f64;
                     if !self.song_mode && self.playhead_step >= eff_steps {
                         self.playhead_step %= eff_steps;
                     }
@@ -845,6 +872,10 @@ impl AudioState {
         inserts_latency(&self.routing, &self.insert_fx) + chain_latency(&self.master_fx)
     }
 
+    fn loop_len(&self) -> usize {
+        self.pattern.effective_len_steps().max(self.min_loop)
+    }
+
     /// Renders `frames` into `out_left`/`out_right`. `heard_at` is when the first of them will be
     /// heard, on the recorder's clock.
     fn render(&mut self, frames: usize, heard_at: f64) {
@@ -859,6 +890,12 @@ impl AudioState {
             let time = heard_at + latency as f64 / self.sample_rate as f64;
             let _ = run.marks.push(Mark { frame: run.frame, time });
         }
+        let rate = self.bpm as f64 / 60.0 * 4.0;
+        let first_heard = heard_at + latency as f64 / self.sample_rate as f64;
+        let origin = self.playhead_step - first_heard * rate;
+        self.telemetry.heard_origin_bits.store(origin.to_bits(), Ordering::Relaxed);
+        self.telemetry.heard_rate_bits.store(rate.to_bits(), Ordering::Relaxed);
+        self.telemetry.loop_steps.store(self.loop_len() as u32, Ordering::Relaxed);
         let mut done = 0;
         while done < frames {
             let n = self.advance_recording(frames - done);
@@ -1082,7 +1119,7 @@ impl AudioState {
             ch.events.append(&mut ch.pending_preview);
         }
 
-        let loop_steps_usize = self.pattern.effective_len_steps();
+        let loop_steps_usize = self.loop_len();
         let num_steps = loop_steps_usize as f64;
         let steps_per_sample = (self.bpm as f64 / 60.0) * 4.0 / self.sample_rate as f64;
 
@@ -1591,6 +1628,7 @@ impl AudioEngine {
             is_playing: false,
             playhead_step: 0.0,
             pattern: initial_pattern,
+            min_loop: 0,
             song_mode: false,
             song: Arc::new(SongSchedule::default()),
             resume_notes: false,
@@ -2065,6 +2103,7 @@ mod resume_tests {
             is_playing: false,
             playhead_step: 0.0,
             pattern: Pattern::new("test".to_string(), 16, &[1]),
+            min_loop: 0,
             song_mode: true,
             song: Arc::new(song),
             resume_notes: false,
@@ -2266,6 +2305,37 @@ mod record_tests {
     fn start(from: Option<f64>, count_in_beats: u32, loop_steps: Option<f64>) -> (EngineCommand, Consumer<Mark>) {
         let (marks, rx) = RingBuffer::new(4_096);
         (EngineCommand::StartRecording(RecordStart { from, count_in_beats, loop_steps, marks }), rx)
+    }
+
+    #[test]
+    fn a_played_note_gets_the_step_that_is_heard() {
+        let (mut engine, state) = engine(1);
+        engine.send(EngineCommand::SetSongMode(false));
+        engine.send(EngineCommand::SetFxSlot { bus: 0, slot: 0, plugin: Some(late(STEP)), enabled: true, mix: 1.0 });
+        engine.send(EngineCommand::SetPlaying(true));
+        // 120 BPM: 8 steps a second. The first sample leaves at 10 s, and one step later the effect.
+        state.lock().unwrap().render(480, 10.0);
+        let near = |at: f64, step: f64| {
+            let got = engine.telemetry().heard_step_at(at);
+            assert!((got - step).abs() < 1e-6, "{got} instead of {step}");
+        };
+        near(10.125, 0.0);
+        near(10.625, 4.0);
+        near(12.125, 0.0);
+        near(10.0, 15.0);
+    }
+
+    #[test]
+    fn a_short_pattern_can_loop_over_more_bars() {
+        let (mut engine, state) = engine(1);
+        engine.send(EngineCommand::SetSongMode(false));
+        engine.send(EngineCommand::SetMinLoop(32));
+        engine.send(EngineCommand::SetPlaying(true));
+        play(&state, STEP * 20);
+        assert!((engine.telemetry().playhead_step() - 20.0).abs() < 0.1);
+        engine.send(EngineCommand::SetMinLoop(0));
+        play(&state, STEP);
+        assert!((engine.telemetry().playhead_step() - 5.0).abs() < 0.2);
     }
 
     #[test]

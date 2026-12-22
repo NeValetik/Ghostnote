@@ -60,6 +60,7 @@ import { EditorTabStrip, useEditorTabs } from "./components/EditorTabs";
 import { AudioOutputMenu, savedAudioOutput } from "./components/AudioOutputMenu";
 import { MidiInputMenu } from "./components/MidiInputMenu";
 import { RecordControls } from "./components/RecordControls";
+import { useNoteRecorder, type NoteRecorder } from "./noteRecorder";
 import { useRecorder, type Recorder } from "./recorder";
 
 const QWERTY_KEY_MAP: Record<string, number> = {
@@ -182,6 +183,7 @@ export const App: React.FC = () => {
   /** The recorder, for callbacks made before it (set below on every render). */
   const recorderRef = useRef<Recorder | null>(null);
   // Held computer-keyboard notes: midi note -> the channel it started on.
+  const noteRecorderRef = useRef<NoteRecorder | null>(null);
   const heldNotesRef = useRef<Map<number, number>>(new Map());
 
   useEffect(() => {
@@ -331,7 +333,7 @@ export const App: React.FC = () => {
       if (down) {
         if (!held.has(midi)) {
           held.set(midi, channelId);
-          void dawBridge.previewNoteOn(channelId, midi, 0.88);
+          noteRecorderRef.current?.noteOn(channelId, midi, 0.88, dawBridge.previewNoteOn(channelId, midi, 0.88));
         }
       } else {
         // Release on the channel the note started on, even if focus moved since.
@@ -339,6 +341,7 @@ export const App: React.FC = () => {
         if (startedOn !== undefined) {
           held.delete(midi);
           void dawBridge.previewNoteOff(startedOn, midi);
+          noteRecorderRef.current?.noteOff(midi);
         }
       }
     };
@@ -520,6 +523,21 @@ export const App: React.FC = () => {
     onTake: setSelectedChannelId,
     onSetHint: setHintText,
   });
+  const recordedNotesRef = useRef<(list: { channelId: number; note: PianoNote }[]) => void>(() => {});
+  const noteRecorder = useNoteRecorder({
+    project,
+    songMode,
+    isPlaying,
+    recording: recorder.busy,
+    play: () => {
+      setIsPlaying(true);
+      void dawBridge.setPlaying(true);
+    },
+    setSongMode: handleSetSongMode,
+    onNotes: (list) => recordedNotesRef.current(list),
+    onSetHint: setHintText,
+  });
+  noteRecorderRef.current = noteRecorder;
   recorderRef.current = recorder;
 
   // The project file to come back to at the next start.
@@ -1123,6 +1141,18 @@ export const App: React.FC = () => {
     onSwingChange: handleSwingChange,
   };
 
+  const handleRecordedNotes = (list: { channelId: number; note: PianoNote }[]) => {
+    const tracks = project?.patterns[project.active_pattern]?.tracks ?? [];
+    for (const id of new Set(list.map((n) => n.channelId))) {
+      if (!project?.channels.some((c) => c.id === id)) continue;
+      const fresh = list.filter((n) => n.channelId === id).map((n) => n.note);
+      const same = (a: PianoNote, b: PianoNote) => a.pitch === b.pitch && Math.abs(a.start_step - b.start_step) < 1e-3;
+      const old = tracks.find((t) => t.channel_id === id)?.notes ?? [];
+      handleUpdateNotes(id, [...old.filter((o) => !fresh.some((n) => same(n, o))), ...fresh]);
+    }
+  };
+  recordedNotesRef.current = handleRecordedNotes;
+
   const statusHint = hintText || (qwertyEnabled ? "Type Z–M / Q–I to play notes · [ ] change octave" : "");
 
   const browserNode = (
@@ -1227,6 +1257,9 @@ export const App: React.FC = () => {
           channel={project.channels.find((c) => c.id === editors.active)}
           pattern={activePattern}
           nextNoteId={project.next_note_id}
+          recordingNotes={noteRecorder.on}
+          minLoop={noteRecorder.minLoop}
+          onToggleRecordNotes={noteRecorder.toggle}
           telemetryRef={telemetryRef}
           isPlayingPattern={isPlaying && !songMode}
           onTogglePlayPattern={handleTogglePlayPattern}
@@ -1415,6 +1448,8 @@ export const App: React.FC = () => {
       addSampleFolder: handleAddSampleFolder,
       recordSettings: () => recorder.setPanelOpen(true),
       stepMarker,
+      recordingNotes: noteRecorder.on,
+      recordNotes: noteRecorder.toggle,
       resetLoudness: () => void dawBridge.resetLoudness(),
       undoAgent,
       demos: isTauri ? [] : DEMO_SONGS.map((s) => ({ title: s.title, load: () => loadDemo(s.id) })),
@@ -1624,6 +1659,9 @@ export const App: React.FC = () => {
               channel={selectedChannel}
               pattern={activePattern}
               nextNoteId={project.next_note_id}
+              recordingNotes={noteRecorder.on}
+              minLoop={noteRecorder.minLoop}
+              onToggleRecordNotes={noteRecorder.toggle}
               telemetryRef={telemetryRef}
               isPlayingPattern={isPlaying && !songMode}
               onTogglePlayPattern={handleTogglePlayPattern}
@@ -1673,6 +1711,11 @@ export const App: React.FC = () => {
             >
               DEMO
             </a>
+          )}
+          {noteRecorder.on && (
+            <button className="status-item rec-notes-status" onClick={noteRecorder.toggle} title="Stop recording notes (Shift+N)">
+              <span aria-hidden="true">●</span> {isPlaying ? "RECORDING NOTES" : "WAITING FOR A NOTE"}
+            </button>
           )}
           {qwertyEnabled && <span className="status-item">OCT {qwertyOctave}</span>}
           {lastCopy !== null && (

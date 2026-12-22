@@ -47,8 +47,9 @@ says what is missing), `[ ]` is not started.
 - [ ] Toms, cymbals and percussion (dropped on MIDI import today)
 - [ ] Freeze or bounce a track
 - [x] Chords, arpeggiator, strum and humanize in the piano roll
-- [ ] MIDI learn, sustain pedal and pitch bend
-- [ ] Recording MIDI into a pattern
+- [x] Sustain pedal
+- [ ] MIDI learn and pitch bend
+- [x] Recording MIDI into a pattern
 - [ ] Tempo and time-signature changes inside a song
 - [x] Song markers
 - [ ] Comparing two versions by ear, with a list of what differs

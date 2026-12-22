@@ -74,3 +74,16 @@
   flex: 1;
   color: var(--text-sub);
 }
+
+/* Recording notes. */
+.icon-btn.rec-notes-on,
+.rec-notes-status {
+  color: var(--rec);
+}
+
+.rec-notes-status {
+  padding: 0;
+  background: none;
+  border: none;
+  font: inherit;
+}

@@ -2592,19 +2592,28 @@ fn update_channel_notes(
     Ok(daw.project.clone())
 }
 
+/// Plays a note, and returns the step of the pattern that was heard when it came.
 #[tauri::command]
 fn preview_note_on(
     state: State<AppState>,
     channel_id: u32,
     note: u8,
     velocity: f32,
-) -> Result<(), String> {
+) -> Result<f64, String> {
+    let step = state.telemetry.heard_step();
     let daw = state.daw.lock().map_err(|e| e.to_string())?;
     daw.engine.send(EngineCommand::PreviewNoteOn {
         channel_id,
         note,
         velocity: velocity.clamp(0.05, 1.0),
     });
+    Ok(step)
+}
+
+/// Loops the pattern over at least this many steps while notes are recorded; 0 is its own length.
+#[tauri::command]
+fn set_min_loop(state: State<AppState>, steps: usize) -> Result<(), String> {
+    state.daw.lock().map_err(|e| e.to_string())?.engine.send(EngineCommand::SetMinLoop(steps.min(16 * 64)));
     Ok(())
 }
 
@@ -3201,6 +3210,7 @@ fn main() {
             list_midi_inputs,
             connect_midi_input,
             set_midi_target,
+            set_min_loop,
             reset_loudness,
             set_playing,
             stop_playback,

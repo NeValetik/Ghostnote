@@ -47,6 +47,8 @@ export interface AppCommandContext {
   toggleEditorExpanded: () => void;
   addSampleFolder: () => void;
   recordSettings: () => void;
+  recordingNotes: boolean;
+  recordNotes: () => void;
   resetLoudness: () => void;
   /** Moves the song to the next (1) or previous (-1) marker. */
   stepMarker: (by: 1 | -1) => void;
@@ -145,6 +147,7 @@ export function appCommands(c: AppCommandContext): AppCommand[] {
     { id: "transport.play", title: "Play / pause", group: "Transport", keywords: "start играть пауза", shortcut: "Space", run: c.play },
     { id: "transport.stop", title: "Stop", group: "Transport", keywords: "стоп", run: c.stop },
     { id: "transport.record", title: "Record", group: "Transport", keywords: "microphone take запись микрофон", shortcut: "Shift+R", userOnly: true, run: c.record },
+    { id: "transport.recordNotes", title: "Record notes into the pattern", group: "Transport", keywords: "midi keyboard overdub live записать ноты миди клавиатура запись в паттерн", shortcut: "Shift+N", userOnly: true, checked: c.recordingNotes, run: c.recordNotes },
     { id: "transport.songMode", title: "Play the whole song", group: "Transport", keywords: "pattern mode режим песни", shortcut: "L", checked: c.songMode, run: () => c.setSongMode(!c.songMode) },
     { id: "transport.metronome", title: "Metronome", group: "Transport", keywords: "click метроном", checked: c.metronome, run: c.toggleMetronome },
     { id: "transport.recordSettings", title: "Recording settings…", group: "Transport", keywords: "microphone input level count-in monitor loop voice effects timing latency микрофон вход отсчёт слышать себя эффекты голоса задержка запись настройки", run: c.recordSettings },

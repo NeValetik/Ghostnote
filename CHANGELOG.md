@@ -13,6 +13,7 @@
 - Change any keyboard shortcut in Help > Keyboard shortcuts. It warns when the keys are taken.
 - Open piano rolls can be reordered by dragging their tabs. Drag the borders of the mixer's effects and the playlist's pattern list. Double-click a title bar to fill the workspace with that window.
 - A rounded look. The compact, square one is in Settings.
+- Record notes into the pattern with Shift+N, from a MIDI keyboard or the computer keyboard. Recording starts with the first note and goes round after round; notes snap to the grid you choose, and the pattern can loop over 2, 4 or 8 bars meanwhile (Settings > Keyboard). The sustain pedal works.
 - Note tools in the piano roll: turn notes into chords (also in the chosen scale), arpeggios and strums, or humanize their timing and velocity. You see the result before you apply it.
 - Song markers: name the parts of a song above the playlist, click one to play from it, drag to move it. They are saved in the project, and agents can set them.
 - Fades on the sounds of the playlist: drag the dots in the corners of a clip. Pull the edge of a sound over the one next to it to crossfade them. Exports and stems have them too.
