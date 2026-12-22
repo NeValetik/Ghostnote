@@ -1,0 +1,151 @@
+.diag > p:first-child {
+  margin-top: 0;
+}
+
+.diag section + section {
+  margin-top: 22px;
+}
+
+.diag header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.diag h3 {
+  margin: 0;
+  color: var(--text-hi);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.diag p {
+  margin: 8px 0;
+  color: var(--text-sub);
+}
+
+.diag p strong {
+  color: var(--text-hi);
+}
+
+.diag-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.diag-scroll {
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.diag-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  border-top: 1px solid var(--line);
+}
+
+.diag-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-hi);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diag-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 0;
+  color: var(--text-sub);
+}
+
+.diag-text strong {
+  color: var(--text-hi);
+  font-weight: 500;
+}
+
+.diag-verdict {
+  color: var(--text-sub);
+}
+
+.diag-load {
+  width: 140px;
+  height: 4px;
+  overflow: hidden;
+  background: var(--bg-0);
+  border-radius: 2px;
+}
+
+.diag-load i {
+  display: block;
+  height: 100%;
+  background: var(--text-sub);
+}
+
+.diag-load.high i {
+  background: var(--rec);
+}
+
+.diag-num {
+  width: 52px;
+  font-family: var(--mono);
+  font-size: 11px;
+  text-align: right;
+}
+
+.diag-log {
+  max-height: 180px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  color: var(--text-sub);
+  background: var(--bg-0);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  user-select: text;
+}
+
+.diag-warn {
+  color: var(--rec);
+}
+
+.diag-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 20px;
+  color: var(--text-sub);
+  text-align: center;
+}
+
+.diag-failed.whole {
+  height: 100vh;
+}
+
+.diag-failed strong {
+  color: var(--text-hi);
+}
+
+.diag-failed p {
+  max-width: 420px;
+  margin: 0;
+}
+
+.diag-failed code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 11px;
+}

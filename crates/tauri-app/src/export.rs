@@ -43,8 +43,8 @@ pub struct PlannedVst {
     /// All settings of the live one, when there is one.
     pub state: Option<PluginState>,
     pub params: Vec<(u32, f32)>,
-    /// What it was set to when it was put aside, and the channel it belongs to.
-    pub resting: Option<(Resting, engine::Channel)>,
+    /// What it was set to when it was put aside.
+    pub resting: Option<Resting>,
 }
 
 impl PlannedPlugin {
@@ -54,14 +54,9 @@ impl PlannedPlugin {
             Self::Ready(plugin) => return Ok(plugin),
             Self::Vst(vst) => *vst,
         };
-        let (mut plugin, _info, editor) = vst_host::load(vst.format, &vst.path, vst.sample_rate)?;
+        let (mut plugin, _info, editor) = crate::plugin_check::load(vst.format, &vst.path, vst.sample_rate)?;
         if !vst.state.is_some_and(|state| editor.set_state(&state)) {
-            for (id, value) in vst.params {
-                plugin.set_param(id, value);
-            }
-            if let Some((resting, channel)) = vst.resting {
-                resting.wake(&channel, &editor, &mut *plugin);
-            }
+            Resting::wake(vst.resting.as_ref(), &vst.params, &editor, &mut *plugin);
         }
         Ok(plugin)
     }
@@ -251,6 +246,9 @@ impl DawState {
     fn check_export(&self) -> Result<(), String> {
         if self.exporting {
             return Err("Wait until the running export or freeze is done".into());
+        }
+        if self.safe_mode && !self.vsts_in_project().is_empty() {
+            return Err("In safe mode the VST plugins would be missing. Turn it off first, in Help > Diagnostics".into());
         }
         if SongSchedule::build(&self.project).length_steps <= 0.0 {
             return Err("The arrangement is empty: place some patterns on the playlist first".into());
@@ -460,6 +458,12 @@ fn reveal(path: &Path) -> std::io::Result<()> {
 fn reveal(path: &Path) -> std::io::Result<()> {
     let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
     std::process::Command::new("xdg-open").arg(folder).spawn().map(|_| ())
+}
+
+/// Shows a folder's contents in the system's file manager.
+pub fn open_folder(dir: &Path) -> Result<(), String> {
+    let program = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::process::Command::new(program).arg(dir).spawn().map(|_| ()).map_err(err)
 }
 
 /* ================================================================= quitting */

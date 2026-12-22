@@ -4,10 +4,25 @@
 
 ### Added
 
+- Projects keep everything a VST is set to, also what was only changed in its own window. The same settings come back after a crash, in versions, and in renders from the command line.
+- Diagnostics (Help > Diagnostics): how much of the time each plugin takes, how often the sound broke up, plugins that failed and why, and a report to attach to a bug. Nothing is sent anywhere.
+- A VST is tried out in a separate process before it is loaded for the first time. One that crashes or hangs there is blocked, until you allow it.
+- After a crash Ghostnote says which plugin did it, if that is known, blocks it, and offers to start in safe mode: projects open without their VSTs and keep their settings. `--safe-mode` starts that way too.
+- A log file, for when something went wrong.
 - VST2 and VST3 plugins open their own window on macOS and Linux, as they do on Windows. The windows stay above Ghostnote, and the note keys of the computer keyboard play through them. On Linux they need X11, or XWayland on Wayland.
+
+### Changed
+
+- The command search (Ctrl+K) finds VST instruments and adds them, also by what they play.
+- The status bar says when a plugin can't be loaded, stopped working or the computer can't keep up.
+- A MIDI keyboard that was unplugged connects again by itself.
 
 ### Fixed
 
+- A plugin that puts out broken sound no longer silences or blasts the whole mix: it is switched off, and named.
+- An error in one panel or window no longer blanks all of Ghostnote.
+- Big projects no longer lose channels or effects when many are sent to the audio engine at once.
+- Replacing a plugin by one that can't be loaded keeps the old one, with its window.
 - VST2 plugins are found on macOS.
 - On macOS and Linux, VST3 plugins are started the way the format asks for. Some couldn't find their pictures and fonts without it.
 - VST3 plugins with a dot in their name ("Synth 1.5") are found on Windows and Linux, and renamed ones on macOS.

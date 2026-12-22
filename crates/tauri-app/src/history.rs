@@ -3,6 +3,7 @@
 //! not change are not loaded again.
 
 use engine::{Channel, EffectSlot, EngineCommand, FX_SLOTS, Project, RecordPhase};
+use ghostnote_project::StateOwner;
 use tauri::State;
 
 use super::{AppState, DawState, ParamInfoDto, Resting, update_channel_ids};
@@ -103,14 +104,15 @@ impl DawState {
                 }
             }
             (_, then) => {
+                // What was there may come back with a redo.
+                let owner = StateOwner::Effect(bus, slot);
+                let left = now.and_then(|fx| Some(Resting { plugin_id: fx.plugin_id.clone(), state: self.live_state(owner)?, params: fx.param_values.clone() }));
                 self.release_fx_editor(bus, slot);
-                let plugin = then.and_then(|fx| match self.instantiate_fx(bus, slot, fx) {
-                    Ok(plugin) => Some(plugin),
-                    Err(e) => {
-                        log::warn!("Undo: could not load {}: {e}", fx.name);
-                        None
-                    }
-                });
+                let plugin = then.and_then(|fx| self.load_fx(bus, slot, fx).ok());
+                // What `then` is to be set to stays when it couldn't be loaded.
+                if let Some(left) = left.filter(|_| then.is_none() || plugin.is_some()) {
+                    self.resting_fx.insert(owner, left);
+                }
                 let (enabled, mix) = then.map_or((false, 1.0), |fx| (fx.enabled, fx.mix));
                 self.engine.send(EngineCommand::SetFxSlot { bus, slot, plugin, enabled, mix });
             }

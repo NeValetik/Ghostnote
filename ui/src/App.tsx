@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEMO_SONGS, dawBridge, isTauri, type DemoSongId } from "./bridge";
+import { isInstrumentPlugin } from "./pluginKind";
 import { AutomationMenuProvider } from "./automationMenu";
 import { placeAutomationClip, targetLabel, targetParts } from "./automation";
 import { ChannelRack } from "./components/ChannelRack";
@@ -18,7 +19,7 @@ import { vcsActions, useVcs } from "./vcs/vcsStore";
 import { VersionNotice } from "./components/AboutDialog";
 import { DialogHost } from "./dialogs/DialogHost";
 import { appDialogs } from "./dialogs/appDialogs";
-import { isDialogOpen, onDialogProblem, openDialog } from "./dialogs/dialogStore";
+import { dialogClosed, isDialogOpen, onDialogProblem, openDialog } from "./dialogs/dialogStore";
 import { provideCommands } from "./actions/commandStore";
 import { runShortcut } from "./actions/keybindings";
 import { appCommands } from "./actions/appCommands";
@@ -29,6 +30,7 @@ import { getSetting, setSetting, useSetting } from "./settings/settings";
 import { useAppearance } from "./settings/useAppearance";
 import { editHistory } from "./history";
 import { AgentsStatus, agentDialogs, connectAgents } from "./agents";
+import { DiagnosticsStatus, diagnosticsDialogs, wasReloaded } from "./diagnostics";
 import type { SongRange } from "./playlist/SongOverview";
 import { ExportNotice, ExportStatus, exportDialogs } from "./exporting";
 import { cancelExport, connectExports, showExport, useHasExported, useIsExporting } from "./exporting/exportJob";
@@ -602,7 +604,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!ready || greeted.current) return;
     greeted.current = true;
+    // The project is still open in the app; nothing may take its place.
+    if (wasReloaded()) return;
     void (async () => {
+      // First, because it decides whether what is opened next loads its VSTs.
+      if (isTauri && (await openDialog("after-crash"))) await dialogClosed("after-crash");
       if (isTauri && (await openDialog("recovery", { args: { onlyIfAny: true } }))) return;
       await reopenLast();
       // Only the first time Ghostnote is opened; later it is in Settings > Guides.
@@ -1543,7 +1549,7 @@ export const App: React.FC = () => {
       songMode,
       metronome: project.metronome,
       qwerty: qwertyEnabled,
-      plugins: addablePlugins,
+      plugins: [...addablePlugins, ...discoveredVst.filter(isInstrumentPlugin)],
       undo: () => stepHistory("undo"),
       redo: () => stepHistory("redo"),
       play: handleTogglePlay,
@@ -1645,6 +1651,7 @@ export const App: React.FC = () => {
     }),
     ...accountDialogs,
     ...agentDialogs(undoAgent),
+    ...diagnosticsDialogs,
     ...recoveryDialogs(({ project: proj, file, warnings }) => {
       editHistory.restart("Recovered");
       forgetLoop();
@@ -1885,6 +1892,7 @@ export const App: React.FC = () => {
             </button>
           )}
           <ExportStatus />
+          <DiagnosticsStatus telemetryRef={telemetryRef} />
           <AgentsStatus />
           <span className="status-item">{project.channels.length} CH</span>
           <MidiInputMenu selectedChannelId={selectedChannelId} onSetHint={setHintText} />

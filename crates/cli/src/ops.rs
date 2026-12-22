@@ -77,6 +77,8 @@ pub struct Headless {
     samples: HashMap<String, SampleData>,
     /// VSTs on this machine; looked up once, on first use, because it means reading many folders.
     vsts: OnceCell<Vec<VstFile>>,
+    /// What the project's VSTs are set to beyond their parameters; see [`Headless::use_states`].
+    states: Vec<gp::SavedState>,
 }
 
 /// A loaded VST. The handle comes first so that it is dropped before the plugin it belongs to.
@@ -92,7 +94,27 @@ impl Headless {
         let mut registry = PluginRegistry::new();
         plugins_builtin::register_builtins(&mut registry);
         let _ = registry.scan_directory(plugins_dir);
-        Headless { registry, plugins_dir: plugins_dir.to_path_buf(), samples: HashMap::new(), vsts: OnceCell::new() }
+        Headless { registry, plugins_dir: plugins_dir.to_path_buf(), samples: HashMap::new(), vsts: OnceCell::new(), states: Vec::new() }
+    }
+
+    /// Sets VSTs up as they were saved in the project unpacked in `dir`, in the renders to come.
+    pub fn use_states(&mut self, dir: &Path) {
+        self.states = gp::states::read(dir);
+    }
+
+    /// A VST of the project, set to what was saved.
+    fn saved_vst(&self, owner: gp::StateOwner, id: &str, path: Option<&str>, params: &[(u32, f32)], sr: f32) -> Result<Box<dyn PluginInstance>> {
+        let LoadedVst { handle, mut plugin, .. } = self.load_vst(id, path, sr)?;
+        let saved = self.states.iter().find(|s| s.owner == owner && s.plugin == id);
+        let restored = saved.is_some_and(|s| {
+            vst_host::PluginState::from_bytes(&s.kind, &s.data).is_some_and(|state| state.restore(&s.params, params, &handle, &mut *plugin))
+        });
+        if !restored {
+            params.iter().for_each(|&(id, v)| plugin.set_param(id, v));
+        }
+        vst_host::pump_messages();
+        drop(handle);
+        Ok(plugin)
     }
 
     pub fn registry(&self) -> &PluginRegistry {
@@ -144,9 +166,10 @@ impl Headless {
     }
 
     fn instrument(&mut self, ch: &Channel, tempos: &[f32], sr: f32) -> Result<Box<dyn PluginInstance>> {
-        let mut inst: Box<dyn PluginInstance> = if ch.plugin_id.starts_with("ext.") {
-            self.load_vst(&ch.plugin_id, ch.plugin_path.as_deref(), sr)?.plugin
-        } else if ch.plugin_id == SAMPLER_ID {
+        if ch.plugin_id.starts_with("ext.") {
+            return self.saved_vst(gp::StateOwner::Channel(ch.id), &ch.plugin_id, ch.plugin_path.as_deref(), &ch.param_values, sr);
+        }
+        let mut inst: Box<dyn PluginInstance> = if ch.plugin_id == SAMPLER_ID {
             let path = ch.sample_path.as_deref().ok_or("the sampler has no sample")?;
             let original = self.sample(path)?;
             let follows = ch.stretch.is_some_and(|s| s.mode == StretchMode::FollowTempo);
@@ -164,12 +187,11 @@ impl Headless {
         Ok(inst)
     }
 
-    fn effect(&self, fx: &EffectSlot, sr: f32) -> Result<Box<dyn PluginInstance>> {
-        let mut inst = if fx.plugin_id.starts_with("ext.") {
-            self.load_vst(&fx.plugin_id, fx.plugin_path.as_deref(), sr)?.plugin
-        } else {
-            self.registry.instantiate(&fx.plugin_id, sr).map_err(|e| e.to_string())?
-        };
+    fn effect(&self, bus: usize, slot: usize, fx: &EffectSlot, sr: f32) -> Result<Box<dyn PluginInstance>> {
+        if fx.plugin_id.starts_with("ext.") {
+            return self.saved_vst(gp::StateOwner::Effect(bus, slot), &fx.plugin_id, fx.plugin_path.as_deref(), &fx.param_values, sr);
+        }
+        let mut inst = self.registry.instantiate(&fx.plugin_id, sr).map_err(|e| e.to_string())?;
         for &(id, v) in &fx.param_values {
             inst.set_param(id, v);
         }
@@ -198,7 +220,7 @@ impl Headless {
             if wanted {
                 for (slot, e) in ins.effects.iter().enumerate() {
                     if let Some(e) = e.as_ref().filter(|e| e.enabled) {
-                        match self.effect(e, sr) {
+                        match self.effect(b + 1, slot, e, sr) {
                             Ok(plugin) => chain.push(RenderFxSlot::new(slot, plugin, e.mix)),
                             Err(err) => g.warnings.push(format!("insert {} effect {}: left out: {err}", b + 1, e.name)),
                         }
@@ -210,7 +232,7 @@ impl Headless {
         if matches!(fx, Fx::All) {
             for (slot, e) in project.master_effects.iter().enumerate() {
                 if let Some(e) = e.as_ref().filter(|e| e.enabled) {
-                    match self.effect(e, sr) {
+                    match self.effect(0, slot, e, sr) {
                         Ok(plugin) => g.master_fx.push(RenderFxSlot::new(slot, plugin, e.mix)),
                         Err(err) => g.warnings.push(format!("master effect {}: left out: {err}", e.name)),
                     }
@@ -442,6 +464,7 @@ fn refuse_overwrite(path: &Path, overwrite: bool) -> Result<()> {
 
 fn render_audio(l: &Loaded, h: &mut Headless, sr: u32, progress: &mut dyn FnMut(f32)) -> Result<(RenderedAudio, Vec<String>)> {
     need_song(&l.project)?;
+    h.use_states(&l.dir);
     let Graph { mut channels, mut insert_fx, mut master_fx, warnings } = h.graph(&l.project, sr as f32, None, Fx::All);
     let audio = engine::render_song_with_fx(&l.project, &mut channels, &mut insert_fx, &mut master_fx, sr as f32, |p| {
         progress(p);
@@ -504,6 +527,7 @@ pub fn stems(l: &Loaded, h: &mut Headless, out_dir: &Path, sample_rate: u32, bit
     if groups.is_empty() {
         return Err("nothing plays in the arrangement, so there are no stems".into());
     }
+    h.use_states(&l.dir);
     let length = engine::stem_length_samples(&l.project, sample_rate);
     fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let total = groups.len();

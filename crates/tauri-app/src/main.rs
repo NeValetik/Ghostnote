@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 use dspf_api::DspfCategory;
@@ -17,11 +17,14 @@ use engine::{
 };
 mod agent_clients;
 mod agents;
+mod diagnostics;
 mod document;
 mod export;
 mod freeze;
+mod health;
 mod history;
 mod midi_in;
+mod plugin_check;
 mod recording;
 mod recovery;
 mod routing;
@@ -29,6 +32,8 @@ mod samples;
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
+
+use ghostnote_project::{SavedState, StateOwner};
 
 use export::{FxScope, GraphPlan, PlannedChannel, PlannedFx, PlannedPlugin, PlannedVst};
 
@@ -122,6 +127,10 @@ pub struct TelemetryDto {
     pub latency_ms: f32,
     /// Why the recording can't go on, if it can't.
     pub record_problem: Option<String>,
+    /// How busy the audio thread is; at 1 the sound breaks up.
+    pub load: f32,
+    /// Blocks of sound that came too late since the start.
+    pub late_blocks: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -279,8 +288,16 @@ struct DawState {
     vst_info: HashMap<String, VstInfo>,
     /// Main-thread handles of loaded VSTs, by channel id, for their editor windows.
     editors: HashMap<u32, EditorHandle>,
-    /// What VSTs were set to when their channel was frozen or undone.
+    /// What VSTs were set to when their channel was frozen or undone, or in the project's file if
+    /// they can't be loaded.
     resting: HashMap<u32, Resting>,
+    /// The same for effects.
+    resting_fx: HashMap<StateOwner, Resting>,
+    /// What VSTs were set to when the project was last loaded or saved.
+    saved_states: Vec<SavedState>,
+    health: health::SharedHealth,
+    /// VSTs are not loaded.
+    safe_mode: bool,
     /// Open plugin editor windows, by channel id.
     editor_windows: HashMap<u32, EditorWindow>,
     /// Main-thread handles of loaded VST effects, by `(bus, slot)` (`bus == 0` = Master).
@@ -310,18 +327,27 @@ struct Resting {
 }
 
 impl Resting {
-    fn wake(&self, ch: &Channel, editor: &EditorHandle, plugin: &mut dyn PluginInstance) {
-        if self.plugin_id != ch.plugin_id || !editor.set_state(&self.state) {
-            return;
-        }
-        for param in ch.param_values.iter().filter(|p| !self.params.contains(p)) {
-            plugin.set_param(param.0, param.1);
+    /// Sets a VST up that was just loaded: like `resting`, or with `params` alone.
+    fn wake(resting: Option<&Resting>, params: &[(u32, f32)], editor: &EditorHandle, plugin: &mut dyn PluginInstance) {
+        if !resting.is_some_and(|r| r.state.restore(&r.params, params, editor, plugin)) {
+            params.iter().for_each(|&(id, value)| plugin.set_param(id, value));
         }
     }
 }
 
+/// The open project's lock. Should a command fail half-way, the next ones still work: better a
+/// slightly odd state that can be saved than an app that answers nothing any more.
+struct DawLock(Mutex<DawState>);
+
+impl DawLock {
+    fn lock(&self) -> Result<MutexGuard<'_, DawState>, String> {
+        Ok(self.0.lock().unwrap_or_else(|broken| broken.into_inner()))
+    }
+}
+
 struct AppState {
-    daw: Mutex<DawState>,
+    daw: DawLock,
+    health: health::SharedHealth,
     telemetry: Arc<AudioTelemetry>,
     garbage: PluginGarbage,
     channel_ids: Mutex<Vec<u32>>,
@@ -363,6 +389,10 @@ impl DawState {
             vst_info: HashMap::new(),
             editors: HashMap::new(),
             resting: HashMap::new(),
+            resting_fx: HashMap::new(),
+            saved_states: Vec::new(),
+            health: health::SharedHealth::default(),
+            safe_mode: false,
             editor_windows: HashMap::new(),
             fx_editors: HashMap::new(),
             fx_editor_windows: HashMap::new(),
@@ -375,7 +405,7 @@ impl DawState {
             recovery,
         };
 
-        state.sync_all_channels_to_engine();
+        state.sync_all_with(Vec::new());
         state
             .engine
             .send(EngineCommand::SetSwing(state.project.swing));
@@ -420,16 +450,32 @@ impl DawState {
 
     /// Creates the audio-side instance for a channel: a sampler, or a plugin from the registry.
     fn create_instance(&mut self, ch: &Channel) -> Result<Box<dyn PluginInstance>, String> {
+        let inst = self.create_unwatched(ch)?;
+        Ok(self.guard(StateOwner::Channel(ch.id), ch.name.clone(), &ch.plugin_id, inst))
+    }
+
+    /// Loads a VST for playing, unless they are off.
+    fn load_vst(&self, format: VstFormat, path: &Path) -> Result<(Box<dyn PluginInstance>, VstInfo, EditorHandle), String> {
+        if self.safe_mode {
+            return Err("Off, because Ghostnote is in safe mode".into());
+        }
+        plugin_check::load(format, path, self.engine.sample_rate())
+    }
+
+    fn create_unwatched(&mut self, ch: &Channel) -> Result<Box<dyn PluginInstance>, String> {
         let sr = self.engine.sample_rate();
         if ch.plugin_id == SAMPLER_ID {
             let (sound, slot) = self.live_sound(ch)?;
             return Ok(Box::new(SamplerInstance::with_slot(sound, sr, slot)));
         }
         if let Some((format, path)) = self.vst_location(ch) {
-            let (inst, info, editor) = vst_host::load(format, &path, sr)?;
+            let (inst, info, editor) = self.load_vst(format, &path)?;
             self.vst_info.insert(ch.plugin_id.clone(), info);
             self.editors.insert(ch.id, editor);
             return Ok(inst);
+        }
+        if ch.plugin_id.starts_with("ext.") {
+            return Err("Not found on this computer".into());
         }
         self.registry
             .instantiate(&ch.plugin_id, sr)
@@ -493,11 +539,12 @@ impl DawState {
                 let params: Vec<ParamInfoDto> =
                     inst.params().iter().map(ParamInfoDto::from).collect();
                 self.param_cache.insert(ch.plugin_id.clone(), params);
-                for &(pid, val) in &ch.param_values {
-                    inst.set_param(pid, val);
-                }
-                if let (Some(resting), Some(editor)) = (self.resting.remove(&ch.id), self.editors.get(&ch.id)) {
-                    resting.wake(ch, editor, &mut *inst);
+                match self.editors.get(&ch.id) {
+                    Some(editor) => {
+                        let resting = self.resting.remove(&ch.id).filter(|r| r.plugin_id == ch.plugin_id);
+                        Resting::wake(resting.as_ref(), &ch.param_values, editor, &mut *inst);
+                    }
+                    None => ch.param_values.iter().for_each(|&(id, value)| inst.set_param(id, value)),
                 }
                 Some(AudioChannelInit {
                     channel_id: ch.id,
@@ -510,7 +557,7 @@ impl DawState {
                 })
             }
             Err(err) => {
-                log::warn!("Could not instantiate plugin {}: {err}", ch.plugin_id);
+                self.failed(StateOwner::Channel(ch.id), ch.name.clone(), &ch.plugin_id, &err);
                 None
             }
         }
@@ -523,6 +570,7 @@ impl DawState {
             win.close();
         }
         self.editors.remove(&channel_id);
+        self.unwatch(StateOwner::Channel(channel_id));
     }
 
     fn close_editor_windows(&mut self) {
@@ -538,6 +586,7 @@ impl DawState {
         self.close_editor_windows();
         self.editors.clear();
         self.fx_editors.clear();
+        self.unwatch_all();
     }
 
     fn release_fx_editor(&mut self, bus: usize, slot: usize) {
@@ -545,6 +594,7 @@ impl DawState {
             win.close();
         }
         self.fx_editors.remove(&(bus, slot));
+        self.unwatch(StateOwner::Effect(bus, slot));
     }
 
     fn vst_location_for_id(&self, plugin_id: &str, saved_path: Option<&str>) -> Option<(VstFormat, PathBuf)> {
@@ -567,18 +617,31 @@ impl DawState {
             .map(|f| (f.format, f.path.clone()))
     }
 
+    /// Loads an effect. One that can't be is noted, so that the user hears about it.
+    fn load_fx(&mut self, bus: usize, slot: usize, fx: &EffectSlot) -> Result<Box<dyn PluginInstance>, String> {
+        self.instantiate_fx(bus, slot, fx)
+            .inspect_err(|e| self.failed(StateOwner::Effect(bus, slot), fx_place(bus, fx), &fx.plugin_id, e))
+    }
+
     fn instantiate_fx(&mut self, bus: usize, slot: usize, fx: &EffectSlot) -> Result<Box<dyn PluginInstance>, String> {
+        let inst = self.create_fx(bus, slot, fx)?;
+        Ok(self.guard(StateOwner::Effect(bus, slot), fx_place(bus, fx), &fx.plugin_id, inst))
+    }
+
+    fn create_fx(&mut self, bus: usize, slot: usize, fx: &EffectSlot) -> Result<Box<dyn PluginInstance>, String> {
         let sr = self.engine.sample_rate();
         if let Some((format, path)) = self.vst_location_for_id(&fx.plugin_id, fx.plugin_path.as_deref()) {
-            let (mut inst, info, editor) = vst_host::load(format, &path, sr)?;
-            for &(pid, val) in &fx.param_values {
-                inst.set_param(pid, val);
-            }
+            let (mut inst, info, editor) = self.load_vst(format, &path)?;
+            let resting = self.resting_fx.remove(&StateOwner::Effect(bus, slot)).filter(|r| r.plugin_id == fx.plugin_id);
+            Resting::wake(resting.as_ref(), &fx.param_values, &editor, &mut *inst);
             let params: Vec<ParamInfoDto> = inst.params().iter().map(ParamInfoDto::from).collect();
             self.param_cache.insert(fx.plugin_id.clone(), params);
             self.vst_info.insert(fx.plugin_id.clone(), info);
             self.fx_editors.insert((bus, slot), editor);
             return Ok(inst);
+        }
+        if fx.plugin_id.starts_with("ext.") {
+            return Err("Not found on this computer".into());
         }
         let mut inst = self
             .registry
@@ -594,7 +657,8 @@ impl DawState {
         if let Some((format, path)) = self.vst_location_for_id(&fx.plugin_id, fx.plugin_path.as_deref()) {
             let state = self.fx_editors.get(&(bus, slot)).and_then(|live| live.get_state());
             let params = fx.param_values.clone();
-            return Ok(PlannedPlugin::Vst(Box::new(PlannedVst { format, path, sample_rate, state, params, resting: None })));
+            let resting = self.resting_fx.get(&StateOwner::Effect(bus, slot)).filter(|r| r.plugin_id == fx.plugin_id).cloned();
+            return Ok(PlannedPlugin::Vst(Box::new(PlannedVst { format, path, sample_rate, state, params, resting })));
         }
         let mut inst = self
             .registry
@@ -641,7 +705,16 @@ impl DawState {
         GraphPlan { channels, insert_fx, master_fx }
     }
 
-    fn sync_all_channels_to_engine(&mut self) {
+    /// The files of the VSTs the project has.
+    fn vsts_in_project(&self) -> Vec<(VstFormat, PathBuf)> {
+        let p = &self.project;
+        let channels = p.channels.iter().filter(|c| !p.is_frozen(c)).filter_map(|c| self.vst_location(c));
+        let effects = p.mixer.iter().flat_map(|m| &m.effects).chain(&p.master_effects).flatten();
+        channels.chain(effects.filter_map(|fx| self.vst_location_for_id(&fx.plugin_id, fx.plugin_path.as_deref()))).collect()
+    }
+
+    /// Loads the project's plugins and hands them to the engine, VSTs set to `states`.
+    fn sync_all_with(&mut self, states: Vec<SavedState>) {
         // Another project: a running recording ends here. Its file is kept.
         self.recording.forget();
         let _ = self.engine.msg_tx.send(HostMsg::Call(Box::new(|e| {
@@ -651,6 +724,13 @@ impl DawState {
         })));
         self.release_all_editors();
         self.resting.clear();
+        self.resting_fx.clear();
+        self.saved_states = states.clone();
+        self.rest(states);
+        if !self.safe_mode {
+            // Several at a time here, rather than one by one as they are loaded.
+            plugin_check::check_new(&self.vsts_in_project(), &|_, _| {});
+        }
         self.engine.send(EngineCommand::ClearAllFx);
         let mut channels = self.project.channels.clone();
         channels.retain(|c| !self.project.is_frozen(c));
@@ -669,7 +749,7 @@ impl DawState {
             });
             for (slot, fx_opt) in insert.effects.iter().enumerate() {
                 if let Some(fx) = fx_opt {
-                    if let Ok(plugin) = self.instantiate_fx(index + 1, slot, fx) {
+                    if let Ok(plugin) = self.load_fx(index + 1, slot, fx) {
                         self.engine.send(EngineCommand::SetFxSlot {
                             bus: index + 1,
                             slot,
@@ -684,7 +764,7 @@ impl DawState {
         let master_fx = self.project.master_effects.clone();
         for (slot, fx_opt) in master_fx.iter().enumerate() {
             if let Some(fx) = fx_opt {
-                if let Ok(plugin) = self.instantiate_fx(0, slot, fx) {
+                if let Ok(plugin) = self.load_fx(0, slot, fx) {
                     self.engine.send(EngineCommand::SetFxSlot {
                         bus: 0,
                         slot,
@@ -732,7 +812,7 @@ impl DawState {
                 sample_rate,
                 state: self.editors.get(&ch.id).and_then(|live| live.get_state()),
                 params: ch.param_values.clone(),
-                resting: self.resting.get(&ch.id).map(|r| (r.clone(), ch.clone())),
+                resting: self.resting.get(&ch.id).filter(|r| r.plugin_id == ch.plugin_id).cloned(),
             })));
         } else {
             self.registry.instantiate(&ch.plugin_id, sample_rate).map_err(|e| e.to_string())?
@@ -988,6 +1068,8 @@ fn snapshot_telemetry(state: &AppState) -> TelemetryDto {
         input_level: telemetry.input_level(),
         latency_ms: telemetry.latency_samples() as f32 / telemetry.sample_rate().max(1) as f32 * 1_000.0,
         record_problem: state.record_problem.lock().ok().and_then(|p| p.map(str::to_owned)),
+        load: telemetry.load(),
+        late_blocks: telemetry.late_blocks(),
     }
 }
 
@@ -1610,12 +1692,21 @@ fn replace_channel_plugin(
         updated.plugin_id = plugin_id.clone();
         updated.plugin_path = Some(file.path.to_string_lossy().into_owned());
         updated.name = custom_name.clone().unwrap_or_else(|| file.name.clone());
+        let owner = StateOwner::Channel(channel_id);
+        daw.rest_channel(channel_id);
         daw.release_editor(channel_id);
-        let inst = daw.create_instance(&updated)?;
+        let inst = match daw.create_instance(&updated) {
+            Ok(inst) => inst,
+            Err(e) => {
+                // The one that was there stays.
+                let _ = daw.restart(owner);
+                return Err(e);
+            }
+        };
         let info = daw.vst_info.get(&plugin_id).cloned();
         if let Some(info) = &info {
             if !info.is_instrument {
-                daw.release_editor(channel_id);
+                let _ = daw.restart(owner);
                 return Err(format!("{} is an effect and can't replace an instrument channel.", info.name));
             }
             if custom_name.is_none() && !info.name.is_empty() {
@@ -1625,6 +1716,7 @@ fn replace_channel_plugin(
         let params: Vec<ParamInfoDto> = inst.params().iter().map(ParamInfoDto::from).collect();
         updated.param_values = inst.params().iter().map(|p| (p.id, inst.get_param(p.id))).collect();
         daw.param_cache.insert(plugin_id, params);
+        daw.forget_saved(owner);
         daw.engine.send(EngineCommand::RemoveChannel(channel_id));
         daw.engine.send(EngineCommand::AddChannel(AudioChannelInit {
             channel_id: updated.id,
@@ -1672,15 +1764,15 @@ fn duplicate_channels(state: State<AppState>, channel_ids: Vec<u32>) -> Result<P
         let name = unique_channel_name(&daw.project, &src.name);
         let ch = Channel { id, name, frozen: None, ..src.clone() };
 
+        // A VST copy starts from the source's current sound, not the plugin's default preset.
+        if let Some(resting) = daw.resting_now(StateOwner::Channel(src.id)) {
+            daw.resting.insert(id, resting);
+        }
         let Some(init) = daw.instantiate_for_channel(&ch) else {
+            daw.resting.remove(&id);
+            daw.unwatch(StateOwner::Channel(id));
             return Err(format!("Could not copy {}: its plugin failed to load", src.name));
         };
-        // A VST copy starts from the source's current sound, not the plugin's default preset.
-        if let (Some(from), Some(to)) = (daw.editors.get(&src.id), daw.editors.get(&id)) {
-            if let Some(st) = from.get_state() {
-                to.set_state(&st);
-            }
-        }
         daw.engine.send(EngineCommand::AddChannel(init));
 
         let pos = daw
@@ -1866,9 +1958,13 @@ fn set_fx_slot(
     if slot >= FX_SLOTS || bus > MIXER_INSERTS {
         return Err("Invalid mixer bus or FX slot".into());
     }
-    daw.release_fx_editor(bus, slot);
+    let owner = StateOwner::Effect(bus, slot);
 
     let Some(pid) = plugin_id else {
+        // Undo brings it back as it was.
+        daw.rest_fx(bus, slot);
+        daw.forget_saved(owner);
+        daw.release_fx_editor(bus, slot);
         *fx_slot_mut(&mut daw.project, bus, slot)? = None;
         daw.engine.send(EngineCommand::SetFxSlot {
             bus,
@@ -1910,7 +2006,23 @@ fn set_fx_slot(
         }
     };
 
-    let inst = daw.instantiate_fx(bus, slot, &fx)?;
+    // The new one starts with its own settings, the old one keeps its for undo.
+    daw.rest_fx(bus, slot);
+    let old = daw.resting_fx.remove(&owner);
+    daw.release_fx_editor(bus, slot);
+    let made = daw.instantiate_fx(bus, slot, &fx);
+    if let Some(old) = old.filter(|o| made.is_err() || o.plugin_id != pid) {
+        daw.resting_fx.insert(owner, old);
+    }
+    let inst = match made {
+        Ok(inst) => inst,
+        Err(e) => {
+            // The one that was there stays.
+            let _ = daw.restart(owner);
+            return Err(e);
+        }
+    };
+    daw.forget_saved(owner);
     if pid.starts_with("ext.") {
         if let Some(info) = daw.vst_info.get(&pid) {
             if custom_name.is_none() && !info.name.is_empty() {
@@ -2015,6 +2127,7 @@ fn move_fx_slot(
     if let Some(w) = w_to {
         daw.fx_editor_windows.insert((bus, from), w);
     }
+    daw.swap_watched(bus, from, to);
     daw.engine.send(EngineCommand::MoveFxSlot { bus, from, to });
     daw.sync_routing();
     Ok(daw.project.clone())
@@ -2072,6 +2185,7 @@ fn open_fx_editor(
         .ok_or("This effect has no native VST window")?;
 
     let win = editor.open_editor(&title, native_window(&window), 0)?;
+    daw.window_opened(StateOwner::Effect(bus, slot));
     daw.fx_editor_windows.insert((bus, slot), win);
     Ok(())
 }
@@ -2242,7 +2356,7 @@ fn import_midi(state: State<AppState>) -> Result<Option<MidiImportDto>, String> 
 }
 
 /// The MIDI input ports the system lists.
-#[tauri::command]
+#[tauri::command(async)]
 fn list_midi_inputs() -> Result<Vec<String>, String> {
     midi_in::list_inputs()
 }
@@ -2306,6 +2420,7 @@ fn open_plugin_editor(
         .ok_or("This channel's plugin has no editor")?;
 
     let win = editor.open_editor(&title, native_window(&window), channel_id)?;
+    daw.window_opened(StateOwner::Channel(channel_id));
     daw.editor_windows.insert(channel_id, win);
     Ok(())
 }
@@ -2420,7 +2535,7 @@ fn new_project(state: State<AppState>) -> Result<Project, String> {
         .send(EngineCommand::SetMasterVolume(daw.project.master_volume));
     daw.engine
         .send(EngineCommand::SetMetronome(daw.project.metronome));
-    daw.sync_all_channels_to_engine();
+    daw.sync_all_with(Vec::new());
     update_channel_ids(&state, &daw.project);
     daw.mark_clean();
     Ok(daw.project.clone())
@@ -2438,7 +2553,7 @@ fn load_starter_project(state: State<AppState>) -> Result<Project, String> {
         .send(EngineCommand::SetMasterVolume(daw.project.master_volume));
     daw.engine
         .send(EngineCommand::SetMetronome(daw.project.metronome));
-    daw.sync_all_channels_to_engine();
+    daw.sync_all_with(Vec::new());
     update_channel_ids(&state, &daw.project);
     daw.mark_clean();
     Ok(daw.project.clone())
@@ -2830,13 +2945,20 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
+/// An effect and where it is, for messages.
+fn fx_place(bus: usize, fx: &EffectSlot) -> String {
+    if bus == 0 { format!("{} on Master", fx.name) } else { format!("{} on Insert {bus}", fx.name) }
+}
+
 fn main() {
-    env_logger::init();
+    plugin_check::run_if_asked();
     if agents::run_if_asked() {
         return;
     }
+    diagnostics::start_log();
 
     let daw = DawState::new();
+    let health = Arc::clone(&daw.health);
     let telemetry = Arc::clone(&daw.engine.telemetry);
     let garbage = Arc::clone(&daw.engine.garbage);
     let record_problem = Arc::clone(&daw.engine.record_problem);
@@ -2844,7 +2966,8 @@ fn main() {
     let shutdown = Arc::new(AtomicBool::new(false));
 
     let app_state = AppState {
-        daw: Mutex::new(daw),
+        daw: DawLock(Mutex::new(daw)),
+        health: Arc::clone(&health),
         telemetry: Arc::clone(&telemetry),
         garbage,
         channel_ids: Mutex::new(initial_ids),
@@ -2869,8 +2992,12 @@ fn main() {
         .manage(app_state)
         .manage(agents::Agents::default())
         .manage(export::Exports::default())
-        .setup(|app| {
+        .setup(move |app| {
             let app_handle = app.handle().clone();
+            // Only now is it certain that no other Ghostnote runs. No VST has been loaded yet.
+            let started = health::start(&mut *app.state::<AppState>().daw.lock()?);
+            app.manage(started);
+            health::watch(app_handle.clone(), health);
             samples::start(app_handle.clone());
             agents::start(&app_handle);
 
@@ -2940,6 +3067,18 @@ fn main() {
             delete_pattern,
             open_link,
             history::history_apply,
+            health::startup_status,
+            health::set_safe_mode,
+            health::performance,
+            health::reset_performance,
+            health::diagnostics_state,
+            health::plugin_problems,
+            health::restart_plugin,
+            health::plugin_allow,
+            health::plugin_check_all,
+            health::log_problem,
+            health::open_logs,
+            health::save_report,
             agents::agents_state,
             agents::agents_set_access,
             agents::agents_reply,
@@ -3077,6 +3216,7 @@ fn main() {
                     daw.close_editor_windows();
                 }
                 agents::stop(app);
+                diagnostics::end();
             }
             // macOS hands a double-clicked file over as an event, not as an argument.
             #[cfg(target_os = "macos")]

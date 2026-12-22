@@ -16,7 +16,7 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 /// Plugins are made and dropped on the main thread.
-fn on_main<T: Send + 'static>(app: &AppHandle, run: impl FnOnce(&mut DawState) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(crate) fn on_main<T: Send + 'static>(app: &AppHandle, run: impl FnOnce(&mut DawState) -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let (tx, rx) = mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
@@ -115,6 +115,9 @@ impl DawState {
         if !engine::SongSchedule::build(&song).events.get(&channel_id).is_some_and(|e| !e.is_empty()) {
             return Err(format!("{} plays nothing on the playlist, so there is nothing to freeze", ch.name));
         }
+        if self.safe_mode && ch.plugin_id.starts_with("ext.") {
+            return Err("VST plugins are off in safe mode".into());
+        }
         let sample_rate = self.engine.sample_rate();
         let plugin = self.render_instance(ch, &song.tempo_map().tempos(), sample_rate)?;
         self.exporting = true;
@@ -186,7 +189,7 @@ mod tests {
             p.channels[0].plugin_path = Some(path.to_string_lossy().into_owned());
         }
         daw.project = p;
-        daw.sync_all_channels_to_engine();
+        daw.sync_all_with(Vec::new());
         let vst = daw.editors.contains_key(&id);
         if vst {
             // Something only the plugin's own window would change.

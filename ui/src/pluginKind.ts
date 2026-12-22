@@ -1,7 +1,7 @@
 import type { PluginDescriptor } from "./types";
 
 /**
- * Synths from the free-plugin registry, and Ghostnote's own guitar. A VST is only labelled "Instrument" or "Effect" once it
+ * Synths from the free-plugin registry, and Ghostnote's own. A VST is only labelled "Instrument" or "Effect" once it
  * has been loaded, so until then these names stand in. Keep in step with
  * `plugins/default-plugins.json` when a synth is added there.
  */
@@ -15,6 +15,7 @@ const KNOWN_SYNTHS = new Set([
   "grm guitar",
   "ripplerx",
   "ghostnote guitar",
+  "ghostnote orchestra",
 ]);
 
 /** True for plugins that make sound from notes: they can be a channel. Effects cannot. */

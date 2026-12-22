@@ -513,3 +513,29 @@ fn an_exported_version_carries_nothing_newer_and_no_other_branches() {
     assert!(!contains(b"private-idea"));
     assert_eq!(Document::open(&file).unwrap().0.status().unwrap().branches, ["main"]);
 }
+
+#[test]
+fn what_plugins_keep_to_themselves_is_saved_and_has_versions() {
+    use ghostnote_project::{SavedState, StateOwner};
+    let t = tempfile::tempdir().unwrap();
+    let (doc, mut project, path) = new_doc(t.path());
+    let state = |byte: u8| {
+        vec![SavedState { owner: StateOwner::Channel(1), plugin: "ext.vst3.dexed".into(), kind: "vst3".into(), params: vec![(4, 0.5)], data: vec![byte; 64] }]
+    };
+    doc.set_states(&state(1)).unwrap();
+    doc.save(&mut project).unwrap();
+    commit_all(&doc, "one");
+    let first = doc.log(1).unwrap()[0].id.clone();
+    doc.set_states(&state(2)).unwrap();
+    assert_eq!(Document::open(&path).unwrap().0.states(), state(1), "only saving touches the file");
+    doc.save(&mut project).unwrap();
+    commit_all(&doc, "two");
+    assert_eq!(Document::open(&path).unwrap().0.states(), state(2));
+
+    doc.open_version(&first).unwrap();
+    assert_eq!(doc.states(), state(1), "an older version has the settings of its time");
+
+    let copy = t.path().join("Copy.gnote");
+    Document::create_with(&copy, &mut project, &state(3), "copy").unwrap();
+    assert_eq!(Document::open(&copy).unwrap().0.states(), state(3));
+}

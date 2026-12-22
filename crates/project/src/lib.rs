@@ -12,7 +12,9 @@ pub mod folder;
 pub mod install;
 pub mod registry;
 pub mod resolve;
+pub mod states;
 
 pub use document::Document;
 pub use error::{ProjectError, Result};
+pub use states::{SavedState, StateOwner};
 pub use folder::{LoadReport, SaveReport, is_project_dir, load, save};

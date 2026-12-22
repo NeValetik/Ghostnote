@@ -75,6 +75,51 @@ pub enum PluginState {
     Vst2Params(Vec<f32>),
 }
 
+impl PluginState {
+    /// What kind of state it is, for keeping it in a file.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            PluginState::Vst3(_) => "vst3",
+            PluginState::Vst2Chunk(_) => "vst2",
+            PluginState::Vst2Params(_) => "vst2-params",
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            PluginState::Vst3(bytes) | PluginState::Vst2Chunk(bytes) => bytes.clone(),
+            PluginState::Vst2Params(values) => values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+        }
+    }
+
+    /// The opposite of [`kind`](Self::kind) and [`to_bytes`](Self::to_bytes).
+    pub fn from_bytes(kind: &str, bytes: &[u8]) -> Option<Self> {
+        match kind {
+            "vst3" => Some(PluginState::Vst3(bytes.to_vec())),
+            "vst2" => Some(PluginState::Vst2Chunk(bytes.to_vec())),
+            "vst2-params" => {
+                let values = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+                Some(PluginState::Vst2Params(values.map(|v| if v.is_finite() { v } else { 0.0 }).collect()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Puts a freshly loaded plugin back to this state. `then` are the parameters the app knew of
+    /// when it was taken and `now` the ones it has: those that were changed since are newer. Call
+    /// it before setting any parameter, because those would be played on top. False, and nothing
+    /// is changed, when the plugin doesn't take it.
+    pub fn restore(&self, then: &[(u32, f32)], now: &[(u32, f32)], handle: &EditorHandle, plugin: &mut dyn PluginInstance) -> bool {
+        if !handle.set_state(self) {
+            return false;
+        }
+        for &(id, value) in now.iter().filter(|p| !then.contains(p)) {
+            plugin.set_param(id, value);
+        }
+        true
+    }
+}
+
 impl EditorHandle {
     /// The plugin's current state, including edits made in its own window.
     pub fn get_state(&self) -> Option<PluginState> {
@@ -358,6 +403,20 @@ pub(crate) fn c_buf_to_string(buf: &[std::ffi::c_char]) -> String {
 pub(crate) fn utf16_to_string(buf: &[u16]) -> String {
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..len]).trim().to_string()
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    #[test]
+    fn states_survive_being_kept_as_bytes() {
+        for state in [PluginState::Vst3(vec![1, 2, 3]), PluginState::Vst2Chunk(vec![]), PluginState::Vst2Params(vec![0.0, 0.25, 1.0])] {
+            let back = PluginState::from_bytes(state.kind(), &state.to_bytes()).unwrap();
+            assert_eq!((back.kind(), back.to_bytes()), (state.kind(), state.to_bytes()));
+        }
+        assert!(PluginState::from_bytes("clap", &[1]).is_none());
+    }
 }
 
 #[cfg(test)]

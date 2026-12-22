@@ -4,6 +4,7 @@ pub mod audio;
 mod bus;
 pub mod delay;
 pub mod freeze;
+pub mod guard;
 pub mod key;
 pub mod loudness;
 pub mod midi;
@@ -21,6 +22,7 @@ pub use audio::{
     SCOPE_LEN, SPECTRUM_BINS, output_device_names,
 };
 pub use freeze::{finish_frozen, freeze_project, frozen_sampler_params, same_performance};
+pub use guard::{Fault, Guarded, PluginHealth};
 pub use key::{Key, song_key};
 pub use loudness::{LUFS_FLOOR, Loudness, LoudnessMeter, measure as measure_loudness};
 pub use record::{InputConfig, InputDevice, InputSource, Monitor, Pass, Take, input_devices};

@@ -18,6 +18,8 @@ pub const MIXER: &str = "mixer.json";
 pub const CHANNELS_DIR: &str = "channels";
 pub const PATTERNS_DIR: &str = "patterns";
 pub const SAMPLES_DIR: &str = "samples";
+/// What plugins keep to themselves; see [`crate::states`].
+pub const STATE_DIR: &str = "state";
 /// Local cache, never committed.
 pub const CACHE_DIR: &str = ".ghostnote";
 

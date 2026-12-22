@@ -1430,6 +1430,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "vst-host",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2360,6 +2361,7 @@ dependencies = [
 name = "ghostnote-project"
 version = "1.2.0"
 dependencies = [
+ "base64 0.22.1",
  "engine",
  "rusqlite",
  "serde",
