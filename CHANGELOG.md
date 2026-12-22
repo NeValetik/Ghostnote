@@ -4,12 +4,17 @@
 
 ### Added
 
+- Recording. Press Record or Shift+R and sing: the take lands on the playlist in time with the song, with a count-in and a live waveform. Choose the microphone and its input, hear yourself directly or through the effects, repeat a few bars and pick the best pass, and record again from the same spot with one click. Recording over an older take keeps it, muted, on a track below. A timing test corrects slow audio hardware. See `docs/RECORDING.md`.
+- Vocal effects: Ghostnote Tune (pitch correction, from natural to robotic), Ghostnote Harmony (up to three voices in the song's key), Vocal Strip, De-Esser, Noise Gate and Vocal Doubler. Five ready-made chains put them on a mixer track in one click, in the key of the song.
+- Effects show named choices as lists, and the vocal ones show what they are doing: the note being sung and the note it is moved to, or how much they turn down.
 - Ghostnote Guitar, a VST3 instrument for electric, hollow-body, steel, nylon, 12-string and bass guitars. Every string is modelled, nothing is sampled; it has its own amp, cabinets, effects, 21 presets, tunings down to Drop A and a playable fretboard. Build it with `npm run build-guitar` (see `docs/GUITAR.md`).
 - The command-line tool and the MCP server render VST2 and VST3 plugins instead of leaving them out.
 - The MCP server has `ghostnote_plugin`, which lists a plugin's presets and parameters. `ghostnote_compose` sets VSTs up from a `preset` and from values written the plugin's way (`"Amp": "Crunch"`), and takes `buses`, `automation` and `humanize`. It places recordings of any length, such as a vocal, on the arrangement as audio clips, and songs can have up to 128 patterns.
 
 ### Fixed
 
+- Effects and VSTs that answer late no longer put their track behind the others, in playback and in exports.
+- A note right at the border of two sound blocks could play a sample early, or twice when a pattern repeated.
 - The playlist is as long as the song, and has as many tracks as it needs. It stopped at 32 bars and 8 tracks: the playhead jumped back to the start while the song played on, and clips further along couldn't be edited. While the song plays, the view now follows the playhead.
 - Plugins that print messages while loading (Dexed, for one) no longer end up in the middle of `--json` output or the MCP protocol.
 

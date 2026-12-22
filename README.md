@@ -64,6 +64,9 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
 - **Playlist.** Arrange patterns on tracks, loop, slice, mute and seek along a ruler.
 - **Mixer.** Master plus 14 inserts, 8 effect slots per insert with drag-and-drop ordering and
   bypass, live level meters.
+- **Recording.** One click records a microphone or an instrument onto the playlist: count-in, live
+  waveform, hearing yourself with or without effects, repeated takes to choose from, and takes that
+  land on the beat. See [`docs/RECORDING.md`](docs/RECORDING.md).
 - **Automation clips.** Right-click any fader, pan or knob (mixer, effects, plugins) and choose
   **Create automation clip**. Draw points on the playlist; each point can be linear, a step or a
   smooth curve.
@@ -83,6 +86,8 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
   and bass with brightness, pick position and drive) and a sampler.
 - **Built-in effects.** A 7-band parametric equalizer with a live spectrum, a limiter and a
   master tone control.
+- **Vocal effects.** Pitch correction (**Ghostnote Tune**), harmonies in the song's key, a vocal strip, a
+  de-esser, a noise gate and a doubler, also as ready-made chains.
 - **VST2 / VST3 hosting.** Load third-party instruments and effects. Plugins are scanned from
   `plugins/vst3`, `plugins/vst2`, folders you add yourself and your system folders, and open-source ones such as Dexed and
   Surge XT can be fetched with one command. See [Plugin compatibility](#plugin-compatibility).
@@ -230,7 +235,8 @@ hashes, into `plugins/vst3` and `plugins/vst2`. They are gitignored and never co
 
 | Key | Action |
 | --- | --- |
-| `Space` | Play / pause |
+| `Space` | Play / pause, stop recording |
+| `Shift` + `R` | Record, and stop recording |
 | `L` | Switch between pattern and song mode |
 | `F5` / `F6` / `F7` | Studio / Channel rack / Piano roll |
 | `F9` | Show or hide the mixer |
