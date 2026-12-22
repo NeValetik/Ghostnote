@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getSetting, useSetting } from "../settings/settings";
+import { PlayheadTrail } from "../playlist/playheadTrail";
 import {
   Play,
   Pause,
@@ -59,6 +60,9 @@ const PRESS_RELEASE = 260;
 const MIN_PITCH = 24; // C1
 const MAX_PITCH = 96; // C7
 const KEY_WIDTH = 54;
+/** The light behind the playhead at its longest, in pixels, and its streaks: how far down, how long. */
+const TRAIL_W = 220;
+const TRAIL_STREAKS = [[0.08, 0.8], [0.21, 0.5], [0.37, 1], [0.52, 0.62], [0.68, 0.9], [0.83, 0.45], [0.93, 0.75]];
 const HSCROLL_H = 22;
 const SCROLL_BTN = 20;
 const VSCROLL_W = 20;
@@ -235,6 +239,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   /** What a note tool would make of the notes, while its panel is open. */
   const previewRef = useRef<PianoNote[] | null>(null);
   const lastLenRef = useRef<number>(1);
+  const trailRef = useRef(new PlayheadTrail(TRAIL_W));
   const dragRef = useRef<DragMode | null>(null);
   const numStepsRef = useRef(pattern.num_steps);
   numStepsRef.current = pattern.num_steps;
@@ -615,9 +620,20 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
 
         // Playhead
         const t = telemetryRef.current;
-        const phX = stepToX(t.playhead_step % loopSteps, stepW);
+        const phStep = t.playhead_step % loopSteps;
+        const phX = stepToX(phStep, stepW);
+        const trail = trailRef.current.next(phStep * stepW, t.is_playing);
+        if (trail > 1) {
+          const light = ctx.createLinearGradient(phX, 0, phX - trail, 0);
+          light.addColorStop(0, accentHi(0.17));
+          light.addColorStop(0.3, accentHi(0.06));
+          light.addColorStop(1, accentHi(0));
+          ctx.fillStyle = light;
+          ctx.fillRect(phX - trail, GRID_TOP, trail, gridH);
+          for (const [y, reach] of TRAIL_STREAKS) ctx.fillRect(phX - trail * reach, GRID_TOP + gridH * y, trail * reach, 1);
+        }
         ctx.fillStyle = t.is_playing ? accentHi(0.9) : accentHi(0.3);
-        ctx.fillRect(phX, GRID_TOP, 1, gridH);
+        ctx.fillRect(phX - 1, GRID_TOP, t.is_playing ? 3 : 2, gridH);
         ctx.restore();
 
         // 2. Keyboard (clipped)

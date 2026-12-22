@@ -73,6 +73,43 @@
   pointer-events: none;
 }
 
+/* The light a playhead leaves behind. The script sets its length. */
+.playhead-trail {
+  --streak: linear-gradient(to left, rgba(255, 255, 255, 0.28), rgba(var(--accent-rgb), 0.2) 30%, transparent);
+  position: absolute;
+  top: 0;
+  right: 100%;
+  bottom: 0;
+  transform: scaleX(0);
+  transform-origin: right;
+  background:
+    var(--streak) right 8% / 80% 1px,
+    var(--streak) right 21% / 50% 1px,
+    var(--streak) right 37% / 100% 1px,
+    var(--streak) right 52% / 62% 1px,
+    var(--streak) right 68% / 90% 1px,
+    var(--streak) right 83% / 45% 1px,
+    var(--streak) right 93% / 75% 1px,
+    linear-gradient(to left, rgba(var(--accent-rgb), 0.2), rgba(var(--accent-rgb), 0.07) 30%, transparent);
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+.pl-playhead-overlay .pl-playhead-line {
+  width: 2px;
+  margin-left: -1px;
+}
+
+.pl-playhead-overlay .pl-playhead-line.playing {
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow:
+    0 0 5px rgba(var(--accent-rgb), 0.6),
+    0 0 12px rgba(var(--accent-rgb), 0.25);
+}
+
 .song-overview-box {
   position: absolute;
   top: 0;

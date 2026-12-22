@@ -6,6 +6,7 @@
 
 - Exports run in the background: keep working, playing and editing while the song or its stems render. The status bar shows how far it is, a notice says when the file is ready and opens its folder, and a short sound tells you too (Settings > Export). The file gets the song as it was when the export started. If you quit meanwhile, Ghostnote asks first.
 - The whole song in small above the playlist, in place of the scrollbar below it: its notes in grey, the selected pattern brighter, the playhead, and a box around the part in view. Drag the box to scroll, drag its sides to zoom, or click anywhere to go there. The arrows beside it, and Shift+wheel, go on past the end of the song, so you can place something far from the rest.
+- The playhead leaves a trail of light while it plays, in the playlist and the piano roll. Turn it off in Settings > Playlist.
 - Drag along the bar numbers of the playlist to move the playhead exactly to the mouse. Hold Shift to snap to bars.
 
 ### Fixed

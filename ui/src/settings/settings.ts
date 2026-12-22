@@ -155,6 +155,13 @@ export const SETTINGS = {
     keywords: "scroll autoscroll playback прокрутка курсор воспроизведение",
     default: true,
   }),
+  "playlist.trail": toggle({
+    section: "Playlist",
+    label: "Light trail behind the playhead",
+    description: "The playhead leaves a streak of light while it plays, in the playlist and the piano roll.",
+    keywords: "tail glow streak speed line cursor stream motion след хвост курсор свечение линия воспроизведения стрим",
+    default: true,
+  }),
   "roll.preview": toggle({
     section: "Piano roll",
     label: "Play notes while editing",

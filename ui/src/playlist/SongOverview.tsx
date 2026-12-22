@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { SAMPLER_ID, patternLoopSteps, type Channel, type ChannelPattern, type Pattern, type Telemetry } from "../types";
+import { PlayheadTrail } from "./playheadTrail";
 import "./overview.css";
 
 interface OverviewClip {
@@ -43,6 +44,8 @@ interface Mark {
 }
 
 type Grab = { kind: "move"; offset: number } | { kind: "left"; right: number } | { kind: "right"; left: number };
+
+const TRAIL_W = 70;
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
@@ -145,6 +148,7 @@ export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, ch
   // The box and the playhead move without drawing the notes again.
   useEffect(() => {
     let raf = 0;
+    const trail = new PlayheadTrail(TRAIL_W);
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const width = host.current?.clientWidth ?? 0;
@@ -158,6 +162,7 @@ export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, ch
       const x = (t.playhead_step / 16) * px;
       head.current.style.transform = `translateX(${x}px)`;
       head.current.hidden = !t.song_mode;
+      (head.current.firstElementChild as HTMLElement).style.transform = `scaleX(${trail.next(x, t.is_playing && t.song_mode) / TRAIL_W})`;
     };
     tick();
     return () => cancelAnimationFrame(raf);
@@ -295,7 +300,9 @@ export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, ch
         onKeyDown={onKeyDown}
       >
         <canvas ref={canvas} aria-hidden="true" />
-        <div ref={head} className="song-overview-head" />
+        <div ref={head} className="song-overview-head">
+          <span className="playhead-trail" style={{ width: TRAIL_W }} />
+        </div>
         <div ref={box} className="song-overview-box">
           <span data-side="left" />
           <span data-side="right" />

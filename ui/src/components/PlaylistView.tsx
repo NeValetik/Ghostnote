@@ -36,6 +36,7 @@ import { Splitter } from "../dock/Splitter";
 import { getSetting } from "../settings/settings";
 import { SongMarkers } from "../playlist/SongMarkers";
 import { SongOverview } from "../playlist/SongOverview";
+import { PlayheadTrail } from "../playlist/playheadTrail";
 import { TempoLane } from "../tempo/TempoLane";
 import { songGrid, songTime, type SongGrid } from "../tempo/songTime";
 import { openDialog } from "../dialogs/dialogStore";
@@ -153,6 +154,8 @@ const TOOLS: { id: Tool; label: string; hint: string; icon: React.ReactNode }[] 
 
 const HEADER_W = 92;
 const ROW_H = 50;
+/** The light behind the playhead at its longest, in pixels. */
+const TRAIL_W = 220;
 const ZOOM_MIN = 16;
 const ZOOM_MAX = 128;
 
@@ -301,6 +304,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     let raf = 0;
     let wasVisible = false;
     let lastScroll = -1;
+    const trail = new PlayheadTrail(TRAIL_W);
     const tick = () => {
       const t = telemetryRef.current;
       const ph = playheadRef.current;
@@ -310,6 +314,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       if (ph) {
         const x = (t.playhead_step / 16) * barPx;
         ph.style.transform = `translateX(${x}px)`;
+        (ph.firstElementChild as HTMLElement).style.transform = `scaleX(${trail.next(x, t.is_playing && t.song_mode) / TRAIL_W})`;
         const view = scrollRef.current;
         if (view) {
           const visible = x >= view.scrollLeft && x < view.scrollLeft + view.clientWidth - HEADER_W;
@@ -1322,7 +1327,9 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
               })}
 
               <div className="pl-playhead-overlay" style={{ left: HEADER_W, width: gridW }}>
-                <div className="pl-playhead-line" ref={playheadRef} />
+                <div className="pl-playhead-line" ref={playheadRef}>
+                  <span className="playhead-trail" style={{ width: TRAIL_W }} />
+                </div>
               </div>
             </div>
           </div>
