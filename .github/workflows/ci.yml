@@ -32,6 +32,7 @@ jobs:
       - run: npm ci
         working-directory: ui
       - run: npm run check-search
+        working-directory: ui
       - run: npm run build   # tsc -b, then vite build
         working-directory: ui
 
