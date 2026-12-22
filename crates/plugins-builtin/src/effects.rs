@@ -7,13 +7,13 @@ use std::f32::consts::{PI, TAU};
 use dspf_api::{DspfCategory, DspfEvent, DspfHostInfo, DspfPlugin, ParamSpec, PluginMetadata};
 
 #[inline]
-fn db_to_gain(db: f32) -> f32 {
+pub(crate) fn db_to_gain(db: f32) -> f32 {
     10.0_f32.powf(db / 20.0)
 }
 
 /// Standard RBJ stereo biquad filter.
 #[derive(Clone, Copy, Default)]
-struct Biquad {
+pub(crate) struct Biquad {
     b0: f32,
     b1: f32,
     b2: f32,
@@ -26,21 +26,21 @@ struct Biquad {
 }
 
 impl Biquad {
-    fn identity() -> Self {
+    pub(crate) fn identity() -> Self {
         Self {
             b0: 1.0,
             ..Default::default()
         }
     }
 
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.z1_l = 0.0;
         self.z2_l = 0.0;
         self.z1_r = 0.0;
         self.z2_r = 0.0;
     }
 
-    fn set_low_shelf(&mut self, sr: f32, freq: f32, gain_db: f32) {
+    pub(crate) fn set_low_shelf(&mut self, sr: f32, freq: f32, gain_db: f32) {
         let a = 10.0_f32.powf(gain_db / 40.0);
         let w0 = TAU * (freq / sr.max(1.0)).clamp(0.0005, 0.45);
         let cos_w = w0.cos();
@@ -57,7 +57,7 @@ impl Biquad {
         self.normalize(b0, b1, b2, a0, a1, a2);
     }
 
-    fn set_high_shelf(&mut self, sr: f32, freq: f32, gain_db: f32) {
+    pub(crate) fn set_high_shelf(&mut self, sr: f32, freq: f32, gain_db: f32) {
         let a = 10.0_f32.powf(gain_db / 40.0);
         let w0 = TAU * (freq / sr.max(1.0)).clamp(0.0005, 0.45);
         let cos_w = w0.cos();
@@ -74,7 +74,7 @@ impl Biquad {
         self.normalize(b0, b1, b2, a0, a1, a2);
     }
 
-    fn set_peaking(&mut self, sr: f32, freq: f32, q: f32, gain_db: f32) {
+    pub(crate) fn set_peaking(&mut self, sr: f32, freq: f32, q: f32, gain_db: f32) {
         let a = 10.0_f32.powf(gain_db / 40.0);
         let w0 = TAU * (freq / sr.max(1.0)).clamp(0.0005, 0.45);
         let cos_w = w0.cos();
@@ -90,7 +90,7 @@ impl Biquad {
         self.normalize(b0, b1, b2, a0, a1, a2);
     }
 
-    fn set_highpass(&mut self, sr: f32, freq: f32, q: f32) {
+    pub(crate) fn set_highpass(&mut self, sr: f32, freq: f32, q: f32) {
         let w0 = TAU * (freq / sr.max(1.0)).clamp(0.0004, 0.45);
         let cos_w = w0.cos();
         let sin_w = w0.sin();
@@ -104,7 +104,7 @@ impl Biquad {
         self.normalize(b0, b1, b2, a0, a1, a2);
     }
 
-    fn set_lowpass(&mut self, sr: f32, freq: f32, q: f32) {
+    pub(crate) fn set_lowpass(&mut self, sr: f32, freq: f32, q: f32) {
         let w0 = TAU * (freq / sr.max(1.0)).clamp(0.0004, 0.45);
         let cos_w = w0.cos();
         let sin_w = w0.sin();
@@ -129,7 +129,7 @@ impl Biquad {
     }
 
     #[inline]
-    fn process_stereo(&mut self, l: f32, r: f32) -> (f32, f32) {
+    pub(crate) fn process_stereo(&mut self, l: f32, r: f32) -> (f32, f32) {
         let ol = self.b0 * l + self.z1_l;
         self.z1_l = self.b1 * l - self.a1 * ol + self.z2_l;
         self.z2_l = self.b2 * l - self.a2 * ol;

@@ -6,6 +6,7 @@ pub mod equalizer;
 pub mod pluck;
 pub mod sampler;
 pub mod sub_synth;
+pub mod vocal;
 pub mod wave_synth;
 
 pub use drums::{ClapSynth, HiHatSynth, KickSynth, SnareSynth};
@@ -17,6 +18,10 @@ pub use equalizer::{DEPECHE_EQ_ID, DepecheEqualizer};
 pub use pluck::{PLUCK_ID, PluckSynth};
 pub use sampler::{SAMPLER_ID, SampleData, SamplerInstance, decode_file, sampler_params};
 pub use sub_synth::SubSynth;
+pub use vocal::{
+    DEESSER_ID, DOUBLER_ID, DeEsserFx, DoublerFx, GATE_ID, GateFx, HARMONY_ID, HarmonyFx, STRIP_ID, TUNE_ID, TuneFx,
+    VOCAL_CHAINS, VocalChain, VocalStripFx,
+};
 pub use wave_synth::{SAW, SINE, SQUARE, TRIANGLE, WaveSynth};
 
 use dspf_host::PluginRegistry;
@@ -45,6 +50,14 @@ pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register_builtin::<ChorusFx>();
     registry.register_builtin::<LimiterFx>();
     registry.register_builtin::<MasterToneFx>();
+
+    // Voice
+    registry.register_builtin::<TuneFx>();
+    registry.register_builtin::<HarmonyFx>();
+    registry.register_builtin::<DoublerFx>();
+    registry.register_builtin::<VocalStripFx>();
+    registry.register_builtin::<DeEsserFx>();
+    registry.register_builtin::<GateFx>();
 }
 
 #[cfg(test)]
@@ -107,7 +120,7 @@ mod tests {
             let mut inst = registry
                 .instantiate(&entry.metadata.id, sr)
                 .expect("instantiate builtin effect");
-            let mut left: Vec<f32> = (0..1024)
+            let mut left: Vec<f32> = (0..8192)
                 .map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / sr).sin() * 0.5)
                 .collect();
             let mut right = left.clone();
@@ -126,7 +139,7 @@ mod tests {
                 entry.metadata.id
             );
         }
-        assert_eq!(count, 10, "expected 10 built-in mixing/mastering effects");
+        assert_eq!(count, 16, "expected 16 built-in effects");
     }
 
     #[test]
