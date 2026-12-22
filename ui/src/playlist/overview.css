@@ -73,6 +73,27 @@
   pointer-events: none;
 }
 
+/* The part of the song that repeats. */
+.song-loop {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  border: solid #f0b45a;
+  border-width: 0 1px;
+  background: rgba(240, 180, 90, 0.2);
+  pointer-events: none;
+}
+
+.pl-ruler .song-loop {
+  border-width: 2px 1px 0;
+  background: rgba(240, 180, 90, 0.26);
+}
+
+.pl-playhead-overlay .song-loop {
+  background: rgba(240, 180, 90, 0.07);
+}
+
 /* The light a playhead leaves behind. The script sets its length. */
 .playhead-trail {
   --streak: linear-gradient(to left, rgba(255, 255, 255, 0.28), rgba(var(--accent-rgb), 0.2) 30%, transparent);

@@ -4,6 +4,12 @@ import { SAMPLER_ID, patternLoopSteps, type Channel, type ChannelPattern, type P
 import { PlayheadTrail } from "./playheadTrail";
 import "./overview.css";
 
+/** A part of the song, in bars. */
+export interface SongRange {
+  from: number;
+  to: number;
+}
+
 interface OverviewClip {
   bar: number;
   lengthBars: number;
@@ -31,6 +37,10 @@ interface Props {
   onGo: (leftBar: number, grow: boolean) => void;
   /** Something is held down or let go here. Meanwhile the grid must not shrink. */
   onHold: (held: boolean) => void;
+  /** The part of the song that repeats, in bars. */
+  loop: SongRange | null;
+  /** The right button marks a part to repeat: pressed at a bar, dragged to others, let go. */
+  onMark: (phase: "start" | "move" | "end", bar: number, exact: boolean) => void;
   /** Zooms so that `leftBar` is the first bar in view. */
   onZoom: (barPx: number, leftBar: number) => void;
 }
@@ -43,7 +53,7 @@ interface Mark {
   strength: number;
 }
 
-type Grab = { kind: "move"; offset: number } | { kind: "left"; right: number } | { kind: "right"; left: number };
+type Grab = { kind: "mark" } | { kind: "move"; offset: number } | { kind: "left"; right: number } | { kind: "right"; left: number };
 
 const TRAIL_W = 70;
 
@@ -72,7 +82,7 @@ function marksOf(tracks: ChannelPattern[], samplers: Set<number>, low: number, h
  * The whole song in small, above the playlist. The box is the part in view: drag it to scroll, drag
  * its sides to zoom, or click anywhere to go there. The arrows go on past the end of the song.
  */
-export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, channels, activePattern, totalBars, barPx, minBarPx, maxBarPx, scrollRef, headerWidth, telemetryRef, onGo, onHold, onZoom }) => {
+export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, channels, activePattern, totalBars, barPx, minBarPx, maxBarPx, scrollRef, headerWidth, telemetryRef, loop, onMark, onGo, onHold, onZoom }) => {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -243,10 +253,15 @@ export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, ch
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
+    if (grab.current || (e.button !== 0 && e.button !== 2)) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     latest.current.onHold(true);
     const at = barAt(e);
+    if (e.button === 2) {
+      grab.current = { kind: "mark" };
+      onMark("start", at, e.altKey);
+      return;
+    }
     const { left, bars } = view();
     const side = (e.target as HTMLElement).dataset.side;
     if (side === "left") grab.current = { kind: "left", right: left + bars };
@@ -262,13 +277,15 @@ export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, ch
     const g = grab.current;
     if (!g) return;
     const at = barAt(e);
-    if (g.kind === "move") go(at - g.offset);
+    if (g.kind === "mark") onMark("move", at, e.altKey);
+    else if (g.kind === "move") go(at - g.offset);
     else if (g.kind === "right") fit(at - g.left, () => g.left);
     else fit(g.right - at, (shown) => g.right - shown);
   };
 
-  const release = () => {
+  const release = (e: React.PointerEvent) => {
     if (!grab.current) return;
+    if (grab.current.kind === "mark") onMark("end", barAt(e), e.altKey);
     grab.current = null;
     latest.current.onHold(false);
   };
@@ -292,14 +309,16 @@ export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, ch
         tabIndex={0}
         role="group"
         aria-label="Song overview: arrow keys scroll the playlist"
-        title="The whole song · click or drag to go there · drag the sides of the box to zoom"
+        title="The whole song · click or drag to go there · drag the sides of the box to zoom · drag with the right button to repeat a part"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={release}
         onPointerCancel={release}
         onKeyDown={onKeyDown}
+        onContextMenu={(e) => e.preventDefault()}
       >
         <canvas ref={canvas} aria-hidden="true" />
+        {loop && <div className="song-loop" style={{ left: `${(loop.from / totalBars) * 100}%`, width: `${((Math.min(loop.to, totalBars) - loop.from) / totalBars) * 100}%` }} />}
         <div ref={head} className="song-overview-head">
           <span className="playhead-trail" style={{ width: TRAIL_W }} />
         </div>

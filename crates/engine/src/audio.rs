@@ -331,6 +331,8 @@ pub enum EngineCommand {
     UpdateSong(Arc<SongSchedule>),
     /// Move the playhead, in steps (a song position in song mode).
     SetPosition(f64),
+    /// Plays only this part of the song, over and over: from one step to another.
+    SetSongLoop(Option<(f64, f64)>),
     /// Plays the count-in and then the song from `RecordStart::from`, until `StopRecording`.
     StartRecording(RecordStart),
     /// Stops playing and goes back to where the recording started.
@@ -466,8 +468,10 @@ struct AudioState {
     min_loop: usize,
     song_mode: bool,
     song: Arc<SongSchedule>,
-    /// Playback is about to (re)start at the playhead: pick up notes that began before it.
-    resume_notes: bool,
+    /// The part of the song to repeat, in steps.
+    song_loop: Option<(f64, f64)>,
+    /// Playback is about to (re)start at the playhead: pick up notes that began before this step.
+    resume_notes: Option<f64>,
     channels: Vec<AudioChannel>,
     commands: Consumer<EngineCommand>,
     garbage: Producer<Box<dyn PluginInstance>>,
@@ -533,6 +537,10 @@ impl AudioState {
                 EngineCommand::SetSongMode(_) | EngineCommand::SetPosition(_) | EngineCommand::SetBpm(_)
                     if self.record.is_some() => {}
                 EngineCommand::SetMinLoop(steps) => self.min_loop = steps,
+                EngineCommand::SetSongLoop(range) => {
+                    // Shorter than a step it would only buzz.
+                    self.song_loop = range.map(|(from, to)| (from.max(0.0), to)).filter(|(from, to)| to - from >= 1.0);
+                }
                 EngineCommand::SetSongMode(on) => {
                     if on != self.song_mode {
                         self.song_mode = on;
@@ -558,12 +566,12 @@ impl AudioState {
                         .playhead_step_bits
                         .store((self.playhead_step as f32).to_bits(), Ordering::Relaxed);
                     self.release_all();
-                    self.resume_notes = true;
+                    self.resume_notes = Some(f64::INFINITY);
                     reseek = true;
                 }
                 EngineCommand::SetPlaying(playing) => {
                     if playing && !self.is_playing {
-                        self.resume_notes = true;
+                        self.resume_notes = Some(f64::INFINITY);
                     }
                     if !playing && self.is_playing {
                         for ch in &mut self.channels {
@@ -579,12 +587,13 @@ impl AudioState {
                 EngineCommand::Stop => {
                     self.end_recording();
                     self.is_playing = false;
-                    self.playhead_step = 0.0;
+                    self.playhead_step = self.repeated().filter(|_| self.song_mode).map_or(0.0, |(from, _)| from);
+                    self.resume_notes = Some(f64::INFINITY);
                     reseek = true;
                     self.telemetry.is_playing.store(false, Ordering::Relaxed);
                     self.telemetry
                         .playhead_step_bits
-                        .store(0.0_f32.to_bits(), Ordering::Relaxed);
+                        .store((self.playhead_step as f32).to_bits(), Ordering::Relaxed);
                     for ch in &mut self.channels {
                         ch.pending_preview.push(DspfEvent::all_notes_off(0));
                     }
@@ -850,7 +859,7 @@ impl AudioState {
         }
         if let Some(from) = start.from {
             self.playhead_step = from.max(0.0);
-            self.resume_notes = true;
+            self.resume_notes = Some(f64::INFINITY);
             self.release_all();
         }
         let rate = self.sample_rate as f64;
@@ -964,7 +973,7 @@ impl AudioState {
         if let Some(step) = back_to {
             self.playhead_step = step;
             self.release_all();
-            self.resume_notes = true;
+            self.resume_notes = Some(f64::INFINITY);
             self.seek_song();
         }
         n
@@ -983,14 +992,17 @@ impl AudioState {
 
     /// Starts the notes that are already under way at the playhead, such as an audio clip the
     /// user clicked into the middle of. Their note-ons are behind the song cursor.
-    fn resume_held_notes(&mut self) {
+    /// Only those that began before the step `before` count.
+    fn resume_held_notes(&mut self, before: f64) {
         let at = self.playhead_step;
         let map = &self.song.tempo;
         for ch in &mut self.channels {
             let Some(list) = self.song.events.get(&ch.channel_id) else { continue };
             let mut held: [Option<crate::render::NoteEvent>; 128] = [None; 128];
             for ev in list.iter().take_while(|e| e.step < at || (e.step == at && !e.on)) {
-                held[(ev.note & 127) as usize] = ev.on.then_some(*ev);
+                if !ev.on || ev.step < before {
+                    held[(ev.note & 127) as usize] = ev.on.then_some(*ev);
+                }
             }
             for (note, started) in held.iter().enumerate() {
                 let Some(ev) = *started else { continue };
@@ -1057,10 +1069,24 @@ impl AudioState {
         }
     }
 
-    /// Queues this block's notes from the arrangement, looping at the end of the song.
+    /// The part of the song that repeats, as far as there is a song.
+    fn repeated(&self) -> Option<(f64, f64)> {
+        let (from, to) = self.song_loop?;
+        let to = to.min(self.song.length_steps);
+        (to - from >= 1.0).then_some((from, to))
+    }
+
+    /// Queues this block's notes from the arrangement, going back at the end of the song or of the
+    /// part that repeats.
     fn schedule_song(&mut self, frames: usize) {
         // Singing past the end of the song is fine.
-        let song_len = if self.record.is_some() { f64::INFINITY } else { self.song.length_steps };
+        let (back_to, song_len) = match self.repeated() {
+            _ if self.record.is_some() => (0.0, f64::INFINITY),
+            // Started after the part, the song runs to its end first.
+            Some((from, to)) if self.playhead_step < to => (from, to),
+            Some((from, _)) => (from, self.song.length_steps),
+            None => (0.0, self.song.length_steps),
+        };
         if song_len <= 0.0 || frames == 0 {
             return;
         }
@@ -1070,9 +1096,9 @@ impl AudioState {
         let start_secs = map.secs(block_start);
         let block_end = map.step(start_secs + frames as f64 / rate);
         let wraps = block_end >= song_len;
-        // The first pass goes to the end of the song, the second one on from its start.
+        // The first pass goes to the end, the second one on from where it goes back to.
         let to_wrap = if wraps { map.secs(song_len) - start_secs } else { 0.0 };
-        let past_wrap = if wraps { map.step(frames as f64 / rate - to_wrap).min(song_len) } else { 0.0 };
+        let past_wrap = if wraps { map.step(map.secs(back_to) + frames as f64 / rate - to_wrap).min(song_len) } else { 0.0 };
         let first_end = block_end.min(song_len);
         let wrap_frame = ((to_wrap * rate) as usize).min(frames - 1);
         let last = frames - 1;
@@ -1107,8 +1133,8 @@ impl AudioState {
                 queue(list, &mut ch.song_cursor, block_start, first_end, 0, &mut ch.events);
                 if wraps {
                     ch.events.push(DspfEvent::all_notes_off(wrap_frame as u32));
-                    ch.song_cursor = 0;
-                    queue(list, &mut ch.song_cursor, 0.0, past_wrap, wrap_frame, &mut ch.events);
+                    ch.song_cursor = SongSchedule::first_at(list, back_to);
+                    queue(list, &mut ch.song_cursor, back_to, past_wrap, wrap_frame, &mut ch.events);
                 }
             } else if wraps {
                 ch.events.push(DspfEvent::all_notes_off(wrap_frame as u32));
@@ -1126,6 +1152,10 @@ impl AudioState {
             }
         }
 
+        if wraps && back_to > 0.0 {
+            // Recordings that are under way there are heard from their middle.
+            self.resume_notes = Some(back_to);
+        }
         self.playhead_step = if wraps { past_wrap } else { block_end };
         self.telemetry
             .playhead_step_bits
@@ -1155,8 +1185,8 @@ impl AudioState {
         if self.is_playing && self.counting_in() {
             // Only clicks.
         } else if self.is_playing && self.song_mode {
-            if std::mem::take(&mut self.resume_notes) {
-                self.resume_held_notes();
+            if let Some(before) = self.resume_notes.take() {
+                self.resume_held_notes(before);
             }
             self.apply_automation();
             self.schedule_song(frames);
@@ -1662,7 +1692,8 @@ impl AudioEngine {
             min_loop: 0,
             song_mode: false,
             song: Arc::new(SongSchedule::default()),
-            resume_notes: false,
+            song_loop: None,
+            resume_notes: None,
             channels: Vec::new(),
             commands: consumer,
             garbage: garbage_tx,
@@ -2139,7 +2170,8 @@ mod resume_tests {
             min_loop: 0,
             song_mode: true,
             song: Arc::new(song),
-            resume_notes: false,
+            song_loop: None,
+            resume_notes: None,
             channels: vec![AudioChannel {
                 channel_id: 1,
                 plugin: Box::new(Probe(Arc::clone(&log))),
@@ -2229,6 +2261,51 @@ mod resume_tests {
         run(&mut st, &mut tx, vec![]);
         run(&mut st, &mut tx, vec![]);
         assert_eq!(log.lock().unwrap().resumed.len(), 1);
+    }
+
+    /// 120 BPM: 6000 samples a step.
+    fn play_steps(st: &mut AudioState, tx: &mut Producer<EngineCommand>, steps: f64) {
+        for _ in 0..(steps * 6000.0 / 256.0).round() as usize {
+            run(st, tx, vec![]);
+        }
+    }
+
+    #[test]
+    fn a_part_of_the_song_repeats() {
+        let (mut st, mut tx, log) = engine();
+        run(&mut st, &mut tx, vec![EngineCommand::SetSongLoop(Some((32.0, 48.0))), EngineCommand::SetPosition(32.0), EngineCommand::SetPlaying(true)]);
+        play_steps(&mut st, &mut tx, 15.0);
+        assert!((st.playhead_step - 47.0).abs() < 0.1, "{}", st.playhead_step);
+        play_steps(&mut st, &mut tx, 2.0);
+        assert!((st.playhead_step - 33.0).abs() < 0.1, "{}", st.playhead_step);
+        play_steps(&mut st, &mut tx, 32.0);
+        assert!((st.playhead_step - 33.0).abs() < 0.1, "{}", st.playhead_step);
+        // The note from step 16 is under way at 32: heard from there each time round.
+        let resumed = log.lock().unwrap().resumed.clone();
+        assert_eq!(resumed.len(), 4);
+        assert!(resumed.iter().all(|(_, secs)| (secs - 2.0).abs() < 0.02), "{resumed:?}");
+
+        run(&mut st, &mut tx, vec![EngineCommand::Stop]);
+        assert_eq!(st.playhead_step, 32.0);
+        run(&mut st, &mut tx, vec![EngineCommand::SetSongLoop(None), EngineCommand::SetPlaying(true)]);
+        play_steps(&mut st, &mut tx, 20.0);
+        assert!((st.playhead_step - 52.0).abs() < 0.1, "{}", st.playhead_step);
+    }
+
+    #[test]
+    fn a_note_inside_the_repeated_part_is_not_resumed_on_top() {
+        let (mut st, mut tx, log) = engine();
+        run(&mut st, &mut tx, vec![EngineCommand::SetSongLoop(Some((16.0, 24.0))), EngineCommand::SetPosition(16.0), EngineCommand::SetPlaying(true)]);
+        play_steps(&mut st, &mut tx, 20.0);
+        assert!(log.lock().unwrap().resumed.is_empty());
+    }
+
+    #[test]
+    fn a_part_past_the_end_of_the_song_is_ignored() {
+        let (mut st, mut tx, _) = engine();
+        run(&mut st, &mut tx, vec![EngineCommand::SetSongLoop(Some((160.0, 176.0))), EngineCommand::SetPosition(120.0), EngineCommand::SetPlaying(true)]);
+        play_steps(&mut st, &mut tx, 12.0);
+        assert!((st.playhead_step - 4.0).abs() < 0.1, "{}", st.playhead_step);
     }
 
     #[test]

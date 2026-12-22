@@ -1544,6 +1544,7 @@ const mockLoud = { momentary: LUFS_FLOOR, shortTerm: LUFS_FLOOR, integrated: LUF
 
 let mockPlaying = false;
 let mockSongMode = false;
+let mockSongLoop: [number, number] | null = null;
 /** Song length in steps: the end of the last audible clip. */
 function mockSongLength(): number {
   return mockProject.arrangement
@@ -1654,7 +1655,10 @@ export const dawBridge = {
       if (mockPlaying && numSteps > 0) {
         const bpm = mockSongMode ? songTime(mockProject).bpmAt(mockPlayhead / 16) : mockProject.bpm;
         const stepsPerSec = (bpm / 60) * 4;
-        mockPlayhead = (mockPlayhead + dt * stepsPerSec) % numSteps;
+        const [from, to] = (mockSongMode && mockSongLoop) || [0, numSteps];
+        const end = mockPlayhead < to ? Math.min(to, numSteps) : numSteps;
+        mockPlayhead += dt * stepsPerSec;
+        if (mockPlayhead >= end) mockPlayhead = from + ((mockPlayhead - end) % Math.max(1, end - from));
         const curStep = Math.floor(mockPlayhead);
         if (curStep !== mockLastStep) {
           mockLastStep = curStep;
@@ -1791,6 +1795,12 @@ export const dawBridge = {
     mockLastStep = -1;
   },
 
+  /** Repeats a part of the song, in steps. Null plays all of it. */
+  async setSongLoop(range: [number, number] | null) {
+    if (isTauri) return invoke<void>("set_song_loop", { range });
+    mockSongLoop = range;
+  },
+
   /** Asks where to save, then renders in the background. Resolves to the path, or null if cancelled. */
   async exportSong(options: ExportOptions): Promise<string | null> {
     if (isTauri) {
@@ -1870,7 +1880,7 @@ export const dawBridge = {
   async stopPlayback() {
     if (isTauri) return invoke<void>("stop_playback");
     mockPlaying = false;
-    mockPlayhead = 0;
+    mockPlayhead = mockSongMode ? (mockSongLoop?.[0] ?? 0) : 0;
     mockLastStep = -1;
   },
 

@@ -45,6 +45,8 @@ export interface AppCommandContext {
   channel?: { muted: boolean; solo: boolean; toggleMute: () => void; toggleSolo: () => void; duplicate: () => void; remove: () => void; openPlugin: () => void; openRoll: () => void; frozen: boolean; freeze: () => void; unfreeze: () => void };
   /** Stops the freeze that is running, if there is one. */
   cancelFreeze?: () => void;
+  /** Plays the whole song again, if only a part of it repeats. */
+  clearSongLoop?: () => void;
   exporting: boolean;
   cancelExport: () => void;
   /** Opens the folder of the last export, if there was one. */
@@ -176,6 +178,7 @@ export function appCommands(c: AppCommandContext): AppCommand[] {
     { id: "transport.record", title: "Record", group: "Transport", keywords: "microphone take запись микрофон", shortcut: "Shift+R", userOnly: true, run: c.record },
     { id: "transport.recordNotes", title: "Record notes into the pattern", group: "Transport", keywords: "midi keyboard overdub live записать ноты миди клавиатура запись в паттерн", shortcut: "Shift+N", userOnly: true, checked: c.recordingNotes, run: c.recordNotes },
     { id: "transport.songMode", title: "Play the whole song", group: "Transport", keywords: "pattern mode режим песни", shortcut: "L", checked: c.songMode, run: () => c.setSongMode(!c.songMode) },
+    ...(c.clearSongLoop ? [{ id: "transport.clearLoop", title: "Stop repeating a part of the song", group: "Transport", keywords: "loop selection range clear whole цикл повтор выделение сбросить вся песня", run: c.clearSongLoop }] : []),
     { id: "transport.metronome", title: "Metronome", group: "Transport", keywords: "click метроном", checked: c.metronome, run: c.toggleMetronome },
     { id: "transport.recordSettings", title: "Recording settings…", group: "Transport", keywords: "microphone input level count-in monitor loop voice effects timing latency микрофон вход отсчёт слышать себя эффекты голоса задержка запись настройки", run: c.recordSettings },
     { id: "transport.audioOutput", title: "Choose audio output…", group: "Transport", keywords: "speakers headphones device sound card звук вывод колонки наушники устройство", run: () => fromStatusBar("audio-output") },

@@ -35,7 +35,7 @@ import { LiveClip, RecordBar } from "./RecordLane";
 import { Splitter } from "../dock/Splitter";
 import { getSetting } from "../settings/settings";
 import { SongMarkers } from "../playlist/SongMarkers";
-import { SongOverview } from "../playlist/SongOverview";
+import { SongOverview, type SongRange } from "../playlist/SongOverview";
 import { PlayheadTrail } from "../playlist/playheadTrail";
 import { TempoLane } from "../tempo/TempoLane";
 import { songGrid, songTime, type SongGrid } from "../tempo/songTime";
@@ -72,6 +72,10 @@ interface PlaylistViewProps {
   onArrangementChange: (clips: ArrangementClip[], mutedTracks: number[]) => void;
   /** Ruler click: play the song from this step. */
   onSeek: (step: number) => void;
+  /** The part of the song that repeats, in bars. */
+  songLoop: SongRange | null;
+  /** Plays that part over and over; null is the whole song. */
+  onLoopSong: (range: SongRange | null) => void;
   /** Audio sample dropped directly from Browser Packs onto a track & bar. */
   onDropSample?: (path: string, name: string, track: number, bar: number) => void;
   /** Built-in sound/plugin dropped from Browser Packs onto a track & bar. */
@@ -202,6 +206,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   onSetHint,
   onArrangementChange,
   onSeek,
+  songLoop,
+  onLoopSong,
   onDropSample,
   onDropPlugin,
   automation = [],
@@ -884,6 +890,47 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     nextLeftRef.current = null;
   }, [barPx, totalBars]);
 
+  // Where the song ends, as the engine sees it.
+  const heardEnd = clips.reduce((m, c) => (c.muted || mutedTracks.has(c.track) ? m : Math.max(m, c.bar + c.lengthBars)), 0);
+
+  // Dragging with the right button marks a part of the song, which then repeats. It takes in every
+  // bar it touches, or with Alt just what was dragged over. A right click alone clears it.
+  const [marking, setMarking] = useState<SongRange | null>(null);
+  const markRef = useRef<{ anchor: number; range: SongRange | null } | null>(null);
+  const fmtRange = ({ from, to }: SongRange) => {
+    if (grid.floor(from) !== from || grid.floor(to) !== to) return `bar ${fmtBar(from)} to ${fmtBar(to)}`;
+    const [first, last] = [grid.index(from) + 1, grid.index(to)];
+    return first === last ? `bar ${first}` : `bars ${first} to ${last}`;
+  };
+  const mark = (phase: "start" | "move" | "end", bar: number, exact: boolean) => {
+    if (phase === "start") {
+      markRef.current = { anchor: bar, range: null };
+      return;
+    }
+    const m = markRef.current;
+    if (!m) return;
+    if (phase === "move") {
+      const [a, b] = [Math.min(m.anchor, bar), Math.max(m.anchor, bar)];
+      // A shaky click is still a click.
+      if (!m.range && (b - a) * barPx < 4) return;
+      m.range = exact ? { from: a, to: Math.max(b, a + 1 / 16) } : { from: grid.floor(a), to: grid.next(b) };
+      setMarking(m.range);
+      onSetHint(`Repeat ${fmtRange(m.range)}`);
+      return;
+    }
+    markRef.current = null;
+    setMarking(null);
+    if (!m.range) {
+      if (songLoop) onLoopSong(null);
+    } else if (m.range.from >= heardEnd - 1 / 16) {
+      onSetHint("Nothing plays there yet: mark a part with clips in it");
+    } else {
+      onLoopSong(m.range);
+      onSetHint(`Repeating ${fmtRange(m.range)} · right-click the bar numbers to stop repeating`);
+    }
+  };
+  const loop = marking ?? songLoop;
+
   /** The bar under the pointer on the ruler; negative over the track names. */
   const rulerBar = (e: React.PointerEvent) => {
     const el = scrollRef.current;
@@ -898,9 +945,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     const el = scrollRef.current;
     if (!s || !el) return;
     const last = (el.scrollLeft + el.clientWidth - HEADER_W) / barPx;
-    // Where the song ends, as the engine sees it. A position past that would start over.
-    const heard = clips.filter((c) => !c.muted && !mutedTracks.has(c.track)).map((c) => c.bar + c.lengthBars);
-    const end = heard.length > 0 ? Math.max(...heard) - FREE_GRID : totalBars;
+    // A position past the end would start over.
+    const end = heardEnd > 0 ? heardEnd - FREE_GRID : totalBars;
     const raw = Math.min(last, end, Math.max(el.scrollLeft / barPx, rulerBar(e)));
     const bar = e.shiftKey ? grid.floor(raw) : raw;
     if (bar === s.bar) return;
@@ -1127,6 +1173,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           scrollRef={scrollRef}
           headerWidth={HEADER_W}
           telemetryRef={telemetryRef}
+          loop={loop}
+          onMark={(phase, bar, exact) => mark(phase, Math.min(bar, totalBars - 1 / 16), exact)}
           onGo={goToBar}
           onHold={(held) => {
             heldRef.current = held;
@@ -1148,18 +1196,30 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           <div className="pl-content" style={{ width: HEADER_W + gridW }}>
             <div
               className="pl-ruler"
-              title="Click or drag to move the playhead · hold Shift to snap to bars"
+              title="Click or drag to move the playhead, with Shift from bar to bar · drag with the right button to repeat a part, right-click to clear it"
               onPointerDown={(e) => {
-                if (e.button !== 0 || rulerBar(e) < 0) return;
+                if ((e.button !== 0 && e.button !== 2) || rulerBar(e) < 0 || scrubRef.current || markRef.current) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
+                if (e.button === 2) return mark("start", rulerBar(e), e.altKey);
                 scrubRef.current = { bar: -1, frame: 0 };
                 scrub(e);
               }}
-              onPointerMove={scrub}
-              onPointerUp={() => (scrubRef.current = null)}
-              onPointerCancel={() => (scrubRef.current = null)}
+              onPointerMove={(e) => {
+                scrub(e);
+                if (markRef.current) mark("move", Math.min(totalBars - 1 / 16, Math.max(0, rulerBar(e))), e.altKey);
+              }}
+              onPointerUp={(e) => {
+                scrubRef.current = null;
+                mark("end", 0, e.altKey);
+              }}
+              onPointerCancel={() => {
+                scrubRef.current = null;
+                markRef.current = null;
+                setMarking(null);
+              }}
             >
               <div className="pl-corner" />
+              {loop && <div className="song-loop" style={{ left: HEADER_W + loop.from * barPx, width: (loop.to - loop.from) * barPx }} />}
               {grid.bars(totalBars).map(({ at, width, index, major }) => (
                 <div key={at} className={`ruler-bar-num ${major ? "major" : ""}`} style={{ width: width * barPx }}>
                   {width * barPx >= 24 || major ? index + 1 : ""}
@@ -1327,6 +1387,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
               })}
 
               <div className="pl-playhead-overlay" style={{ left: HEADER_W, width: gridW }}>
+                {loop && <div className="song-loop" style={{ left: loop.from * barPx, width: (loop.to - loop.from) * barPx }} />}
                 <div className="pl-playhead-line" ref={playheadRef}>
                   <span className="playhead-trail" style={{ width: TRAIL_W }} />
                 </div>

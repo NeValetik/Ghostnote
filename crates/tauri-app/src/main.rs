@@ -2133,6 +2133,13 @@ fn set_position(state: State<AppState>, step: f64) -> Result<(), String> {
     Ok(())
 }
 
+/// Repeats a part of the song, from one step to another; `None` plays all of it.
+#[tauri::command]
+fn set_song_loop(state: State<AppState>, range: Option<(f64, f64)>) -> Result<(), String> {
+    state.daw.lock().map_err(|e| e.to_string())?.engine.send(EngineCommand::SetSongLoop(range));
+    Ok(())
+}
+
 /// Writes the song (or just the active pattern) as a Standard MIDI File the user picks the
 /// place for. Returns the path, or `None` if the dialog was cancelled.
 #[tauri::command]
@@ -3028,6 +3035,7 @@ fn main() {
             set_midi_controls,
             set_song_mode,
             set_position,
+            set_song_loop,
             export::export_song,
             export::cancel_export,
             export::show_export,

@@ -29,6 +29,7 @@ import { getSetting, setSetting, useSetting } from "./settings/settings";
 import { useAppearance } from "./settings/useAppearance";
 import { editHistory } from "./history";
 import { AgentsStatus, agentDialogs, connectAgents } from "./agents";
+import type { SongRange } from "./playlist/SongOverview";
 import { ExportNotice, ExportStatus, exportDialogs } from "./exporting";
 import { cancelExport, connectExports, showExport, useHasExported, useIsExporting } from "./exporting/exportJob";
 import { EditHistoryView } from "./history/EditHistoryView";
@@ -397,7 +398,17 @@ export const App: React.FC = () => {
     setHintText("Plugins installed");
   };
 
+  /** The part of the song that repeats. It belongs to the song that is open. */
+  const [songLoop, setSongLoop] = useState<SongRange | null>(null);
+  const forgetLoop = useCallback(() => {
+    setSongLoop(null);
+    void dawBridge.setSongLoop(null);
+  }, []);
+  // After a reload of the page the engine may still have one.
+  useEffect(forgetLoop, [forgetLoop]);
+
   const applyOpened = (opened: OpenedProject, verb: string) => {
+    if (verb !== "Saved to") forgetLoop();
     editHistory.restart(verb === "Saved to" ? "Saved as a new file" : "Opened");
     setProject(opened.project);
     setSelectedChannelId(opened.project.channels[0]?.id ?? 1);
@@ -1116,6 +1127,20 @@ export const App: React.FC = () => {
     void dawBridge.setPosition(step);
   };
 
+  /** Plays a part of the song, in bars, over and over; null goes back to all of it. */
+  const handleLoopSong = (range: SongRange | null) => {
+    if (recorder.busy) return setHintText("Stop recording to move in the song");
+    setSongLoop(range);
+    void dawBridge.setSongLoop(range && [range.from * 16, range.to * 16]);
+    if (!range) return setHintText("The whole song plays again");
+    if (!songMode) handleSetSongMode(true);
+    void dawBridge.setPosition(range.from * 16);
+    if (!telemetryRef.current.is_playing) {
+      setIsPlaying(true);
+      void dawBridge.setPlaying(true);
+    }
+  };
+
   /** Values from a MIDI controller. Several at once may belong to one channel or mixer track. */
   moveControlsRef.current = (values) => {
     if (!project) return;
@@ -1342,6 +1367,8 @@ export const App: React.FC = () => {
           onSetHint={setHintText}
           onArrangementChange={handleArrangementChange}
           onSeek={handleSeek}
+          songLoop={songLoop}
+          onLoopSong={handleLoopSong}
           onDropSample={handleDropSampleOnArrangement}
           onDropPlugin={handleDropPluginOnArrangement}
           automation={project.automation}
@@ -1427,6 +1454,7 @@ export const App: React.FC = () => {
   const loadDemo = (id: DemoSongId) =>
     void dawBridge.loadDemoSong(id).then((proj) => {
       editHistory.restart();
+      forgetLoop();
       setProject(proj);
       setSelectedChannelId(proj.channels[0]?.id ?? 1);
       setHintText(`Loaded demo: ${proj.name}`);
@@ -1435,12 +1463,14 @@ export const App: React.FC = () => {
   const handleNewUnsaved = () =>
     void dawBridge.newProject().then((proj) => {
       editHistory.restart("New project");
+      forgetLoop();
       setProject(proj);
       void vcsActions.refresh(false);
     }, reportError);
   const handleLoadStarter = () =>
     void dawBridge.loadStarterProject().then((proj) => {
       editHistory.restart("Starter beat");
+      forgetLoop();
       setProject(proj);
       void vcsActions.refresh(false);
     }, reportError);
@@ -1552,6 +1582,7 @@ export const App: React.FC = () => {
           unfreeze: () => void freezing.unfreeze(ch.id),
         })(project.channels.find((c) => c.id === selectedChannelId)),
       cancelFreeze: freezing.busy != null ? freezing.cancel : undefined,
+      clearSongLoop: songLoop ? () => handleLoopSong(null) : undefined,
       exporting,
       cancelExport,
       showExport: hasExported ? showExport : undefined,
@@ -1610,6 +1641,7 @@ export const App: React.FC = () => {
     ...agentDialogs(undoAgent),
     ...recoveryDialogs(({ project: proj, file, warnings }) => {
       editHistory.restart("Recovered");
+      forgetLoop();
       showProject(proj);
       void vcsActions.refresh(false);
       setHintText(warnings[0] ?? (file ? `Recovered unsaved changes. Save to put them into ${file}` : "Recovered. Save to give the project a file"));
