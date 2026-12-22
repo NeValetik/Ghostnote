@@ -5,7 +5,6 @@ import {
   Play,
   Pause,
   Square,
-  Circle,
   Sliders,
   Grid3X3,
   Music,
@@ -68,6 +67,8 @@ interface TopMenuBarProps {
   showMeters: boolean;
   onToggleMeters: () => void;
   qwertyEnabled: boolean;
+  /** The Record button and its settings. */
+  recordControls: React.ReactNode;
   onSetHint: (text: string) => void;
   onTogglePlay: () => void;
   onStop: () => void;
@@ -137,6 +138,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   showMeters,
   onToggleMeters,
   qwertyEnabled,
+  recordControls,
   onSetHint,
   onTogglePlay,
   onStop,
@@ -489,7 +491,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           <>
             <button
               onClick={run(() =>
-                onSetHint("Space play · F5 studio · F6 rack · F7 piano roll · F9 mixer · Alt+F8 browser · [ ] octave")
+                onSetHint("Space play · Shift+R record · F5 studio · F6 rack · F7 piano roll · F9 mixer · Alt+F8 browser · [ ] octave")
               )}
             >
               Keyboard shortcuts
@@ -545,9 +547,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           <button className="tr-btn" onClick={onStop} title="Stop">
             <Square size={11} fill="currentColor" />
           </button>
-          <button className="tr-btn rec" onClick={() => onSetHint("Recording is not available yet")} title="Record">
-            <Circle size={10} fill="currentColor" />
-          </button>
+          {recordControls}
         </div>
 
         <div

@@ -1767,7 +1767,7 @@ input.rack-track-num.editing {
   position: sticky;
   left: 0;
   z-index: 5;
-  width: 80px;
+  width: 92px;
   flex-shrink: 0;
   background: var(--bg-1);
   border-right: 1px solid var(--line);
@@ -1808,11 +1808,12 @@ input.rack-track-num.editing {
   position: sticky;
   left: 0;
   z-index: 3;
-  width: 80px;
+  width: 92px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 5px;
   padding: 0 10px;
   background: var(--bg-1);
   border-right: 1px solid var(--line);

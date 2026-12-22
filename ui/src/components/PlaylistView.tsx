@@ -19,6 +19,7 @@ import {
   Activity,
   AudioLines,
   LayoutGrid,
+  Circle,
 } from "lucide-react";
 import { patternLoopSteps, type ArrangementClip, type AutomationClip, type AutomationTarget, type PluginDescriptor, type Project, type Telemetry } from "../types";
 import { PatternShadow } from "./PatternShadow";
@@ -26,6 +27,8 @@ import { AudioThumb, ClipWaveform, audioClipPath } from "./ClipWaveform";
 import { ConfirmDelete, PatternMenu, RenameField } from "./PatternMenu";
 import { beginDrag, useDropTarget } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
+import type { Recorder } from "../recorder";
+import { LiveClip, RecordBar } from "./RecordLane";
 
 interface PlaylistClip {
   id: number;
@@ -66,6 +69,7 @@ interface PlaylistViewProps {
   onEditAutomation?: (id: number | null) => void;
   /** Add a clip for a target at the first free spot; also used by the right-click menus. */
   onCreateAutomation?: (target: AutomationTarget) => void;
+  recorder: Recorder;
 }
 
 const toUi = (c: ArrangementClip): PlaylistClip => ({
@@ -107,7 +111,7 @@ const TOOLS: { id: Tool; label: string; hint: string; icon: React.ReactNode }[] 
   { id: "select", label: "Select", hint: "Click to select · Shift adds · drag to move · Delete removes", icon: <MousePointer2 size={13} /> },
 ];
 
-const HEADER_W = 80;
+const HEADER_W = 92;
 const ROW_H = 50;
 const ZOOM_MIN = 16;
 const ZOOM_MAX = 128;
@@ -162,6 +166,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   editingAutomationId,
   onEditAutomation,
   onCreateAutomation,
+  recorder,
 }) => {
   const [clips, setClips] = useState<PlaylistClip[]>(() => project.arrangement.map(toUi));
   // The pattern list: its right-click menu, the item being renamed, a delete waiting for a yes.
@@ -201,8 +206,11 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
   // The grid is as big as the song needs. It doesn't shrink in the middle of a drag, which would
   // pull the view away from the pointer.
-  const songEnd = Math.max(0, ...clips.map((c) => c.bar + c.lengthBars), ...automation.map((c) => c.bar + c.length_bars));
-  const lastTrack = Math.max(-1, ...clips.map((c) => c.track), ...automation.map((c) => c.track));
+  const recording = recorder.phase === "count_in" || recorder.phase === "recording" || recorder.phase === "saving";
+  // How far a running take reaches, a few bars ahead, so that the grid grows with it.
+  const [liveEnd, setLiveEnd] = useState(0);
+  const songEnd = Math.max(recording ? liveEnd : 0, ...clips.map((c) => c.bar + c.lengthBars), ...automation.map((c) => c.bar + c.length_bars));
+  const lastTrack = Math.max(recorder.armed ?? -1, recording ? recorder.track : -1, ...clips.map((c) => c.track), ...automation.map((c) => c.track));
   const sizeRef = useRef({ bars: 0, tracks: 0 });
   const least = dragRef.current ? sizeRef.current : { bars: 0, tracks: 0 };
   const totalBars = Math.max(least.bars, playlistBars(songEnd));
@@ -244,6 +252,9 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     const tick = () => {
       const t = telemetryRef.current;
       const ph = playheadRef.current;
+      if (t.record === "recording" && t.playhead_step / 16 > sizeRef.current.bars - 6) {
+        setLiveEnd(Math.ceil(t.playhead_step / 16) + 6);
+      }
       if (ph) {
         const x = (t.playhead_step / 16) * barPx;
         ph.style.transform = `translateX(${x}px)`;
@@ -265,6 +276,33 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [telemetryRef, barPx]);
+
+  // A recording begins where it can be seen.
+  const laneView = React.useCallback(() => {
+    const el = scrollRef.current;
+    return { left: el?.scrollLeft ?? 0, width: (el?.clientWidth ?? 0) - HEADER_W };
+  }, []);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!recording || !el) return;
+    setLiveEnd(0);
+    const x = (recorder.live.current.startStep / 16) * barPx;
+    const { left, width } = laneView();
+    if (x < left || x > left + width * 0.8) el.scrollLeft = Math.max(0, x - barPx);
+    const top = recorder.track * ROW_H;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (top + ROW_H * 3 > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_H * 3 - el.clientHeight;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recording]);
+
+  // Which pass of a repeated recording is heard, and choosing another.
+  const passes = recorder.last?.clips ?? [];
+  const heardPass = passes.length > 0 ? clips.find((c) => !c.muted && passes.some((p) => p.id === c.id))?.id ?? null : null;
+  const choosePass = (id: number) => {
+    const ids = new Set(passes.map((p) => p.id));
+    setClips((prev) => prev.map((c) => (ids.has(c.id) ? { ...c, muted: c.id !== id } : c)));
+    onSetHint(`Pass ${passes.length - passes.findIndex((p) => p.id === id)} is heard now · the others stay, muted`);
+  };
 
   // While focused: Ctrl+A selects every clip, Delete / Ctrl+Delete removes the selection,
   // Escape clears it.
@@ -905,6 +943,18 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                     <div className="pl-track-header">
                       <span className="pl-track-name">Track {trIdx + 1}</span>
                       <button
+                        className={`pl-arm ${recorder.armed === trIdx || (recorder.busy && recorder.track === trIdx) ? "armed" : ""} ${
+                          recorder.phase === "recording" && recorder.track === trIdx ? "running" : ""
+                        }`}
+                        onClick={() => recorder.arm(recorder.armed === trIdx ? null : trIdx)}
+                        disabled={recorder.busy}
+                        title={recorder.armed === trIdx ? "Don't record onto this track" : "Record onto this track"}
+                        aria-label={`Record onto track ${trIdx + 1}`}
+                        aria-pressed={recorder.armed === trIdx}
+                      >
+                        <Circle size={9} fill="currentColor" />
+                      </button>
+                      <button
                         className={`mute-led ${!muted ? "on" : "off"}`}
                         onClick={() => toggleTrackMute(trIdx)}
                         title={muted ? "Unmute track" : "Mute track"}
@@ -986,6 +1036,9 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                           </div>
                         );
                       })}
+                      {recording && recorder.track === trIdx && (
+                        <LiveClip recorder={recorder} telemetryRef={telemetryRef} barPx={barPx} view={laneView} />
+                      )}
                       {automation
                         .filter((c) => c.track === trIdx)
                         .map((c) => (
@@ -1014,6 +1067,18 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           </div>
         </div>
       </div>
+
+      <RecordBar
+        recorder={recorder}
+        telemetryRef={telemetryRef}
+        bpm={project.bpm}
+        onListen={(step) => {
+          onSeek(step);
+          if (!telemetryRef.current.is_playing || !telemetryRef.current.song_mode) onTogglePlaySong?.();
+        }}
+        heard={heardPass}
+        onChoose={choosePass}
+      />
 
       {editingClip && (
         <AutomationEditor

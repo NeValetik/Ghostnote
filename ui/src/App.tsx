@@ -42,6 +42,8 @@ import { EditorTabStrip, useEditorTabs } from "./components/EditorTabs";
 import { ExportDialog } from "./components/ExportDialog";
 import { AudioOutputMenu, savedAudioOutput } from "./components/AudioOutputMenu";
 import { MidiInputMenu } from "./components/MidiInputMenu";
+import { RecordControls } from "./components/RecordControls";
+import { useRecorder, type Recorder } from "./recorder";
 
 const QWERTY_KEY_MAP: Record<string, number> = {
   KeyZ: 0,
@@ -156,6 +158,8 @@ export const App: React.FC = () => {
   const [qwertyOctave, setQwertyOctave] = useState(3);
 
   const telemetryRef = useRef<Telemetry>(EMPTY_TELEMETRY);
+  /** The recorder, for callbacks made before it (set below on every render). */
+  const recorderRef = useRef<Recorder | null>(null);
   // Held computer-keyboard notes: midi note -> the channel it started on.
   const heldNotesRef = useRef<Map<number, number>>(new Map());
 
@@ -183,6 +187,7 @@ export const App: React.FC = () => {
 
     const unsub = dawBridge.subscribeTelemetry((t) => {
       telemetryRef.current = t;
+      recorderRef.current?.onTelemetry(t);
       setIsPlaying((prev) => (prev !== t.is_playing ? t.is_playing : prev));
       // The output can change under us (Windows default switched, device unplugged).
       if (t.device_name) {
@@ -200,25 +205,36 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  /** While recording, the transport's buttons and keys end the take. */
+  const endRecording = useCallback(() => {
+    if (!recorderRef.current?.busy) return false;
+    recorderRef.current.stop();
+    return true;
+  }, []);
+
   const handleTogglePlay = useCallback(() => {
+    if (endRecording()) return;
     const next = !telemetryRef.current.is_playing;
     setIsPlaying(next);
     void dawBridge.setPlaying(next);
-  }, []);
+  }, [endRecording]);
 
   const handleStop = useCallback(() => {
+    if (endRecording()) return;
     setIsPlaying(false);
     void dawBridge.stopPlayback();
-  }, []);
+  }, [endRecording]);
 
   /** Song mode plays the arrangement; pattern mode loops the current pattern. */
   const handleSetSongMode = useCallback((song: boolean) => {
+    if (recorderRef.current?.busy && recorderRef.current.phase !== "starting") return;
     setSongMode(song);
     void dawBridge.setSongMode(song);
   }, []);
 
   /** Play/pause the active pattern directly from the Piano Roll (exits song mode if needed). */
   const handleTogglePlayPattern = useCallback(() => {
+    if (endRecording()) return;
     if (telemetryRef.current.is_playing && !songMode) {
       setIsPlaying(false);
       void dawBridge.setPlaying(false);
@@ -234,6 +250,7 @@ export const App: React.FC = () => {
 
   /** Play/pause the arrangement directly from Playlist (enters song mode if needed). */
   const handleTogglePlaySong = useCallback(() => {
+    if (endRecording()) return;
     if (telemetryRef.current.is_playing && songMode) {
       setIsPlaying(false);
       void dawBridge.setPlaying(false);
@@ -273,6 +290,11 @@ export const App: React.FC = () => {
       if (e.code === "Space") {
         e.preventDefault();
         handleTogglePlay();
+        return;
+      }
+      if (e.code === "KeyR" && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (!e.repeat) recorderRef.current?.toggle();
         return;
       }
       if (e.code === "F5") {
@@ -504,6 +526,23 @@ export const App: React.FC = () => {
     return () => vcsActions.setReloadHandler(null);
   }, []);
 
+  const recorder = useRecorder({
+    project,
+    setProject,
+    telemetryRef,
+    songMode,
+    setSongMode: handleSetSongMode,
+    showPlaylist: () => {
+      setView("studio");
+      editors.showPlaylist();
+      setFocusedPane("playlist");
+    },
+    // The mixer follows the selected channel, so the take's effects are at hand.
+    onTake: setSelectedChannelId,
+    onSetHint: setHintText,
+  });
+  recorderRef.current = recorder;
+
   if (!project) {
     return (
       <div className="loading-screen">
@@ -524,6 +563,7 @@ export const App: React.FC = () => {
   const effectPlugins = plugins.filter((p) => p.category.toLowerCase() === "effect");
 
   const handleBpmChange = (bpm: number) => {
+    if (recorder.busy) return setHintText("The tempo can't change while recording");
     const clamped = Math.max(40, Math.min(260, bpm));
     setProject((p) => (p ? { ...p, bpm: clamped } : p));
     void dawBridge.setBpm(clamped);
@@ -969,6 +1009,7 @@ export const App: React.FC = () => {
 
   /** Ruler click: play the song from there (switching to song mode). */
   const handleSeek = (step: number) => {
+    if (recorder.busy) return setHintText("Stop recording to move in the song");
     if (!songMode) handleSetSongMode(true);
     void dawBridge.setPosition(step);
   };
@@ -1136,6 +1177,7 @@ export const App: React.FC = () => {
           editingAutomationId={automationEditId}
           onEditAutomation={setAutomationEditId}
           onCreateAutomation={handleCreateAutomation}
+          recorder={recorder}
         />
       ) : (
         <PianoRoll
@@ -1250,6 +1292,16 @@ export const App: React.FC = () => {
         qwertyEnabled={qwertyEnabled}
         onSetHint={setHintText}
         onTogglePlay={handleTogglePlay}
+        recordControls={
+          <RecordControls
+            recorder={recorder}
+            project={project}
+            telemetryRef={telemetryRef}
+            onMetronomeToggle={handleMetronomeToggle}
+            onProject={setProject}
+            onSetHint={setHintText}
+          />
+        }
         onStop={handleStop}
         onBpmChange={handleBpmChange}
         onRenameProject={handleRenameProject}
