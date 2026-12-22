@@ -85,8 +85,35 @@
   pointer-events: none;
 }
 
+/* Its edges can be dragged. They reach out of it, so that a short part has room for both. */
+.song-loop span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: calc(5px + min(6px, 40%));
+  cursor: ew-resize;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.song-loop span:first-child {
+  left: -5px;
+}
+
+.song-loop span:last-child {
+  right: -5px;
+}
+
+.song-loop span:hover {
+  background: rgba(240, 180, 90, 0.55);
+}
+
+.pl-ruler.marking {
+  cursor: ew-resize;
+}
+
 .pl-ruler .song-loop {
-  border-width: 2px 1px 0;
+  border-width: 2px 2px 0;
   background: rgba(240, 180, 90, 0.26);
 }
 

@@ -10,6 +10,21 @@ export interface SongRange {
   to: number;
 }
 
+/** Marking a part: a new one, or by one of the edges of the one there is. */
+export type MarkPhase = "start" | "from" | "to" | "move" | "end";
+
+/** The two edges of the repeated part, to drag. */
+export const LoopEdges = () => (
+  <>
+    <span data-edge="from" title="Drag to change where the repeated part starts · hold Alt for any place" />
+    <span data-edge="to" title="Drag to change where the repeated part ends · hold Alt for any place" />
+  </>
+);
+
+/** The edge of the repeated part that was pressed, if any. */
+export const pressedEdge = (e: React.PointerEvent) =>
+  e.button === 0 ? ((e.target as HTMLElement).dataset.edge as "from" | "to" | undefined) : undefined;
+
 interface OverviewClip {
   bar: number;
   lengthBars: number;
@@ -40,7 +55,7 @@ interface Props {
   /** The part of the song that repeats, in bars. */
   loop: SongRange | null;
   /** The right button marks a part to repeat: pressed at a bar, dragged to others, let go. */
-  onMark: (phase: "start" | "move" | "end", bar: number, exact: boolean) => void;
+  onMark: (phase: MarkPhase, bar: number, exact: boolean) => void;
   /** Zooms so that `leftBar` is the first bar in view. */
   onZoom: (barPx: number, leftBar: number) => void;
 }
@@ -257,9 +272,10 @@ export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, ch
     e.currentTarget.setPointerCapture(e.pointerId);
     latest.current.onHold(true);
     const at = barAt(e);
-    if (e.button === 2) {
+    const edge = pressedEdge(e);
+    if (edge || e.button === 2) {
       grab.current = { kind: "mark" };
-      onMark("start", at, e.altKey);
+      onMark(edge ?? "start", at, e.altKey);
       return;
     }
     const { left, bars } = view();
@@ -309,7 +325,7 @@ export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, ch
         tabIndex={0}
         role="group"
         aria-label="Song overview: arrow keys scroll the playlist"
-        title="The whole song · click or drag to go there · drag the sides of the box to zoom · drag with the right button to repeat a part"
+        title="The whole song · click or drag to go there · drag the sides of the box to zoom · drag with the right button to repeat a part, then its edges to resize it"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={release}
@@ -318,7 +334,6 @@ export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, ch
         onContextMenu={(e) => e.preventDefault()}
       >
         <canvas ref={canvas} aria-hidden="true" />
-        {loop && <div className="song-loop" style={{ left: `${(loop.from / totalBars) * 100}%`, width: `${((Math.min(loop.to, totalBars) - loop.from) / totalBars) * 100}%` }} />}
         <div ref={head} className="song-overview-head">
           <span className="playhead-trail" style={{ width: TRAIL_W }} />
         </div>
@@ -326,6 +341,11 @@ export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, ch
           <span data-side="left" />
           <span data-side="right" />
         </div>
+        {loop && (
+          <div className="song-loop" style={{ left: `${(loop.from / totalBars) * 100}%`, width: `${((Math.min(loop.to, totalBars) - loop.from) / totalBars) * 100}%` }}>
+            <LoopEdges />
+          </div>
+        )}
       </div>
       {arrow(1)}
     </div>

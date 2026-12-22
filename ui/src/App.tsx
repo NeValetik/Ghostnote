@@ -1127,12 +1127,18 @@ export const App: React.FC = () => {
     void dawBridge.setPosition(step);
   };
 
-  /** Plays a part of the song, in bars, over and over; null goes back to all of it. */
-  const handleLoopSong = (range: SongRange | null) => {
+  /** Plays a part of the song, in bars, over and over; null goes back to all of it. A part that was
+   *  only resized plays on, unless the playhead is now outside it. */
+  const handleLoopSong = (range: SongRange | null, resized = false) => {
     if (recorder.busy) return setHintText("Stop recording to move in the song");
     setSongLoop(range);
     void dawBridge.setSongLoop(range && [range.from * 16, range.to * 16]);
     if (!range) return setHintText("The whole song plays again");
+    if (resized) {
+      const at = telemetryRef.current.playhead_step / 16;
+      if (songMode && (at < range.from || at >= range.to)) void dawBridge.setPosition(range.from * 16);
+      return;
+    }
     if (!songMode) handleSetSongMode(true);
     void dawBridge.setPosition(range.from * 16);
     if (!telemetryRef.current.is_playing) {
