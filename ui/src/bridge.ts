@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { DEPECHE_EQ_ID, MIXER_INSERTS, SAMPLER_ID, patternLoopSteps } from "./types";
 import { SOFT_CLIP_ID } from "./softClip";
+import { MOCK_VOCAL_CHAINS, MOCK_VOCAL_FX } from "./vocal";
 
 const MOCK_DEVICE = "Browser Preview (WebAudio)";
 import { automatedValue } from "./automation";
@@ -10,18 +11,23 @@ import type {
   PluginFolders,
   ArrangementClip,
   AutomationClip,
+  AudioInput,
   AudioOutputs,
   BrowserNode,
   ExportDone,
   ExportOptions,
   InitialState,
+  InputSettings,
   MixerInsert,
   PianoNote,
   Pattern,
   PluginDescriptor,
   Project,
+  RecordRequest,
+  Recorded,
   RescanResult,
   Telemetry,
+  VocalChain,
 } from "./types";
 
 
@@ -736,6 +742,7 @@ const MOCK_PLUGINS: PluginDescriptor[] = [
       { id: 4, name: "Mix", unit: "%", min: 0, max: 100, default_value: 100 },
     ],
   },
+  ...MOCK_VOCAL_FX,
 ];
 
 /** Mirrors the default synths from `npm run fetch-plugins`. */
@@ -1463,6 +1470,8 @@ let mockLastStep = -1;
 // ---------------------------------------------------------------------------
 // Unified DAW Bridge API
 // ---------------------------------------------------------------------------
+const NEEDS_DESKTOP = "Recording needs the desktop app";
+
 export const dawBridge = {
   async getInitialState(): Promise<InitialState> {
     if (isTauri) {
@@ -2030,6 +2039,78 @@ export const dawBridge = {
   async setAudioOutput(name: string | null): Promise<AudioOutputs> {
     if (isTauri) return invoke<AudioOutputs>("set_audio_output", { name });
     return { devices: [MOCK_DEVICE], selected: name, current: MOCK_DEVICE, sample_rate: 48000 };
+  },
+
+  /* ---- recording (the browser preview has no audio input) ---- */
+
+  async listAudioInputs(): Promise<AudioInput[]> {
+    if (isTauri) return invoke<AudioInput[]>("list_audio_inputs");
+    return [];
+  },
+
+  /** Opens the microphone, or applies changed settings. `insert` is the mixer track it goes through. */
+  async openAudioInput(settings: InputSettings): Promise<{ name: string; insert: number | null }> {
+    if (isTauri) return invoke<{ name: string; insert: number | null }>("open_audio_input", { settings });
+    throw NEEDS_DESKTOP;
+  },
+
+  async closeAudioInput(): Promise<void> {
+    if (isTauri) return invoke<void>("close_audio_input");
+  },
+
+  async startRecording(request: RecordRequest): Promise<void> {
+    if (isTauri) return invoke<void>("start_recording", { request });
+    throw NEEDS_DESKTOP;
+  },
+
+  /** Ends the recording and puts it on the playlist. */
+  async stopRecording(): Promise<Recorded> {
+    if (isTauri) return invoke<Recorded>("stop_recording");
+    throw NEEDS_DESKTOP;
+  },
+
+  /** Takes the last take off the playlist and puts back what it replaced. The file stays. */
+  async discardLastTake(): Promise<{ project: Project; file: string }> {
+    if (isTauri) return invoke<{ project: Project; file: string }>("discard_last_take");
+    throw NEEDS_DESKTOP;
+  },
+
+  /** Plays clicks and listens for them with the open microphone: how late recordings come in, in ms. */
+  async measureRecordDelay(): Promise<number> {
+    if (isTauri) return invoke<number>("measure_record_delay");
+    throw NEEDS_DESKTOP;
+  },
+
+  async vocalChains(): Promise<VocalChain[]> {
+    if (isTauri) return invoke<VocalChain[]>("vocal_chains");
+    return MOCK_VOCAL_CHAINS;
+  },
+
+  /** Puts a ready-made chain on a mixer track, or with null takes the vocal effects off it. */
+  async applyVocalChain(bus: number, chain: string | null): Promise<Project> {
+    if (isTauri) return invoke<Project>("apply_vocal_chain", { bus, chain });
+    const names = MOCK_VOCAL_CHAINS.find((c) => c.id === chain)?.effects ?? [];
+    const slots = names.flatMap((name) => {
+      const desc = MOCK_VOCAL_FX.find((p) => p.name === name);
+      if (!desc) return [];
+      const param_values = desc.params.map((p) => [p.id, p.default_value] as [number, number]);
+      return [{ plugin_id: desc.id, name, enabled: true, param_values }];
+    });
+    const others = (mockProject.mixer[bus - 1].effects ?? []).filter((fx) => fx && !MOCK_VOCAL_FX.some((p) => p.id === fx.plugin_id));
+    mockProject.mixer[bus - 1].effects = Array.from({ length: 8 }, (_, i) => [...slots, ...others][i] ?? null);
+    return structuredClone(mockProject);
+  },
+
+  /** The song's key as values for Ghostnote Tune, or null if it has too few notes to tell. */
+  async detectSongKey(): Promise<{ key: number; scale: number } | null> {
+    if (isTauri) return invoke<{ key: number; scale: number } | null>("detect_song_key");
+    return { key: 9, scale: 2 };
+  },
+
+  /** Live values of an effect: what they mean depends on the effect. */
+  async getFxMeters(bus: number, slot: number): Promise<[number, number, number, number]> {
+    if (isTauri) return invoke<[number, number, number, number]>("get_fx_meters", { bus, slot });
+    return [0, 0, 0, 0];
   },
 
   async removeChannel(channelId: number): Promise<Project> {

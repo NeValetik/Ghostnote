@@ -176,6 +176,7 @@ export interface ExportOptions {
 export interface ParamInfo {
   id: number;
   name: string;
+  /** A choice names its values here, separated by bars: "Off|On". See `paramChoices`. */
   unit: string;
   min: number;
   max: number;
@@ -233,6 +234,68 @@ export interface Telemetry {
   lufs_momentary?: number;
   lufs_short_term?: number;
   lufs_integrated?: number;
+  /** What the recorder is doing. */
+  record?: "off" | "count_in" | "recording";
+  /** Beats left of the count-in. */
+  count_in?: number;
+  /** Song position where the recording started, in steps. */
+  record_start?: number;
+  /** Loudest recent sample of the open microphone; 1 is too loud. */
+  input_level?: number;
+  /** How far behind effects make what is heard, in milliseconds. */
+  latency_ms?: number;
+  /** Why the recording can't go on, if it can't. */
+  record_problem?: string | null;
+}
+
+/** A microphone or other input. */
+export interface AudioInput {
+  name: string;
+  channels: number;
+  sample_rate: number;
+  is_default: boolean;
+}
+
+/** Hearing yourself: not at all, as the microphone hears you, or through the track's effects. */
+export type MonitorMode = "off" | "direct" | "effects";
+
+export interface InputSettings {
+  /** null is the system's default input. */
+  device: string | null;
+  /** "auto", "1" (one channel) or "1+2" (a stereo pair). */
+  source: string;
+  gain_db: number;
+  monitor: MonitorMode;
+  /** The playlist track being recorded, for its effects. */
+  track: number;
+}
+
+export interface RecordRequest {
+  track: number;
+  /** Song position in steps; null starts right where the song is playing. */
+  from: number | null;
+  count_in_bars: number;
+  /** Record these many bars over and over, every pass its own take. */
+  loop_bars: number | null;
+  offset_ms: number;
+  /** Local date and time for the file name. */
+  stamp: string;
+}
+
+export interface Recorded {
+  project: Project;
+  /** The new clips, the audible one first. Empty if it was stopped during the count-in. */
+  clips: ArrangementClip[];
+  name: string;
+}
+
+/** A ready-made chain of effects for a voice. */
+export interface VocalChain {
+  id: string;
+  name: string;
+  about: string;
+  /** Names of its effects, in order. */
+  effects: string[];
 }
 
 export interface InitialState {
@@ -267,3 +330,6 @@ export interface PluginFolders {
 }
 
 export type WorkspaceView = "studio" | "rack" | "roll";
+
+/** The names a choice parameter's values go by (value 0 is the first), or null for a plain number. */
+export const paramChoices = (p: ParamInfo): string[] | null => (p.unit.includes("|") ? p.unit.split("|") : null);
