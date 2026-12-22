@@ -55,6 +55,7 @@ cd ../ui && GHOSTNOTE_BASE=/Ghostnote/preview/ VITE_DEMO=1 npm run build -- --ou
 
 ```sh
 cd ui && npx tsc -b                 # UI type-check
+cd ui && npm run check-search       # everything is found by the command search
 cargo check -p depeche-tauri        # Tauri crate; also validates tauri.conf.json and capabilities/
 cargo test -p ghostnote-project     # .gnote project files + built-in version history
 ```
@@ -77,6 +78,8 @@ Everything the user can do or open must be found by the command search (Ctrl/Cmd
 - **What to leave out:** `hidden: true` for duplicates and steps that only make sense at one moment. Continuous
   gestures (dragging a note, turning a knob) need no entry of their own, but the window they are in does.
 - Mark a command `userOnly: true` if it records or drops work that undo can't bring back, so agents can't run it.
+- **Check it:** `npm run check-search` (from `ui/`) fails on missing Russian keywords, repeated ids, fields without an
+  element and links that go nowhere. It can't tell that a new button has no command; that is up to you.
 - **Before you finish,** open the search and find what you changed by its English and its Russian name, and run it.
 
 ## Notes

@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 /**
  * Everything the app can do, by id. Menus, shortcuts, the command search, guides and (later) an
  * assistant all run the same commands.
@@ -29,6 +31,17 @@ const sources = new Map<string, AppCommand[]>();
 /** Sets the commands one part of the app offers, replacing what it offered before. */
 export function provideCommands(source: string, list: AppCommand[]) {
   sources.set(source, list);
+}
+
+/** Commands of a component that is only sometimes on screen. */
+export function useCommands(source: string, list: AppCommand[]) {
+  useEffect(() => {
+    provideCommands(source, list);
+    return () => {
+      // Another one with the same source may have taken over already.
+      if (sources.get(source) === list) sources.delete(source);
+    };
+  });
 }
 
 export const allCommands = (): AppCommand[] => [...sources.values()].flat();

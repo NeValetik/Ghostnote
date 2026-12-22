@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { dawBridge, isTauri } from "./bridge";
+import { DEMO_SONGS, dawBridge, isTauri, type DemoSongId } from "./bridge";
 import { AutomationMenuProvider } from "./automationMenu";
 import { placeAutomationClip, targetLabel, targetParts } from "./automation";
 import { ChannelRack } from "./components/ChannelRack";
@@ -1267,6 +1267,14 @@ export const App: React.FC = () => {
     />
   );
 
+  const loadDemo = (id: DemoSongId) =>
+    void dawBridge.loadDemoSong(id).then((proj) => {
+      editHistory.restart();
+      setProject(proj);
+      setSelectedChannelId(proj.channels[0]?.id ?? 1);
+      setHintText(`Loaded demo: ${proj.name}`);
+    });
+
   const handleNewUnsaved = () =>
     void dawBridge.newProject().then((proj) => {
       editHistory.restart("New project");
@@ -1365,6 +1373,31 @@ export const App: React.FC = () => {
       clearPattern: handleClearPattern,
       addChannel: handleAddChannel,
       rescanPlugins: handleRescanPlugins,
+      stepPattern: (by) => {
+        const to = project.active_pattern + by;
+        if (project.patterns[to]) handleSelectPattern(to);
+      },
+      patternSteps: project.patterns[project.active_pattern]?.num_steps ?? 16,
+      setPatternSteps: handleSetPatternSteps,
+      deletePattern: () => handleDeletePattern(project.active_pattern),
+      channel: ((ch) =>
+        ch && {
+          muted: ch.muted,
+          solo: ch.solo,
+          toggleMute: () => handleSetChannelMix(ch.id, ch.volume, ch.pan, !ch.muted, ch.solo),
+          toggleSolo: () => handleSetChannelMix(ch.id, ch.volume, ch.pan, ch.muted, !ch.solo),
+          duplicate: () => void handleDuplicateChannels([ch.id]),
+          remove: () => handleRemoveChannel(ch.id),
+          openPlugin: () => handleOpenPluginEditor(ch.id),
+          openRoll: () => handleSetEditorMode("roll"),
+        })(project.channels.find((c) => c.id === selectedChannelId)),
+      editorExpanded,
+      toggleEditorExpanded: () => setEditorExpanded((v) => !v),
+      addSampleFolder: handleAddSampleFolder,
+      recordSettings: () => recorder.setPanelOpen(true),
+      resetLoudness: () => void dawBridge.resetLoudness(),
+      undoAgent,
+      demos: isTauri ? [] : DEMO_SONGS.map((s) => ({ title: s.title, load: () => loadDemo(s.id) })),
       files: isTauri
         ? {
             create: handleNewProjectFile,
@@ -1468,13 +1501,7 @@ export const App: React.FC = () => {
         onLoadDemo={
           isTauri
             ? undefined
-            : (id) =>
-                void dawBridge.loadDemoSong(id).then((proj) => {
-                  editHistory.restart();
-                  setProject(proj);
-                  setSelectedChannelId(proj.channels[0]?.id ?? 1);
-                  setHintText(`Loaded demo: ${proj.name}`);
-                })
+            : loadDemo
         }
         onImportMidi={handleImportMidi}
         onExportMidi={handleExportMidi}

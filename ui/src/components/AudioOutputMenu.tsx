@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Speaker } from "lucide-react";
+import { usePopup } from "../actions/popups";
 import { dawBridge } from "../bridge";
 import type { AudioOutputs } from "../types";
 
@@ -32,7 +33,7 @@ interface AudioOutputMenuProps {
 
 /** The status bar's output device: click to pick another, or follow the system default. */
 export const AudioOutputMenu: React.FC<AudioOutputMenuProps> = ({ deviceName, sampleRate, live, onSetHint }) => {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = usePopup("audio-output");
   const [outputs, setOutputs] = useState<AudioOutputs | null>(null);
   const [busy, setBusy] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);

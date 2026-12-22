@@ -31,6 +31,7 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - run: npm ci
         working-directory: ui
+      - run: npm run check-search
       - run: npm run build   # tsc -b, then vite build
         working-directory: ui
 

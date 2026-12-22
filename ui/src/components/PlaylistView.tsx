@@ -24,6 +24,7 @@ import {
 import { patternLoopSteps, type ArrangementClip, type AutomationClip, type AutomationTarget, type PluginDescriptor, type Project, type Telemetry } from "../types";
 import { PatternShadow } from "./PatternShadow";
 import { AudioThumb, ClipWaveform, audioClipPath, audioClipSound } from "./ClipWaveform";
+import { usePopup } from "../actions/popups";
 import { ConfirmDelete, PatternMenu, RenameField } from "./PatternMenu";
 import { beginDrag, useDropTarget } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
@@ -429,7 +430,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   });
 
   // Automation clips: pick a target, then move, resize and edit the curve.
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = usePopup("automation");
   const autoBtnRef = useRef<HTMLButtonElement>(null);
   const editingAuto = editingAutomationId ?? null;
   const setEditingAuto = (update: number | null | ((cur: number | null) => number | null)) =>

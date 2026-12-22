@@ -18,6 +18,7 @@ import {
   Minimize2,
 } from "lucide-react";
 import { patternLoopSteps, type Channel, type Pattern, type PianoNote, type Telemetry } from "../types";
+import { useCommands } from "../actions/commandStore";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
 import { accent, accentHi, accentRgb } from "../settings/accent";
 
@@ -986,6 +987,11 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     onSetHint(`Duplicated ${pluralNotes(created.length)}`);
   };
 
+  const clearNotes = () => {
+    commit([]);
+    setSelected(new Set());
+  };
+
   const quantize = () => {
     if (notesRef.current.length === 0) return;
     const sel = selectedRef.current;
@@ -1011,6 +1017,16 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     v.scrollX = center * getLayout().stepW - gridW / 2;
     clampView();
   };
+
+  useCommands(
+    "piano-roll",
+    channel && notes.length > 0
+      ? [
+          { id: "roll.quantize", title: "Quantize notes", group: "Piano roll", keywords: "snap grid timing выровнять ноты по сетке квантизация", run: quantize },
+          { id: "roll.clear", title: "Clear all notes of the channel", group: "Piano roll", keywords: "delete empty удалить очистить ноты", run: clearNotes },
+        ]
+      : [],
+  );
 
   // FL-style Piano Roll shortcuts (while focused):
   // Ctrl+B duplicate, Ctrl+C/X/V copy/cut/paste, Ctrl+Z/Y/Shift+Z undo/redo,
@@ -1768,10 +1784,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           </button>
           <button
             className="icon-btn sm"
-            onClick={() => {
-              commit([]);
-              setSelected(new Set());
-            }}
+            onClick={clearNotes}
             disabled={!channel || notes.length === 0}
             title="Clear all notes in this channel"
           >

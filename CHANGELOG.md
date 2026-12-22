@@ -8,7 +8,7 @@
 - Plugins installed for one user only are found too (`~/Library/Audio/Plug-Ins`, `%LOCALAPPDATA%\Programs\Common\VST3`, `~/.vst3`, `~/.vst`).
 - Undo and redo for the whole project (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z). The Edit history panel lists every edit by name; click one to go back to it.
 - Unsaved work is copied every few seconds, away from your project file. After a crash, or after quitting without saving, Ghostnote offers it back at the next start.
-- Search commands, windows and single settings with Ctrl/Cmd+K, and open them right at the field you need.
+- Search commands, windows and single settings with Ctrl/Cmd+K, and open them right at the field you need. In English and Russian: exports, patterns, the selected channel, audio output, MIDI input and recording settings are there too.
 - A Settings window with a search, sections, marks on what you changed, a reset for each setting, and all of it as JSON to copy to another computer. New ones: zoom, browser side, status bar, reopening the last project, following the playhead, and hearing sounds and notes as you click them.
 - Change any keyboard shortcut in Help > Keyboard shortcuts. It warns when the keys are taken.
 - Open piano rolls can be reordered by dragging their tabs. Drag the borders of the mixer's effects and the playlist's pattern list. Double-click a title bar to fill the workspace with that window.
