@@ -99,8 +99,6 @@ Everything the user can do or open must be found by the command search (Ctrl/Cmd
 - Ghostnote Guitar (`crates/guitar-vst`) is our own VST3. `npm run build-guitar` (from `ui/`) builds it into `plugins/vst3`; restart the app to load a new build.
   Its parameter ids and class id are saved in projects, so never change or reorder them.
   With it built, `cargo test -p ghostnote-cli -- --ignored` checks VST rendering through the MCP server.
-- Ghostnote Orchestra (`crates/orchestra-vst`, `npm run build-orchestra`) is our other VST3, and the same rules apply: projects save
-  parameter ids, the class id and an instrument's place in `MODELS`, so only add at the end. It uses nothing of the guitar's crate: each plugin is released on its own.
 - To smoke-test a VST outside the app: `cargo run -p vst-host --example probe -- "plugins/vst3/Dexed.vst3"`.
 - Plugin windows have one file per system in `crates/vst-host/src/editor`. CI opens the windows of real plugins on macOS and Linux
   and keeps pictures of them with the run. Look at those after a change there. To try one yourself, with the plugin's full path:

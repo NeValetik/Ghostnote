@@ -74,13 +74,12 @@ jobs:
       - run: cargo test -p engine
       - run: cargo test -p vst-host --lib
       - run: cargo test -p ghostnote-cli
-      - name: Ghostnote Guitar and Orchestra, and VST rendering with the guitar
+      - name: Ghostnote Guitar, and VST rendering with it
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          cargo test --release -p ghostnote-guitar -p ghostnote-orchestra
-          node ui/scripts/build-plugin.mjs guitar
-          node ui/scripts/build-plugin.mjs orchestra
+          cargo test --release -p ghostnote-guitar
+          node ui/scripts/build-guitar.mjs
           cargo test -p ghostnote-cli -- --ignored
 
   windows:

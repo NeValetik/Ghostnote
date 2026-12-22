@@ -19,8 +19,6 @@ ghostnote_instruments) or a `sample`. Drums: use `hits` strings such as \"x...x.
 notes. VST plugins work like built-in instruments: give a `preset` and set `params` as text in the plugin's own units \
 ({\"Amp\":\"Crunch\",\"Gain\":\"65\"}); ghostnote_plugin lists both. For guitars prefer the VST `Ghostnote Guitar` if it is \
 installed (electric, acoustic and bass presets, plays chords by itself), else the built-in `pluck` with strum: 0.4. \
-For orchestral instruments (strings, winds, brass, timpani, harp, choir) use the VST `Ghostnote Orchestra` if it is \
-installed: set `Instrument` and `Articulation`, one channel for each instrument. \
 Put repeated sections on the arrangement rather than copying patterns. A recording (a vocal, a loop) is a sample channel placed on the arrangement by `channel`. Effects go on a channel, a bus or master by \
 name (reverb, delay, compressor...). To sound less mechanical set `humanize` (0.3-0.6) on played instruments; to glue a \
 drum kit, give its channels the same `bus`; for swells and fades use `automation`. Example: {\"project\":\"song.gnote\",\"bpm\":96,\"channels\":[\
