@@ -25,7 +25,7 @@ Try the [live demo](https://ghostnotedaw.com/preview/) in your browser · no ins
 
 Ghostnote is a digital audio workstation written in Rust with a React interface in a Tauri shell.
 Sketch beats in the step sequencer, write melodies in the piano roll, arrange patterns into a song,
-and mix everything through a 14-insert mixer with an effect chain. Bring your own sounds with
+and mix everything through a 16-insert mixer with an effect chain. Bring your own sounds with
 VST2/VST3 plugins or the open **DSPF** plugin format.
 
 > **Status: `1.2.0`.** The core workflow works end to end: sequence, arrange, mix, export. The installers are not
@@ -58,12 +58,12 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
   maximize it, or resize it by its edges. Your layout is remembered between sessions, and
   **View → Reset window layout** brings the default back.
 - **Channel Rack.** 16 and 32 step grids, per-channel volume and pan, mute and solo, swing,
-  four switchable patterns, and drag-and-drop for samples and plugins.
+  up to 128 patterns, and drag-and-drop for samples and plugins.
 - **Piano Roll.** Click-to-preview keyboard, snap (`1/4`, `1/8`, `1/16`, `1/32`), draw, move and
   resize notes, a velocity lane, and live playhead. Play notes from your computer keyboard.
 - **Playlist.** Arrange patterns on tracks, loop, slice, mute and seek along a ruler. Tempo and time
   signature can change anywhere in the song.
-- **Mixer.** Master plus 14 inserts, 8 effect slots per insert with drag-and-drop ordering and
+- **Mixer.** Master plus 16 inserts, 8 effect slots per insert with drag-and-drop ordering and
   bypass, live level meters.
 - **Recording.** One click records a microphone or an instrument onto the playlist: count-in, live
   waveform, hearing yourself with or without effects, repeated takes to choose from, and takes that
@@ -96,8 +96,8 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
   Percussion (rimshot, cowbell, wood block, shaker, tambourine, conga, triangle), an 8-voice **SubSynth**
   (saw, square, triangle, sine, resonant filter, ADSR), **Ghostnote Pluck** (a plucked-string guitar
   and bass with brightness, pick position and drive) and a sampler.
-- **Built-in effects.** A 7-band parametric equalizer with a live spectrum, a limiter and a
-  master tone control.
+- **Built-in effects.** A 7-band parametric equalizer with a live spectrum, a 3-band EQ, compressor,
+  reverb, delay, chorus, saturator, soft clipper, limiter and a master tone and width control.
 - **Vocal effects.** Pitch correction (**Ghostnote Tune**), harmonies in the song's key, a vocal strip, a
   de-esser, a noise gate and a doubler, also as ready-made chains.
 - **VST2 / VST3 hosting.** Load third-party instruments and effects. Plugins are scanned from
@@ -124,7 +124,7 @@ effects and the open **DSPF** format.
 
 - **Instruments** take MIDI notes from the step sequencer, the piano roll and your computer keyboard,
   and appear in the Channel Rack like any built-in instrument.
-- **Effects** go into any of the 8 slots on each of the 14 mixer inserts, with drag-and-drop
+- **Effects** go into any of the 8 slots on each of the 16 mixer inserts, with drag-and-drop
   ordering and bypass.
 - **Parameters.** Up to 256 parameters per plugin are exposed for automation-style control from the UI.
 - **Discovery.** Plugins are found in `plugins/vst3`, `plugins/vst2`, the folders you add under
