@@ -4,6 +4,19 @@
 
 ### Added
 
+- Undo and redo for the whole project (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z). The Edit history panel lists every edit by name; click one to go back to it.
+- Unsaved work is copied every few seconds, away from your project file. After a crash, or after quitting without saving, Ghostnote offers it back at the next start.
+- Search commands, windows and single settings with Ctrl/Cmd+K, and open them right at the field you need.
+- A Settings window with a search, sections, marks on what you changed, a reset for each setting, and all of it as JSON to copy to another computer. New ones: zoom, browser side, status bar, reopening the last project, following the playhead, and hearing sounds and notes as you click them.
+- Change any keyboard shortcut in Help > Keyboard shortcuts. It warns when the keys are taken.
+- Open piano rolls can be reordered by dragging their tabs. Drag the borders of the mixer's effects and the playlist's pattern list. Double-click a title bar to fill the workspace with that window.
+- A rounded look. The compact, square one is in Settings.
+- Guides that point at the real controls, from a first beat to automation, versions and effects. The welcome window appears once, the first time; after that, the guides are in Settings and in the Help menu.
+- Profiles on this computer. The name of the one in use is written into the versions you save.
+- Groups and sends: a mixer track can go into another one, and send part of its sound to others. Playback, exports and stems all follow it.
+- Sidechain for the built-in compressor: any mixer track can drive it.
+- Sample editor, from a channel's right-click menu: start and end, fades, reverse, loop, a filter, and slicing a sample into a pattern by its hits.
+- Time-stretch: samples follow the song's tempo or take any length without changing pitch.
 - Recording. Press Record or Shift+R and sing: the take lands on the playlist in time with the song, with a count-in and a live waveform. Choose the microphone and its input, hear yourself directly or through the effects, repeat a few bars and pick the best pass, and record again from the same spot with one click. Recording over an older take keeps it, muted, on a track below. A timing test corrects slow audio hardware. See `docs/RECORDING.md`.
 - Vocal effects: Ghostnote Tune (pitch correction, from natural to robotic), Ghostnote Harmony (up to three voices in the song's key), Vocal Strip, De-Esser, Noise Gate and Vocal Doubler. Five ready-made chains put them on a mixer track in one click, in the key of the song.
 - Effects show named choices as lists, and the vocal ones show what they are doing: the note being sung and the note it is moved to, or how much they turn down.
@@ -13,6 +26,9 @@
 
 ### Fixed
 
+- Windows can be moved in the desktop app: take one by its tab or by the dots on its title bar. Arrows on the window under the pointer show the places it can go, and a label says what a drop will do. Floating windows dock the same way. The other windows keep their size, and borders are easier to grab.
+- Dock window puts the mixer back at the bottom and the browser at its side, not always on the right.
+- Folders inside a sample pack open on the first click. It took two.
 - Effects and VSTs that answer late no longer put their track behind the others, in playback and in exports.
 - A note right at the border of two sound blocks could play a sample early, or twice when a pattern repeated.
 - The playlist is as long as the song, and has as many tracks as it needs. It stopped at 32 bars and 8 tracks: the playhead jumped back to the start while the song played on, and clips further along couldn't be edited. While the song plays, the view now follows the playhead.
