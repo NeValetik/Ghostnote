@@ -726,6 +726,9 @@ impl AudioState {
         let wrap_frame = (((song_len - block_start) / steps_per_sample) as usize).min(frames - 1);
         let last = frames - 1;
         let bpm = self.bpm as f64;
+        // Adding up blocks leaves the playhead a hair off. Whatever is less than half a sample
+        // away from the end belongs to the next block, so nothing plays early or twice.
+        let hair = steps_per_sample * 0.5;
 
         let queue = |list: &[crate::render::NoteEvent],
                      cursor: &mut usize,
@@ -733,13 +736,13 @@ impl AudioState {
                      to: f64,
                      base_frame: usize,
                      out: &mut Vec<DspfEvent>| {
-            while *cursor < list.len() && list[*cursor].step < to {
+            while *cursor < list.len() && list[*cursor].step < to - hair {
                 let ev = list[*cursor];
                 *cursor += 1;
-                if ev.step < from {
+                if ev.step < from - hair {
                     continue;
                 }
-                let offset = (base_frame + ((ev.step - from) / steps_per_sample) as usize).min(last) as u32;
+                let offset = (base_frame + ((ev.step - from) / steps_per_sample).round() as usize).min(last) as u32;
                 ev.push_to(out, offset, bpm);
             }
         };
