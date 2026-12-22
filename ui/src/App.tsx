@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEMO_SONGS, dawBridge, isTauri, type DemoSongId } from "./bridge";
+import { isInstrumentPlugin } from "./pluginKind";
 import { AutomationMenuProvider } from "./automationMenu";
 import { placeAutomationClip, targetLabel, targetParts } from "./automation";
 import { ChannelRack } from "./components/ChannelRack";
@@ -1548,7 +1549,7 @@ export const App: React.FC = () => {
       songMode,
       metronome: project.metronome,
       qwerty: qwertyEnabled,
-      plugins: addablePlugins,
+      plugins: [...addablePlugins, ...discoveredVst.filter(isInstrumentPlugin)],
       undo: () => stepHistory("undo"),
       redo: () => stepHistory("redo"),
       play: handleTogglePlay,

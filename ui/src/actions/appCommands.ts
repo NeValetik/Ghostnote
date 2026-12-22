@@ -69,7 +69,7 @@ export interface AppCommandContext {
   files?: { create: () => void; open: () => void; save: () => void; saveAs: () => void; importFolder: () => void };
 }
 
-/** What the built-in instruments are called by those who look for them. */
+/** What the built-in instruments and our own plugins are called by those who look for them. */
 const INSTRUMENT_WORDS: Record<string, string> = {
   "org.depeche.kick": "drum bass бочка барабан кик",
   "org.depeche.snare": "drum малый барабан снейр",
@@ -80,6 +80,8 @@ const INSTRUMENT_WORDS: Record<string, string> = {
   "org.depeche.percussion": "drum rimshot cowbell wood block shaker tambourine conga triangle перкуссия римшот ковбелл шейкер бубен конга треугольник",
   "org.depeche.sub-synth": "bass lead pad синтезатор бас",
   "org.depeche.pluck": "guitar string гитара струна",
+  "ext.vst3.ghostnote-orchestra":
+    "strings violin cello flute oboe clarinet trumpet horn trombone tuba timpani harp piano organ choir brass woodwind symphony оркестр струнные скрипка виолончель флейта гобой кларнет труба валторна тромбон туба литавры арфа пианино орган хор духовые симфонический",
 };
 
 const PANELS: { id: DockPanelId; title: string; shortcut?: string; keywords: string }[] = [
