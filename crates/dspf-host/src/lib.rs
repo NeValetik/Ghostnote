@@ -49,12 +49,19 @@ pub struct ParamInfo {
     pub default_value: f32,
 }
 
-/// Unified runtime interface over both built-in Rust plugins and external C-ABI plugins.
+impl ParamInfo {
+    /// The names of a choice's values, in order; empty for a parameter that is a plain number.
+    pub fn choices(&self) -> Vec<&str> {
+        if self.unit.contains('|') { self.unit.split('|').collect() } else { Vec::new() }
+    }
+}
+
 /// Sent to a sampler just before a note-on: play the file from this many seconds in...
 pub const PARAM_REGION_START: u32 = 0xFFFF_0001;
 /// ...and stop it after this many seconds. Both apply to that one note.
 pub const PARAM_REGION_LEN: u32 = 0xFFFF_0002;
 
+/// Unified runtime interface over both built-in Rust plugins and external C-ABI plugins.
 pub trait PluginInstance: Send {
     fn reset(&mut self, sample_rate: f32);
     fn params(&self) -> &[ParamInfo];
@@ -67,6 +74,14 @@ pub trait PluginInstance: Send {
         events: &[DspfEvent],
         host: &DspfHostInfo,
     );
+    /// How many samples later the output comes than the input.
+    fn latency(&self) -> u32 {
+        0
+    }
+    /// Live values for the plugin's window; see `DspfPlugin::meters`.
+    fn meters(&self) -> [f32; 4] {
+        [0.0; 4]
+    }
     /// Start `note` as if it had already been sounding for `elapsed_secs`, releasing whatever was
     /// playing before. Used when playback starts in the middle of a note. Returns false when the
     /// plugin can't start a note part-way (a synth, say), and then nothing is changed.
@@ -115,6 +130,14 @@ impl<P: DspfPlugin> PluginInstance for BuiltinInstance<P> {
 
     fn set_param(&mut self, id: u32, value: f32) {
         self.plugin.set_param(id, value);
+    }
+
+    fn latency(&self) -> u32 {
+        self.plugin.latency()
+    }
+
+    fn meters(&self) -> [f32; 4] {
+        self.plugin.meters()
     }
 
     fn process(

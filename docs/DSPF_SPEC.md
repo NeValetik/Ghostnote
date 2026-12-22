@@ -85,6 +85,10 @@ typedef struct {
 } DspfPluginDescriptor;
 ```
 
+`unit` is what the value is measured in, such as `"Hz"` or `"dB"`. A parameter that is a choice names its
+values there instead, separated by bars: `"Off|On"` or `"Low|Medium|High"`. Its `min` is 0, its `max` is the
+number of choices less one, and hosts show a list instead of a knob.
+
 ---
 
 ## 3. Real-Time Threading Rules

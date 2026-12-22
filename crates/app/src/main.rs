@@ -1199,8 +1199,12 @@ impl DepecheApp {
                                                                 );
                                                             }
 
-                                                            let val_txt = if (p.max - p.min) <= 10.0
+                                                            let choices = p.choices();
+                                                            let val_txt = if let Some(name) =
+                                                                choices.get(val.round() as usize)
                                                             {
+                                                                name.to_string()
+                                                            } else if (p.max - p.min) <= 10.0 {
                                                                 format!("{val:.1} {}", p.unit)
                                                             } else {
                                                                 format!("{val:.0} {}", p.unit)

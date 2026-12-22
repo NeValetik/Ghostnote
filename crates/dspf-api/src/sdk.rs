@@ -3,6 +3,9 @@
 use crate::ffi::{DspfCategory, DspfEvent, DspfHostInfo};
 
 /// Safe metadata describing a plugin parameter.
+///
+/// A parameter that is a choice has whole-number values from 0 and names them in its unit,
+/// separated by bars: `ParamSpec::new(0, "Listen", "Off|On", 0.0, 1.0, 0.0)`.
 #[derive(Debug, Clone)]
 pub struct ParamSpec {
     pub id: u32,
@@ -66,6 +69,18 @@ pub trait DspfPlugin: Send + 'static {
 
     /// Write a parameter value by its `id`.
     fn set_param(&mut self, id: u32, value: f32);
+
+    /// How many samples later the output comes than the input. The host delays everything else to
+    /// match, so the effect stays in time. It may change with a parameter.
+    fn latency(&self) -> u32 {
+        0
+    }
+
+    /// Up to four live values for the plugin's window: a detected pitch, a gain reduction. What
+    /// they mean is up to the plugin.
+    fn meters(&self) -> [f32; 4] {
+        [0.0; 4]
+    }
 
     /// Render or process a stereo audio block.
     ///
