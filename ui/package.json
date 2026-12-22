@@ -11,6 +11,7 @@
     "tauri:dev": "node run-tauri.mjs dev",
     "tauri:build": "node run-tauri.mjs build",
     "fetch-plugins": "node scripts/fetch-plugins.mjs",
+    "official-plugins": "node scripts/official-plugins.mjs",
     "build-guitar": "node scripts/build-guitar.mjs"
   },
   "dependencies": {
