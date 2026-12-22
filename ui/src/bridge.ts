@@ -1807,6 +1807,16 @@ export const dawBridge = {
     if (isTauri) return invoke<void>("cancel_export");
   },
 
+  /** Opens the folder of the last export, with the file selected. */
+  async showExport() {
+    if (isTauri) return invoke<void>("show_export");
+  },
+
+  /** Stops the running export and closes the window. */
+  async quitAnyway() {
+    if (isTauri) return invoke<void>("quit_anyway");
+  },
+
   /** Replaces an instrument by a recording of it. Null if it was cancelled (`cancelExport`). */
   async freezeChannel(channelId: number): Promise<Project | null> {
     if (isTauri) return invoke<Project | null>("freeze_channel", { channelId });
@@ -1824,11 +1834,14 @@ export const dawBridge = {
     return () => void stop.then((fn) => fn());
   },
 
-  /** Export progress (0..1), then done or failed. */
+  /** Export progress (0..1), then done, failed or cancelled. */
   onExportEvents(handlers: {
     progress: (p: number) => void;
     done: (r: ExportDone) => void;
     failed: (error: string) => void;
+    cancelled: () => void;
+    /** The window was asked to close, and stays because an export runs. */
+    keepsOpen: () => void;
   }): () => void {
     if (!isTauri) return () => {};
     const stops: UnlistenFn[] = [];
@@ -1840,6 +1853,8 @@ export const dawBridge = {
     add<number>("export-progress", handlers.progress);
     add<ExportDone>("export-done", handlers.done);
     add<string>("export-failed", handlers.failed);
+    add<null>("export-cancelled", handlers.cancelled);
+    add<null>("export-keeps-open", handlers.keepsOpen);
     return () => {
       active = false;
       stops.forEach((fn) => fn());

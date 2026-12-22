@@ -163,7 +163,7 @@ export const GUIDES: Guide[] = [
       },
       {
         title: "Export",
-        text: "File > Export song makes a WAV or MP3, or stems with one WAV per mixer track. It exports the playlist, so place your patterns there first.",
+        text: "File > Export song makes a WAV or MP3, or stems with one WAV per mixer track. It exports the playlist, so place your patterns there first. It runs in the background, so you can keep working.",
         target: ".tb-menu-item:first-child",
       },
     ],

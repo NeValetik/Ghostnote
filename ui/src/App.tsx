@@ -29,6 +29,8 @@ import { getSetting, setSetting, useSetting } from "./settings/settings";
 import { useAppearance } from "./settings/useAppearance";
 import { editHistory } from "./history";
 import { AgentsStatus, agentDialogs, connectAgents } from "./agents";
+import { ExportNotice, ExportStatus, exportDialogs } from "./exporting";
+import { cancelExport, connectExports, showExport, useHasExported, useIsExporting } from "./exporting/exportJob";
 import { EditHistoryView } from "./history/EditHistoryView";
 import { useAutosave } from "./recovery/useAutosave";
 import { recoveryDialogs } from "./recovery";
@@ -179,6 +181,8 @@ export const App: React.FC = () => {
   }, [project, fxWindows]);
   const qwertyEnabled = useSetting("input.qwerty");
   const showStatusBar = useSetting("layout.statusBar");
+  const exporting = useIsExporting();
+  const hasExported = useHasExported();
   useAppearance();
   const [focusedPane, setFocusedPane] = useState<PaneId | null>("rack");
   const paneFocus = useMemo(() => ({ focused: focusedPane, setFocused: setFocusedPane }), [focusedPane]);
@@ -539,6 +543,11 @@ export const App: React.FC = () => {
     onTake: setSelectedChannelId,
     onSetHint: setHintText,
   });
+
+  // No sound into a microphone that is recording.
+  const recordingRef = useRef(false);
+  recordingRef.current = recorder.busy;
+  useEffect(() => connectExports(setHintText, () => recordingRef.current), []);
   const recordedNotesRef = useRef<(list: { channelId: number; note: PianoNote }[]) => void>(() => {});
   const noteRecorder = useNoteRecorder({
     project,
@@ -1543,6 +1552,9 @@ export const App: React.FC = () => {
           unfreeze: () => void freezing.unfreeze(ch.id),
         })(project.channels.find((c) => c.id === selectedChannelId)),
       cancelFreeze: freezing.busy != null ? freezing.cancel : undefined,
+      exporting,
+      cancelExport,
+      showExport: hasExported ? showExport : undefined,
       editorExpanded,
       toggleEditorExpanded: () => setEditorExpanded((v) => !v),
       addSampleFolder: handleAddSampleFolder,
@@ -1570,6 +1582,7 @@ export const App: React.FC = () => {
   );
 
   const dialogs = [
+    ...exportDialogs(),
     ...appDialogs({
       project,
       sampleRate,
@@ -1625,6 +1638,7 @@ export const App: React.FC = () => {
     >
     <div className="daw-root">
       <VersionNotice />
+      <ExportNotice statusBar={showStatusBar} />
       <DialogHost dialogs={dialogs} />
       <GuideOverlay />
       <TopMenuBar
@@ -1832,6 +1846,7 @@ export const App: React.FC = () => {
               COPY {new Date(lastCopy).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
             </button>
           )}
+          <ExportStatus />
           <AgentsStatus />
           <span className="status-item">{project.channels.length} CH</span>
           <MidiInputMenu selectedChannelId={selectedChannelId} onSetHint={setHintText} />

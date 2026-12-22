@@ -130,6 +130,13 @@ export const SETTINGS = {
     keywords: "autosave file автосохранение файл",
     default: false,
   }),
+  "export.sound": toggle({
+    section: "Export",
+    label: "Sound when an export ends",
+    description: "A short chime when the file is ready, and a lower one if something went wrong. Never while you record sound.",
+    keywords: "chime notification done finished bell alert render звук сигнал уведомление экспорт готов закончен",
+    default: true,
+  }),
   "history.limit": number({
     section: "Saving",
     label: "Undo steps to keep",

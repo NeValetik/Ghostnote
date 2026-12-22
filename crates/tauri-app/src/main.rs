@@ -12,12 +12,13 @@ use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance};
 use vst_host::{EditorHandle, EditorWindow, VstFile, VstFormat, VstInfo};
 use engine::{
     ArrangementClip, AudioChannelInit, AutomationClip, AudioEngine, AudioTelemetry, Channel, EffectSlot,
-    EngineCommand, ExportFormat, FX_SLOTS, MIXER_INSERTS, Pattern, PianoNote,
-    PluginGarbage, Project, RecordPhase, RenderChannel, RenderFxSlot, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
+    EngineCommand, FX_SLOTS, MIXER_INSERTS, Pattern, PianoNote,
+    PluginGarbage, Project, RecordPhase, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
 };
 mod agent_clients;
 mod agents;
 mod document;
+mod export;
 mod freeze;
 mod history;
 mod midi_in;
@@ -28,6 +29,8 @@ mod samples;
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
+
+use export::{FxScope, GraphPlan, PlannedChannel, PlannedFx, PlannedPlugin, PlannedVst};
 
 const CHANNEL_PALETTE: [[u8; 3]; 8] = [
     [224, 106, 78],  // terracotta
@@ -298,6 +301,7 @@ struct DawState {
 }
 
 /// A VST that isn't loaded at the moment.
+#[derive(Clone)]
 struct Resting {
     plugin_id: String,
     state: vst_host::PluginState,
@@ -582,23 +586,11 @@ impl DawState {
         Ok(inst)
     }
 
-    fn render_fx_instance(
-        &mut self,
-        bus: usize,
-        slot: usize,
-        fx: &EffectSlot,
-        sample_rate: f32,
-    ) -> Result<Box<dyn PluginInstance>, String> {
+    fn plan_fx(&self, bus: usize, slot: usize, fx: &EffectSlot, sample_rate: f32) -> Result<PlannedPlugin, String> {
         if let Some((format, path)) = self.vst_location_for_id(&fx.plugin_id, fx.plugin_path.as_deref()) {
-            let (mut inst, _info, copy) = vst_host::load(format, &path, sample_rate)?;
             let state = self.fx_editors.get(&(bus, slot)).and_then(|live| live.get_state());
-            let restored = state.is_some_and(|st| copy.set_state(&st));
-            if !restored {
-                for &(pid, val) in &fx.param_values {
-                    inst.set_param(pid, val);
-                }
-            }
-            return Ok(inst);
+            let params = fx.param_values.clone();
+            return Ok(PlannedPlugin::Vst(Box::new(PlannedVst { format, path, sample_rate, state, params, resting: None })));
         }
         let mut inst = self
             .registry
@@ -607,60 +599,42 @@ impl DawState {
         for &(pid, val) in &fx.param_values {
             inst.set_param(pid, val);
         }
-        Ok(inst)
+        Ok(PlannedPlugin::Ready(inst))
     }
 
-    /// Fresh plugin instances for an offline render: `only` limits it to some instruments, `fx`
-    /// says which mixer effect chains to build. Anything that fails to load is skipped (logged).
-    fn build_render_graph(
-        &mut self,
-        project: &Project,
-        sample_rate: f32,
-        only: Option<&[u32]>,
-        fx: FxScope,
-    ) -> RenderGraph {
+    /// The plugins for an offline render: `only` limits it to some instruments, `scope` says which
+    /// mixer effect chains it has. Anything that can't be made is skipped (logged).
+    fn plan_render(&mut self, project: &Project, sample_rate: f32, only: Option<&[u32]>, scope: &FxScope) -> GraphPlan {
         let mut channels = Vec::new();
         let tempos = project.tempo_map().tempos();
         for ch in &project.channels {
             if only.is_some_and(|ids| !ids.contains(&ch.id)) || project.is_frozen(ch) {
                 continue;
             }
-            match self.render_instance(ch, &tempos, sample_rate) {
-                Ok(plugin) => channels.push(RenderChannel { channel_id: ch.id, plugin }),
+            match self.plan_instance(ch, &tempos, sample_rate) {
+                Ok(plugin) => channels.push(PlannedChannel { channel_id: ch.id, name: ch.name.clone(), plugin }),
                 Err(err) => log::warn!("Export: skipping {}: {err}", ch.name),
             }
         }
-        let mut insert_fx: Vec<Vec<RenderFxSlot>> = Vec::with_capacity(MIXER_INSERTS);
-        for (b, ins) in project.mixer.iter().enumerate() {
-            let mut chain = Vec::new();
-            let wanted = match &fx {
-                FxScope::All => true,
-                FxScope::Inserts(list) => list.contains(&(b + 1)),
-            };
-            if wanted {
-                for (slot, fx_opt) in ins.effects.iter().enumerate() {
-                    if let Some(fx) = fx_opt.as_ref().filter(|f| f.enabled) {
-                        match self.render_fx_instance(b + 1, slot, fx, sample_rate) {
-                            Ok(plugin) => chain.push(RenderFxSlot::new(slot, plugin, fx.mix)),
-                            Err(err) => log::warn!("Export: skipping FX {}: {err}", fx.name),
-                        }
-                    }
+        let chain = |bus: usize, effects: &[Option<EffectSlot>]| -> Vec<PlannedFx> {
+            let mut planned = Vec::new();
+            for (slot, fx) in effects.iter().enumerate() {
+                let Some(fx) = fx.as_ref().filter(|f| f.enabled) else { continue };
+                match self.plan_fx(bus, slot, fx, sample_rate) {
+                    Ok(plugin) => planned.push(PlannedFx { slot, mix: fx.mix, name: fx.name.clone(), plugin }),
+                    Err(err) => log::warn!("Export: skipping effect {}: {err}", fx.name),
                 }
             }
-            insert_fx.push(chain);
-        }
-        let mut master_fx: Vec<RenderFxSlot> = Vec::new();
-        if matches!(fx, FxScope::All) {
-            for (slot, fx_opt) in project.master_effects.iter().enumerate() {
-                if let Some(fx) = fx_opt.as_ref().filter(|f| f.enabled) {
-                    match self.render_fx_instance(0, slot, fx, sample_rate) {
-                        Ok(plugin) => master_fx.push(RenderFxSlot::new(slot, plugin, fx.mix)),
-                        Err(err) => log::warn!("Export: skipping Master FX {}: {err}", fx.name),
-                    }
-                }
-            }
-        }
-        RenderGraph { channels, insert_fx, master_fx }
+            planned
+        };
+        let wanted = |bus: usize| match scope {
+            FxScope::All => true,
+            FxScope::Inserts(list) => list.contains(&bus),
+        };
+        let inserts = project.mixer.iter().enumerate();
+        let insert_fx = inserts.map(|(b, ins)| if wanted(b + 1) { chain(b + 1, &ins.effects) } else { Vec::new() }).collect();
+        let master_fx = if matches!(scope, FxScope::All) { chain(0, &project.master_effects) } else { Vec::new() };
+        GraphPlan { channels, insert_fx, master_fx }
     }
 
     fn sync_all_channels_to_engine(&mut self) {
@@ -740,36 +714,29 @@ impl DawState {
     /// for VSTs a copy of the live plugin's full state (including edits made in its window),
     /// otherwise the channel's parameter values.
     fn render_instance(&mut self, ch: &Channel, tempos: &[f32], sample_rate: f32) -> Result<Box<dyn PluginInstance>, String> {
-        if ch.plugin_id == SAMPLER_ID {
-            let sound = self.render_sound(ch, tempos)?;
-            let mut inst: Box<dyn PluginInstance> = Box::new(SamplerInstance::new(sound, sample_rate));
-            for &(pid, val) in &ch.param_values {
-                inst.set_param(pid, val);
-            }
-            return Ok(inst);
-        }
-        if let Some((format, path)) = self.vst_location(ch) {
-            let (mut inst, _info, copy) = vst_host::load(format, &path, sample_rate)?;
-            let state = self.editors.get(&ch.id).and_then(|live| live.get_state());
-            let restored = state.is_some_and(|st| copy.set_state(&st));
-            if !restored {
-                for &(pid, val) in &ch.param_values {
-                    inst.set_param(pid, val);
-                }
-                if let Some(resting) = self.resting.get(&ch.id) {
-                    resting.wake(ch, &copy, &mut *inst);
-                }
-            }
-            return Ok(inst);
-        }
-        let mut inst = self
-            .registry
-            .instantiate(&ch.plugin_id, sample_rate)
-            .map_err(|e| e.to_string())?;
+        self.plan_instance(ch, tempos, sample_rate)?.make()
+    }
+
+    /// The same, but a VST is only noted down with its settings, to be loaded later.
+    fn plan_instance(&mut self, ch: &Channel, tempos: &[f32], sample_rate: f32) -> Result<PlannedPlugin, String> {
+        let mut inst: Box<dyn PluginInstance> = if ch.plugin_id == SAMPLER_ID {
+            Box::new(SamplerInstance::new(self.render_sound(ch, tempos)?, sample_rate))
+        } else if let Some((format, path)) = self.vst_location(ch) {
+            return Ok(PlannedPlugin::Vst(Box::new(PlannedVst {
+                format,
+                path,
+                sample_rate,
+                state: self.editors.get(&ch.id).and_then(|live| live.get_state()),
+                params: ch.param_values.clone(),
+                resting: self.resting.get(&ch.id).map(|r| (r.clone(), ch.clone())),
+            })));
+        } else {
+            self.registry.instantiate(&ch.plugin_id, sample_rate).map_err(|e| e.to_string())?
+        };
         for &(pid, val) in &ch.param_values {
             inst.set_param(pid, val);
         }
-        Ok(inst)
+        Ok(PlannedPlugin::Ready(inst))
     }
 
     fn plugin_descriptors(&mut self) -> Vec<PluginDescriptorDto> {
@@ -2166,276 +2133,6 @@ fn set_position(state: State<AppState>, step: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// The plugin instances an offline render needs.
-struct RenderGraph {
-    channels: Vec<RenderChannel>,
-    insert_fx: Vec<Vec<RenderFxSlot>>,
-    master_fx: Vec<RenderFxSlot>,
-}
-
-/// Which mixer effect chains a render builds.
-enum FxScope {
-    /// Every insert chain and the master chain.
-    All,
-    /// Only these inserts (1-based); no master effects.
-    Inserts(Vec<usize>),
-}
-
-#[derive(Debug, Deserialize)]
-struct ExportOptionsDto {
-    /// "wav" or "mp3".
-    format: String,
-    /// WAV bit depth: 16, 24, or 32 (float).
-    bits: Option<u16>,
-    /// MP3 bitrate.
-    kbps: Option<u16>,
-    sample_rate: Option<u32>,
-}
-
-#[derive(Clone, Serialize)]
-struct ExportDoneDto {
-    path: String,
-    seconds: f32,
-    /// Number of files written (stems); absent for a single song.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    files: Option<usize>,
-    /// Gated programme loudness of the rendered song, in LUFS.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lufs: Option<f32>,
-    /// Highest sample of the rendered song, in dBFS.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    peak_db: Option<f32>,
-}
-
-/// Asks where to save, then renders the arrangement in the background. Progress arrives as
-/// `export-progress` (0..1) events, then `export-done` or `export-failed`. Returns the chosen
-/// path, or `None` if the dialog was cancelled.
-#[tauri::command]
-fn export_song(
-    app: tauri::AppHandle,
-    state: State<AppState>,
-    options: ExportOptionsDto,
-) -> Result<Option<String>, String> {
-    let (format, ext, label) = match options.format.as_str() {
-        "mp3" => (ExportFormat::Mp3 { kbps: options.kbps.unwrap_or(320) }, "mp3", "MP3 audio"),
-        _ => (ExportFormat::Wav { bits: options.bits.unwrap_or(24) }, "wav", "WAV audio"),
-    };
-    let file_name = {
-        let daw = state.daw.lock().map_err(|e| e.to_string())?;
-        if daw.exporting {
-            return Err("An export is already running".into());
-        }
-        if SongSchedule::build(&daw.project).length_steps <= 0.0 {
-            return Err("The arrangement is empty: place some patterns on the playlist first".into());
-        }
-        let stem: String = daw
-            .project
-            .name
-            .chars()
-            .map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c })
-            .collect();
-        format!("{}.{ext}", stem.trim())
-    };
-    // The lock is released while the dialog is open.
-    let Some(path) = rfd::FileDialog::new()
-        .set_title("Export song")
-        .add_filter(label, &[ext])
-        .set_file_name(&file_name)
-        .save_file()
-    else {
-        return Ok(None);
-    };
-
-    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
-    let sample_rate = options
-        .sample_rate
-        .filter(|sr| (22_050..=192_000).contains(sr))
-        .unwrap_or(daw.engine.sample_rate() as u32) as f32;
-    let project = daw.project.clone();
-    let RenderGraph { mut channels, mut insert_fx, mut master_fx } =
-        daw.build_render_graph(&project, sample_rate, None, FxScope::All);
-    daw.exporting = true;
-    let cancel = Arc::clone(&daw.export_cancel);
-    cancel.store(false, Ordering::Relaxed);
-    drop(daw);
-
-    let shown = path.display().to_string();
-    std::thread::Builder::new()
-        .name("depeche-export".into())
-        .spawn(move || {
-            let mut last = -1.0f32;
-            let result = engine::render_song_with_fx(
-                &project,
-                &mut channels,
-                &mut insert_fx,
-                &mut master_fx,
-                sample_rate,
-                |p| {
-                    if p - last >= 0.01 || p >= 1.0 {
-                        last = p;
-                        let _ = app.emit("export-progress", p);
-                    }
-                    !cancel.load(Ordering::Relaxed)
-                },
-            )
-            .and_then(|audio| {
-                engine::write_audio(&path, &audio, format)?;
-                let loud = engine::measure_loudness(&audio.left, &audio.right, audio.sample_rate);
-                Ok((audio.left.len() as f32 / audio.sample_rate as f32, loud))
-            });
-            // Plugin instances are torn down on the main thread, like the live ones.
-            let _ = app.run_on_main_thread(move || {
-                drop(channels);
-                drop(insert_fx);
-                drop(master_fx);
-            });
-            if let Ok(mut daw) = app.state::<AppState>().daw.lock() {
-                daw.exporting = false;
-            }
-            match result {
-                Ok((seconds, loud)) => {
-                    let _ = app.emit(
-                        "export-done",
-                        ExportDoneDto {
-                            path: path.display().to_string(),
-                            seconds,
-                            files: None,
-                            lufs: loud.integrated,
-                            peak_db: loud.sample_peak_db.is_finite().then_some(loud.sample_peak_db),
-                        },
-                    );
-                }
-                Err(err) => {
-                    let _ = std::fs::remove_file(&path);
-                    let _ = app.emit("export-failed", err);
-                }
-            }
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(Some(shown))
-}
-
-#[derive(Debug, Deserialize)]
-struct StemOptionsDto {
-    /// WAV bit depth: 16, 24, or 32 (float).
-    bits: Option<u16>,
-    sample_rate: Option<u32>,
-}
-
-/// Asks for a folder, then renders one WAV per mixer track into `<project> - stems` inside it.
-/// Same events as `export_song`; `export-done` carries the number of files. Returns the folder
-/// the stems go to, or `None` if the dialog was cancelled.
-#[tauri::command]
-fn export_stems(
-    app: tauri::AppHandle,
-    state: State<AppState>,
-    options: StemOptionsDto,
-) -> Result<Option<String>, String> {
-    let (project_name, groups) = {
-        let daw = state.daw.lock().map_err(|e| e.to_string())?;
-        if daw.exporting {
-            return Err("An export is already running".into());
-        }
-        if SongSchedule::build(&daw.project).length_steps <= 0.0 {
-            return Err("The arrangement is empty: place some patterns on the playlist first".into());
-        }
-        let groups = engine::stem_groups(&daw.project);
-        if groups.is_empty() {
-            return Err("No instrument plays in the arrangement, so there is nothing to export".into());
-        }
-        (daw.project.name.clone(), groups)
-    };
-    let Some(parent) = rfd::FileDialog::new().set_title("Export stems to…").pick_folder() else {
-        return Ok(None);
-    };
-    let clean: String = project_name
-        .chars()
-        .map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c })
-        .collect();
-    let dir = parent.join(format!("{} - stems", clean.trim()));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-
-    let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
-    let sample_rate = options
-        .sample_rate
-        .filter(|sr| (22_050..=192_000).contains(sr))
-        .unwrap_or(daw.engine.sample_rate() as u32) as f32;
-    let bits = options.bits.unwrap_or(24);
-    let project = daw.project.clone();
-    let length = engine::stem_length_samples(&project, sample_rate as u32);
-
-    // Every stem gets its own project (only its instruments heard) and its own plugin instances.
-    let mut jobs = Vec::with_capacity(groups.len());
-    for (i, group) in groups.iter().enumerate() {
-        let stem = engine::stem_project(&project, group);
-        let needs = engine::stem_needs(&project, group);
-        let fx = FxScope::Inserts(needs.inserts);
-        let graph = daw.build_render_graph(&stem, sample_rate, Some(&needs.channel_ids), fx);
-        let file = dir.join(format!("{}.wav", engine::stem_file_stem(i, group)));
-        jobs.push((stem, graph, file));
-    }
-    daw.exporting = true;
-    let cancel = Arc::clone(&daw.export_cancel);
-    cancel.store(false, Ordering::Relaxed);
-    drop(daw);
-
-    let shown = dir.display().to_string();
-    std::thread::Builder::new()
-        .name("ghostnote-stems".into())
-        .spawn(move || {
-            let total = jobs.len();
-            let mut written: Vec<PathBuf> = Vec::new();
-            let mut seconds = 0.0f32;
-            let mut last = -1.0f32;
-            let mut result: Result<(), String> = Ok(());
-            for (i, (stem, graph, file)) in jobs.iter_mut().enumerate() {
-                let RenderGraph { channels, insert_fx, master_fx } = graph;
-                let rendered = engine::render_song_with_fx(stem, channels, insert_fx, master_fx, sample_rate, |p| {
-                    let overall = (i as f32 + p) / total as f32;
-                    if overall - last >= 0.01 || overall >= 1.0 {
-                        last = overall;
-                        let _ = app.emit("export-progress", overall);
-                    }
-                    !cancel.load(Ordering::Relaxed)
-                });
-                let step = rendered.and_then(|mut audio| {
-                    engine::conform_length(&mut audio, length);
-                    seconds = audio.left.len() as f32 / audio.sample_rate as f32;
-                    engine::write_audio(file, &audio, ExportFormat::Wav { bits })
-                });
-                match step {
-                    Ok(()) => written.push(file.clone()),
-                    Err(err) => {
-                        result = Err(err);
-                        break;
-                    }
-                }
-            }
-            // Plugin instances are torn down on the main thread, like the live ones.
-            let _ = app.run_on_main_thread(move || drop(jobs));
-            if let Ok(mut daw) = app.state::<AppState>().daw.lock() {
-                daw.exporting = false;
-            }
-            match result {
-                Ok(()) => {
-                    let _ = app.emit(
-                        "export-done",
-                        ExportDoneDto { path: dir.display().to_string(), seconds, files: Some(written.len()), lufs: None, peak_db: None },
-                    );
-                }
-                Err(err) => {
-                    for f in &written {
-                        let _ = std::fs::remove_file(f);
-                    }
-                    let _ = std::fs::remove_dir(&dir);
-                    let _ = app.emit("export-failed", err);
-                }
-            }
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(Some(shown))
-}
-
 /// Writes the song (or just the active pattern) as a Standard MIDI File the user picks the
 /// place for. Returns the path, or `None` if the dialog was cancelled.
 #[tauri::command]
@@ -2535,13 +2232,6 @@ fn connect_midi_input(app: tauri::AppHandle, state: State<AppState>, name: Optio
 #[tauri::command]
 fn set_midi_target(state: State<AppState>, channel_id: u32) {
     state.midi.set_target(channel_id);
-}
-
-#[tauri::command]
-fn cancel_export(state: State<AppState>) -> Result<(), String> {
-    let daw = state.daw.lock().map_err(|e| e.to_string())?;
-    daw.export_cancel.store(true, Ordering::Relaxed);
-    Ok(())
 }
 
 #[derive(Clone, Serialize)]
@@ -3160,6 +2850,7 @@ fn main() {
         }))
         .manage(app_state)
         .manage(agents::Agents::default())
+        .manage(export::Exports::default())
         .setup(|app| {
             let app_handle = app.handle().clone();
             samples::start(app_handle.clone());
@@ -3220,11 +2911,10 @@ fn main() {
                 .ok();
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                let state = window.state::<AppState>();
-                state.shutdown.store(true, Ordering::Relaxed);
-            }
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } if export::keeps_open(window.app_handle()) => api.prevent_close(),
+            tauri::WindowEvent::Destroyed => window.state::<AppState>().shutdown.store(true, Ordering::Relaxed),
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
@@ -3279,7 +2969,7 @@ fn main() {
             routing::set_fx_sidechain,
             get_telemetry,
             set_spectrum_bus,
-            export_stems,
+            export::export_stems,
             export_midi,
             import_midi,
             list_midi_inputs,
@@ -3338,8 +3028,10 @@ fn main() {
             set_midi_controls,
             set_song_mode,
             set_position,
-            export_song,
-            cancel_export,
+            export::export_song,
+            export::cancel_export,
+            export::show_export,
+            export::quit_anyway,
             toggle_step,
             fill_steps,
             clear_channel_steps,

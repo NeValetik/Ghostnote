@@ -41,7 +41,7 @@ export function appDialogs(ctx: AppDialogContext): DialogDef[] {
       ],
       prepare: (args) => ({ format: args?.format ?? "wav" }),
       render: ({ args, close }) => (
-        <ExportDialog project={ctx.project} initialFormat={args.format} sampleRate={ctx.sampleRate} onClose={close} onSetHint={ctx.setHint} />
+        <ExportDialog project={ctx.project} initialFormat={args.format} sampleRate={ctx.sampleRate} onClose={close} />
       ),
     }),
   ];

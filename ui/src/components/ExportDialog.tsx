@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { songGrid, songTime } from "../tempo/songTime";
 import { Download, X } from "lucide-react";
-import { dawBridge } from "../bridge";
-import type { ExportDone, ExportFormat, ExportOptions, Project } from "../types";
+import { ExportProgress } from "../exporting";
+import { fmtTime, startExport, useIsExporting } from "../exporting/exportJob";
+import type { ExportFormat, ExportOptions, Project } from "../types";
 import { stemList } from "../stems";
 
 interface ExportDialogProps {
@@ -10,14 +11,7 @@ interface ExportDialogProps {
   initialFormat: ExportFormat;
   sampleRate: number;
   onClose: () => void;
-  onSetHint: (text: string) => void;
 }
-
-type Phase =
-  | { kind: "setup"; error?: string }
-  | { kind: "rendering"; path: string; progress: number }
-  | { kind: "done"; path: string; seconds: number; files?: number; lufs?: number; peak_db?: number }
-  | { kind: "failed"; error: string };
 
 const WAV_DEPTHS = [
   { bits: 16, label: "16-bit", hint: "CD quality" },
@@ -47,24 +41,25 @@ function loadSaved(fallbackRate: number): Saved {
   }
 }
 
-const fmtTime = (sec: number) => {
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
-};
-
-/** File → Export: format, quality and sample rate, then a progress bar while it renders. */
+/** File → Export: format, quality and sample rate, then it renders in the background. While it does, this shows how far it is. */
 export const ExportDialog: React.FC<ExportDialogProps> = ({
   project,
   initialFormat,
   sampleRate,
   onClose,
-  onSetHint,
 }) => {
   const defaultRate = SAMPLE_RATES.includes(sampleRate) ? sampleRate : 48_000;
   const [format, setFormat] = useState<ExportFormat>(initialFormat);
   const [saved, setSaved] = useState<Saved>(() => loadSaved(defaultRate));
-  const [phase, setPhase] = useState<Phase>({ kind: "setup" });
+  const [error, setError] = useState<string>();
+  /** The file dialog is open. */
+  const [asking, setAsking] = useState(false);
+  const running = useIsExporting();
+  // Opened to look at a running export: it goes when that ends, and the notice says how it went.
+  const [watching] = useState(running);
+  useEffect(() => {
+    if (watching && !running) onClose();
+  }, [watching, running, onClose]);
 
   useEffect(() => {
     try {
@@ -96,56 +91,40 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
         ? (songSeconds * saved.sampleRate * 2 * (saved.bits / 8)) / 1e6
         : (songSeconds * saved.kbps * 1000) / 8 / 1e6;
 
-  useEffect(
-    () =>
-      dawBridge.onExportEvents({
-        progress: (p) => setPhase((ph) => (ph.kind === "rendering" ? { ...ph, progress: p } : ph)),
-        done: (r: ExportDone) => {
-          setPhase({ kind: "done", ...r });
-          onSetHint(r.files ? `Exported ${r.files} stems to ${r.path}` : `Exported ${fmtTime(r.seconds)} to ${r.path}`);
-        },
-        failed: (error) => setPhase({ kind: "failed", error }),
-      }),
-    [onSetHint]
-  );
-
-  // Escape closes, except mid-render (cancel first).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && phase.kind !== "rendering") onClose();
+      if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase.kind, onClose]);
+  }, [onClose]);
 
   const start = () => {
     const options: ExportOptions =
       format === "mp3"
         ? { format, kbps: saved.kbps, sample_rate: saved.sampleRate }
         : { format, bits: saved.bits, sample_rate: saved.sampleRate };
-    void dawBridge
-      .exportSong(options)
-      .then((path) => {
-        if (path) setPhase((ph) => (ph.kind === "setup" ? { kind: "rendering", path, progress: 0 } : ph));
-      })
-      .catch((err) => setPhase({ kind: "setup", error: String(err) }));
+    setError(undefined);
+    setAsking(true);
+    startExport(options)
+      .then((started) => started && onClose())
+      .catch((err) => setError(String(err)))
+      .finally(() => setAsking(false));
   };
 
-  const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
-
   return (
-    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && phase.kind !== "rendering" && onClose()}>
+    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal export-dialog" role="dialog" aria-label="Export song">
         <div className="modal-head">
-          <span className="modal-title">{format === "stems" ? "Export stems" : "Export song"}</span>
-          {phase.kind !== "rendering" && (
-            <button className="icon-btn sm" onClick={onClose} title="Close (Esc)">
-              <X size={13} />
-            </button>
-          )}
+          <span className="modal-title">{!watching && format === "stems" ? "Export stems" : "Export song"}</span>
+          <button className="icon-btn sm" onClick={onClose} title="Close (Esc)">
+            <X size={13} />
+          </button>
         </div>
 
-        {phase.kind === "setup" && (
+        {watching ? (
+          <ExportProgress onClose={onClose} />
+        ) : (
           <>
             <div className="export-summary">
               {songBars > 0 ? (
@@ -243,69 +222,13 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               </div>
             )}
 
-            {phase.error && <div className="export-error">{phase.error}</div>}
+            {error && <div className="export-error">{error}</div>}
 
             <div className="modal-foot">
               <span className="item-meta">{songBars > 0 ? `≈ ${sizeMb.toFixed(1)} MB` : ""}</span>
-              <button className="btn-primary" disabled={songBars <= 0 || (format === "stems" && stems.length === 0)} onClick={start}>
+              <button className="btn-primary" disabled={asking || songBars <= 0 || (format === "stems" && stems.length === 0)} onClick={start}>
                 <Download size={13} />
                 Export…
-              </button>
-            </div>
-          </>
-        )}
-
-        {phase.kind === "rendering" && (
-          <>
-            <div className="export-summary">
-              <span className="export-name">{format === "stems" ? "Rendering stems" : `Rendering ${fileName(phase.path)}`}</span>
-              <span className="item-meta">{Math.round(phase.progress * 100)}%</span>
-            </div>
-            <div className="export-progress">
-              <div className="export-progress-fill" style={{ width: `${Math.max(2, phase.progress * 100)}%` }} />
-            </div>
-            <div className="modal-foot">
-              <span className="item-meta">Plugins render offline, so this can be faster than real time.</span>
-              <button className="btn-secondary" onClick={() => void dawBridge.cancelExport()}>
-                Cancel
-              </button>
-            </div>
-          </>
-        )}
-
-        {phase.kind === "done" && (
-          <>
-            <div className="export-summary">
-              <span className="export-name export-ok">
-                {phase.files ? `Exported ${phase.files} stems` : `Exported ${fileName(phase.path)}`}
-              </span>
-              <span className="item-meta">{fmtTime(phase.seconds)}</span>
-            </div>
-            <div className="export-path" title={phase.path}>
-              {phase.path}
-            </div>
-            {phase.lufs !== undefined && (
-              <div className="item-meta export-loud">
-                Integrated {phase.lufs.toFixed(1).replace("-", "−")} LUFS
-                {phase.peak_db !== undefined ? ` · peak ${phase.peak_db.toFixed(1).replace("-", "−")} dBFS` : ""}
-              </div>
-            )}
-            <div className="modal-foot">
-              <span />
-              <button className="btn-primary" onClick={onClose}>
-                Done
-              </button>
-            </div>
-          </>
-        )}
-
-        {phase.kind === "failed" && (
-          <>
-            <div className="export-error">{phase.error}</div>
-            <div className="modal-foot">
-              <span />
-              <button className="btn-secondary" onClick={() => setPhase({ kind: "setup" })}>
-                Back
               </button>
             </div>
           </>

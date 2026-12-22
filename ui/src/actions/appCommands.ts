@@ -45,6 +45,10 @@ export interface AppCommandContext {
   channel?: { muted: boolean; solo: boolean; toggleMute: () => void; toggleSolo: () => void; duplicate: () => void; remove: () => void; openPlugin: () => void; openRoll: () => void; frozen: boolean; freeze: () => void; unfreeze: () => void };
   /** Stops the freeze that is running, if there is one. */
   cancelFreeze?: () => void;
+  exporting: boolean;
+  cancelExport: () => void;
+  /** Opens the folder of the last export, if there was one. */
+  showExport?: () => void;
   editorExpanded: boolean;
   toggleEditorExpanded: () => void;
   addSampleFolder: () => void;
@@ -153,6 +157,9 @@ export function appCommands(c: AppCommandContext): AppCommand[] {
     { id: "export.wav", title: "Export song as WAV…", group: "File", keywords: "render lossless экспорт вав сохранить звук", run: () => void openDialog("export", { args: { format: "wav" } }) },
     { id: "export.mp3", title: "Export song as MP3…", group: "File", keywords: "render экспорт мп3 сохранить звук", run: () => void openDialog("export", { args: { format: "mp3" } }) },
     { id: "export.stems", title: "Export stems…", group: "File", keywords: "tracks wav separate экспорт стемы дорожки по отдельности", run: () => void openDialog("export", { args: { format: "stems" } }) },
+    ...(c.exporting ? [{ id: "export.show", title: "Show the running export", group: "File", keywords: "progress percent background прогресс экспорта фоновый", run: () => void openDialog("export") }] : []),
+    ...(c.exporting ? [{ id: "export.cancel", title: "Cancel the running export", group: "File", keywords: "stop отменить остановить экспорт", run: c.cancelExport }] : []),
+    ...(c.showExport ? [{ id: "export.folder", title: "Show the exported file in its folder", group: "File", keywords: "explorer finder open last render открыть папку экспорт файл", run: c.showExport }] : []),
     ...c.demos.map((d, i) => ({ id: `file.demo${i + 1}`, title: `Load demo: ${d.title}`, group: "File", keywords: "example song демо пример песня", userOnly: true, run: d.load })),
     { id: "edit.undo", title: "Undo", group: "Edit", keywords: "back отменить откатить", shortcut: "Mod+Z", repeats: true, run: c.undo },
     { id: "edit.redo", title: "Redo", group: "Edit", keywords: "forward повторить вернуть", shortcut: "Mod+Shift+Z Mod+Y", repeats: true, run: c.redo },

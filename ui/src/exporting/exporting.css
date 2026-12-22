@@ -1,0 +1,59 @@
+.export-progress,
+.export-progress-fill {
+  display: block;
+}
+
+.export-status .export-progress {
+  width: 56px;
+  height: 4px;
+  background: var(--bg-4);
+}
+
+.export-note {
+  margin: 10px 0;
+  color: var(--text-sub);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* Above the notice about a new version, if that is there too. */
+.about-notice ~ .export-notice {
+  bottom: 84px;
+}
+
+.export-notice {
+  max-width: min(460px, calc(100vw - 28px));
+}
+
+.export-notice > .export-progress {
+  width: 110px;
+  flex-shrink: 0;
+}
+
+.export-notice > button {
+  flex-shrink: 0;
+  gap: 5px;
+}
+
+.export-notice-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.export-notice-text strong {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.export-notice-text > span {
+  color: var(--text-sub);
+  font-size: 10.5px;
+}
+
+.export-notice.failed {
+  border-color: rgba(224, 106, 78, 0.5);
+}

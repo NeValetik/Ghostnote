@@ -74,7 +74,8 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
 - **Meters.** A Meters window shows momentary, short-term and integrated loudness (LUFS), peaks, a
   spectrum and a loudness history on the master bus.
 - **Export.** Render to WAV or MP3, or export **stems**: one WAV per mixer track, all the same
-  length. Export the song or a pattern as a **MIDI** file, and import `.mid` files as new patterns.
+  length. It renders in the background while you keep working. Export the song or a pattern as a
+  **MIDI** file, and import `.mid` files as new patterns.
 - **Freeze.** Right-click a channel and choose **Freeze**: a recording of the instrument plays in the
   song and its plugin is closed, which saves processor time. Its fader, pan, mixer track, effects and
   the tempo can still be changed. The recording ends where the song ends, and in pattern mode a frozen
