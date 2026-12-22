@@ -62,6 +62,10 @@ const demoClients: AgentClient[] = [
 ];
 
 export const agentsApi = {
+  /** Asks the app how things are now. */
+  refresh: async () => {
+    if (isTauri) set(await invoke<AgentsState>("agents_state"));
+  },
   setAccess: async (access: AgentAccess) => set(isTauri ? await invoke<AgentsState>("agents_set_access", { access }) : { ...state, access }),
   clients: (): Promise<AgentClient[]> => (isTauri ? invoke("agent_clients") : Promise.resolve(demoClients)),
   connect: (id: string): Promise<AgentClient[]> =>
@@ -83,9 +87,7 @@ function answer(op: string, action: unknown): Promise<unknown> | unknown {
 /** Starts listening to the app. `onProject` gets the project after an agent changed it. */
 export function connectAgents(onProject: (project: Project, label: string) => void): () => void {
   if (!isTauri) return () => {};
-  void invoke<AgentsState>("agents_state").then(set);
   const offs = [
-    listen<AgentsState>("agents", (e) => set(e.payload)),
     listen<{ project: Project; label: string }>("agent-project", (e) => onProject(e.payload.project, e.payload.label)),
     listen<{ id: number; op: string; action: unknown }>("agent-request", ({ payload }) => {
       const { id, op, action } = payload;
@@ -98,4 +100,11 @@ export function connectAgents(onProject: (project: Project, label: string) => vo
     }),
   ];
   return () => offs.forEach((off) => void off.then((stop) => stop()));
+}
+
+// The store follows the app by itself, not through a component, so a copy that is loaded later (as
+// happens when the code is updated while the app runs) isn't left empty.
+if (isTauri) {
+  void listen<AgentsState>("agents", (e) => set(e.payload));
+  void agentsApi.refresh().catch(() => {});
 }

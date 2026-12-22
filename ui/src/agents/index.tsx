@@ -15,7 +15,10 @@ export const agentDialogs = (onUndo: () => void): DialogDef[] => [
       { id: "connect", label: "Connect Claude Code or another agent", keywords: "mcp desktop cursor vscode codex gemini подключить клод" },
       { id: "activity", label: "What agents did", keywords: "log undo журнал отменить действия" },
     ],
-    prepare: async () => ({ clients: await agentsApi.clients() }),
+    prepare: async () => {
+      const [clients] = await Promise.all([agentsApi.clients(), agentsApi.refresh()]);
+      return { clients };
+    },
     render: ({ args, close }) => <AgentsDialog clients={args.clients} onUndo={onUndo} close={close} />,
   }),
 ];
