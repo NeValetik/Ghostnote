@@ -30,6 +30,6 @@ pub use stretch::{SampleStretch, StretchMode};
 pub use routing::{Routing, check as check_routing, takes_sidechain};
 pub use takes::{RECORDING_PREFIX, is_recording, place_passes, recording_insert};
 pub use model::{
-    ArrangementClip, AutomationClip, AutomationPoint, AutomationShape, AutomationTarget, Channel, ChannelPattern, EffectSlot, InsertSend, MixerInsert, Pattern, PianoNote, Project,
+    ArrangementClip, AutomationClip, AutomationPoint, AutomationShape, AutomationTarget, Channel, ChannelPattern, EffectSlot, InsertSend, MixerInsert, Pattern, PianoNote, Project, SongMarker,
     StepCell, FX_SLOTS, MIXER_INSERTS,
 };

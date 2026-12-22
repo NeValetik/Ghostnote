@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use engine::render::song_length_steps;
-use engine::{ArrangementClip, AutomationTarget, Channel, FX_SLOTS, Pattern, PianoNote, Project};
+use engine::{ArrangementClip, AutomationTarget, Channel, FX_SLOTS, Pattern, PianoNote, Project, SongMarker};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -51,6 +51,8 @@ pub enum Op {
     PlaceClip { pattern: String, bar: f64, bars: Option<f64>, track: Option<u32> },
     RemoveClip { id: u32 },
     ClearArrangement {},
+    /// Names the parts of the song, replacing the markers there were.
+    SetMarkers { markers: Vec<MarkerSpec> },
     /// On a channel's mixer track, or on the master when no channel is given.
     AddEffect {
         channel: Option<String>,
@@ -62,6 +64,13 @@ pub enum Op {
     },
     /// `slot` counts from 1, as in the mixer.
     RemoveEffect { channel: Option<String>, slot: usize },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarkerSpec {
+    bar: f64,
+    name: String,
 }
 
 /// Does all of it or, if one operation is wrong, nothing. Returns what was done and any warnings.
@@ -313,6 +322,13 @@ impl Ctx<'_> {
                 p.arrangement.clear();
                 Ok("cleared the playlist".into())
             }
+            Op::SetMarkers { markers } => {
+                if markers.iter().any(|m| !(m.bar >= 0.0 && m.bar.is_finite()) || m.name.trim().is_empty()) {
+                    return Err("each marker needs a `name` and a `bar` of 0 or more".into());
+                }
+                p.markers = (1..).zip(markers).map(|(id, m)| SongMarker { id, bar: m.bar, name: m.name }).collect();
+                Ok(format!("set {} markers", p.markers.len()))
+            }
             Op::AddEffect { channel: name, plugin, mix, preset, params } => self.effect(p, name.as_deref(), &EffectSpec { plugin, mix, preset, params }),
             Op::RemoveEffect { channel: name, slot } => {
                 let slots = match &name {
@@ -430,6 +446,7 @@ pub fn describe(p: &Project, only: Option<&str>) -> Result<Value> {
         "name": p.name, "bpm": round(p.bpm), "swing": round(p.swing), "master_volume": round(p.master_volume),
         "song_bars": song_length_steps(p) / 16.0, "pattern_on_screen": p.active_pattern().name,
         "channels": channels, "patterns": patterns, "playlist": clips, "master_effects": effects(&p.master_effects),
+        "markers": p.markers.iter().map(|m| json!({ "bar": m.bar, "name": m.name })).collect::<Vec<_>>(),
         "automation_clips": p.automation.len(),
     }))
 }
@@ -454,7 +471,10 @@ mod tests {
             { "op": "place_clip", "pattern": "#1", "bar": 0, "bars": 4 },
             { "op": "place_clip", "pattern": "#1", "bar": 2 },
         ])).unwrap();
+        run(&mut p, json!([{ "op": "set_markers", "markers": [{ "bar": 4, "name": "Verse" }, { "bar": 0, "name": "Intro" }] }])).unwrap();
+        assert!(run(&mut p, json!([{ "op": "set_markers", "markers": [{ "bar": -1, "name": "x" }] }])).is_err());
         let d = describe(&p, None).unwrap();
+        assert_eq!(d["markers"][0]["name"], "Intro");
         assert_eq!(d["bpm"], 92.0);
         assert_eq!(d["patterns"][0]["hits"]["Kick"], "x...x...x...x...");
         assert_eq!(d["patterns"][0]["notes"][1]["pitch"], "E4");

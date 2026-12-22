@@ -1704,7 +1704,9 @@ input.rack-track-num.editing {
   flex: 1;
   min-width: 0;
   margin-left: 6px;
-  overflow: hidden;
+  /* Scrolls sideways when the window is too narrow for all of it. */
+  overflow: auto hidden;
+  scrollbar-width: none;
 }
 
 .edit-tools {

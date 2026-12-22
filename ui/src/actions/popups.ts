@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 /** Small menus that hang on a button, by id, so that the search can open them too. */
-export type PopupId = "audio-output" | "midi-input" | "automation";
+export type PopupId = "audio-output" | "midi-input" | "automation" | "song-marker" | "roll-chords" | "roll-arp" | "roll-strum" | "roll-humanize";
 
 let wanted: PopupId | null = null;
 const listeners = new Set<() => void>();

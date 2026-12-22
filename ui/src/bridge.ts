@@ -22,7 +22,7 @@ import type {
   MixerInsert,
   PianoNote,
   Pattern,
-  PluginDescriptor,
+  PluginDescriptor, SongMarker,
   Project,
   RecordRequest,
   Recorded,
@@ -1695,6 +1695,12 @@ export const dawBridge = {
   async setAutomation(automation: AutomationClip[]) {
     if (isTauri) return invoke<void>("set_automation", { automation });
     mockProject.automation = automation;
+  },
+
+  /** Stores the named parts of the song. */
+  async setMarkers(markers: SongMarker[]) {
+    if (isTauri) return invoke<void>("set_markers", { markers });
+    mockProject.markers = markers;
   },
 
   async setSongMode(song: boolean) {

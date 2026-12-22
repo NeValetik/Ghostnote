@@ -56,6 +56,18 @@ fn what_was_saved_is_what_reopens() {
 }
 
 #[test]
+fn song_markers_are_saved_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.gnote");
+    let mut p = Project::starter();
+    let at = |id, bar, name: &str| engine::SongMarker { id, bar, name: name.into() };
+    p.markers = vec![at(1, 8.0, "Verse"), at(2, 0.0, "Intro")];
+    Document::create(&path, &mut p, "x").unwrap();
+    let (_doc, back, _) = Document::open(&path).unwrap();
+    assert_eq!(back.markers, vec![at(2, 0.0, "Intro"), at(1, 8.0, "Verse")]);
+}
+
+#[test]
 fn samples_are_embedded_and_travel_with_the_file() {
     let t = tempfile::tempdir().unwrap();
     let source = t.path().join("kick.wav");

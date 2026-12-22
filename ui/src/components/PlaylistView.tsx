@@ -9,6 +9,7 @@ import {
   Pencil,
   Paintbrush,
   Eraser,
+  Flag,
   VolumeX,
   Scissors,
   MousePointer2,
@@ -21,7 +22,7 @@ import {
   LayoutGrid,
   Circle,
 } from "lucide-react";
-import { patternLoopSteps, type ArrangementClip, type AutomationClip, type AutomationTarget, type PluginDescriptor, type Project, type Telemetry } from "../types";
+import { patternLoopSteps, type ArrangementClip, type AutomationClip, type AutomationTarget, type PluginDescriptor, type Project, type SongMarker, type Telemetry } from "../types";
 import { PatternShadow } from "./PatternShadow";
 import { AudioThumb, ClipWaveform, audioClipPath, audioClipSound } from "./ClipWaveform";
 import { usePopup } from "../actions/popups";
@@ -32,6 +33,7 @@ import type { Recorder } from "../recorder";
 import { LiveClip, RecordBar } from "./RecordLane";
 import { Splitter } from "../dock/Splitter";
 import { getSetting } from "../settings/settings";
+import { SongMarkers } from "../playlist/SongMarkers";
 import { ClipFades } from "../playlist/ClipFades";
 import { MIN_CLIP, clampFades, crossfade, setFade, type EdgeStart, type FadeSide } from "../playlist/fades";
 
@@ -72,6 +74,7 @@ interface PlaylistViewProps {
   automation?: AutomationClip[];
   plugins?: PluginDescriptor[];
   onAutomationChange?: (clips: AutomationClip[]) => void;
+  onMarkersChange: (markers: SongMarker[]) => void;
   /** The curve being edited (owned by the app so right-click menus elsewhere can open it). */
   editingAutomationId?: number | null;
   onEditAutomation?: (id: number | null) => void;
@@ -176,6 +179,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   automation = [],
   plugins = [],
   onAutomationChange,
+  onMarkersChange,
   editingAutomationId,
   onEditAutomation,
   onCreateAutomation,
@@ -222,11 +226,12 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const recording = recorder.phase === "count_in" || recorder.phase === "recording" || recorder.phase === "saving";
   // How far a running take reaches, a few bars ahead, so that the grid grows with it.
   const [liveEnd, setLiveEnd] = useState(0);
+  const markers = project.markers ?? [];
   const songEnd = Math.max(recording ? liveEnd : 0, ...clips.map((c) => c.bar + c.lengthBars), ...automation.map((c) => c.bar + c.length_bars));
   const lastTrack = Math.max(recorder.armed ?? -1, recording ? recorder.track : -1, ...clips.map((c) => c.track), ...automation.map((c) => c.track));
   const sizeRef = useRef({ bars: 0, tracks: 0 });
   const least = dragRef.current ? sizeRef.current : { bars: 0, tracks: 0 };
-  const totalBars = Math.max(least.bars, playlistBars(songEnd));
+  const totalBars = Math.max(least.bars, playlistBars(Math.max(songEnd, ...markers.map((m) => m.bar + 1))));
   const totalTracks = Math.max(least.tracks, playlistTracks(lastTrack));
   sizeRef.current = { bars: totalBars, tracks: totalTracks };
 
@@ -430,6 +435,24 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   });
 
   // Automation clips: pick a target, then move, resize and edit the curve.
+  const [renamingMarker, setRenamingMarker] = useState<number | null>(null);
+  const addMarker = (at?: number) => {
+    const t = telemetryRef.current;
+    const after = markers.length > 0 ? Math.floor(markers[markers.length - 1].bar) + 8 : 0;
+    const bar = at ?? (t.song_mode ? Math.floor(t.playhead_step / 16) : after);
+    const there = markers.find((m) => m.bar === bar);
+    const id = there?.id ?? Math.max(0, ...markers.map((m) => m.id)) + 1;
+    if (!there) onMarkersChange([...markers, { id, bar, name: `Part ${markers.length + 1}` }]);
+    setRenamingMarker(id);
+    onSetHint(`Song marker at bar ${fmtBar(bar)}: type its name`);
+  };
+  // The search asks for a marker the way it opens a menu.
+  const [markerWanted, setMarkerWanted] = usePopup("song-marker");
+  useEffect(() => {
+    if (!markerWanted) return;
+    setMarkerWanted(false);
+    addMarker();
+  });
   const [pickerOpen, setPickerOpen] = usePopup("automation");
   const autoBtnRef = useRef<HTMLButtonElement>(null);
   const editingAuto = editingAutomationId ?? null;
@@ -823,9 +846,13 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
             <ZoomIn size={13} />
           </button>
 
+          <span className="tb-sep" />
+          <button className="icon-btn sm" onClick={() => addMarker()} title="Name a part of the song: Intro, Verse, Chorus…" aria-label="Add song marker">
+            <Flag size={13} />
+          </button>
+
           {onAutomationChange && (
             <>
-              <span className="tb-sep" />
               <div className="auto-picker-wrap">
                 <button
                   ref={autoBtnRef}
@@ -976,6 +1003,22 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                 </div>
               ))}
             </div>
+
+            {markers.length > 0 && (
+              <SongMarkers
+                markers={markers}
+                barPx={barPx}
+                songBars={songEnd}
+                renaming={renamingMarker}
+                onRenaming={setRenamingMarker}
+                onChange={onMarkersChange}
+                onAdd={addMarker}
+                onSeek={(bar) => {
+                  onSeek(bar * 16);
+                  onSetHint(`Song position: bar ${fmtBar(bar)}`);
+                }}
+              />
+            )}
 
             <div className="playlist-rows">
               {Array.from({ length: totalTracks }, (_, trIdx) => {

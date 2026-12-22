@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getSetting, useSetting } from "../settings/settings";
 import {
   Play,
@@ -12,12 +12,16 @@ import {
   Music2,
   AlignStartVertical,
   Trash2,
+  WandSparkles,
   ZoomIn,
   ZoomOut,
   Maximize2,
   Minimize2,
 } from "lucide-react";
 import { patternLoopSteps, type Channel, type Pattern, type PianoNote, type Telemetry } from "../types";
+import { usePopup } from "../actions/popups";
+import { NoteToolsPanel } from "../pianoroll/NoteToolsPanel";
+import { runNoteTool, type NoteTool } from "../pianoroll/noteTools";
 import { useCommands } from "../actions/commandStore";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
 import { accent, accentHi, accentRgb } from "../settings/accent";
@@ -213,6 +217,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   selectedRef.current = selected;
   const notesRef = useRef<PianoNote[]>([]);
   const localIdRef = useRef<number>(nextNoteId);
+  /** What a note tool would make of the notes, while its panel is open. */
+  const previewRef = useRef<PianoNote[] | null>(null);
   const lastLenRef = useRef<number>(1);
   const dragRef = useRef<DragMode | null>(null);
   const numStepsRef = useRef(pattern.num_steps);
@@ -552,7 +558,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         ctx.globalAlpha = 1;
 
         // Notes
-        const curNotes = notesRef.current;
+        const curNotes = previewRef.current ?? notesRef.current;
         for (const n of curNotes) {
           const x = stepToX(n.start_step, stepW) + 1;
           const w = Math.max(6, n.duration_steps * stepW - 2);
@@ -1007,6 +1013,50 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     onSetHint(
       `Quantized ${pluralNotes(targets ? targets.size : notesRef.current.length)} to ${SNAP_OPTIONS.find((o) => o.steps === snapSteps)?.label}`
     );
+  };
+
+  // Chords, arpeggio, strum and humanize. What they would do is drawn in place of the notes until applied.
+  const [chordsOpen, setChordsOpen] = usePopup("roll-chords");
+  const [arpOpen, setArpOpen] = usePopup("roll-arp");
+  const [strumOpen, setStrumOpen] = usePopup("roll-strum");
+  const [humanizeOpen, setHumanizeOpen] = usePopup("roll-humanize");
+  const [noteTool, setNoteTool] = useState<NoteTool["kind"] | null>(null);
+  const [toolPreview, setToolPreview] = useState<NoteTool | null>(null);
+  const toolsBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const wanted = chordsOpen ? "chords" : arpOpen ? "arp" : strumOpen ? "strum" : humanizeOpen ? "humanize" : null;
+    if (!wanted) return;
+    [setChordsOpen, setArpOpen, setStrumOpen, setHumanizeOpen].forEach((set) => set(false));
+    setNoteTool(wanted);
+  }, [chordsOpen, arpOpen, strumOpen, humanizeOpen, setChordsOpen, setArpOpen, setStrumOpen, setHumanizeOpen]);
+  const closeTools = useCallback(() => {
+    setNoteTool(null);
+    setToolPreview(null);
+  }, []);
+  useEffect(closeTools, [channel?.id, closeTools]);
+
+  /** All notes of the channel after the tool ran on the selected ones, or on all if none are. */
+  const withTool = (tool: NoteTool): { all: PianoNote[]; made: PianoNote[] } => {
+    const targets = selected.size > 0 ? notes.filter((n) => selected.has(n.id)) : notes;
+    const rest = selected.size > 0 ? notes.filter((n) => !selected.has(n.id)) : [];
+    const scaleSteps = SCALES.find((sc) => sc.id === scale.id)?.steps ?? [];
+    const made = runNoteTool(tool, targets, {
+      minPitch: MIN_PITCH,
+      maxPitch: MAX_PITCH,
+      endStep: loopStepsRef.current,
+      scale: scaleSteps.length > 0 ? { root: scale.root, steps: scaleSteps } : null,
+    }).filter((n) => n.id !== 0 || !rest.some((r) => r.pitch === n.pitch && Math.abs(r.start_step - n.start_step) < 1e-3));
+    return { all: [...rest, ...made], made };
+  };
+  previewRef.current = noteTool && toolPreview ? withTool(toolPreview).all : null;
+
+  const applyTool = (tool: NoteTool) => {
+    const { all, made } = withTool(tool);
+    const ids = new Map(made.map((n) => [n, n.id || localIdRef.current++]));
+    commit(all.map((n) => (ids.has(n) ? { ...n, id: ids.get(n)! } : n)));
+    if (selected.size > 0) setSelected(new Set(ids.values()));
+    onSetHint(`${{ chords: "Chords", arp: "Arpeggio", strum: "Strum", humanize: "Humanize" }[tool.kind]}: ${pluralNotes(made.length)}`);
+    closeTools();
   };
 
   const zoomBy = (factor: number) => {
@@ -1782,6 +1832,31 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           >
             <AlignStartVertical size={13} />
           </button>
+          <button
+            ref={toolsBtnRef}
+            className={`icon-btn sm ${noteTool ? "active" : ""}`}
+            onClick={() => (noteTool ? closeTools() : setNoteTool("chords"))}
+            disabled={!channel || notes.length === 0}
+            title="Chords, arpeggio, strum and humanize"
+            aria-label="Note tools"
+            aria-haspopup="dialog"
+            aria-expanded={noteTool !== null}
+          >
+            <WandSparkles size={13} />
+          </button>
+          {noteTool && channel && (
+            <NoteToolsPanel
+              anchor={toolsBtnRef.current}
+              kind={noteTool}
+              onKind={setNoteTool}
+              count={selected.size > 0 ? selected.size : notes.length}
+              target={selected.size > 0 ? `${pluralNotes(selected.size)} selected` : `all ${pluralNotes(notes.length)}`}
+              hasScale={scale.id !== "off"}
+              onPreview={setToolPreview}
+              onApply={applyTool}
+              onClose={closeTools}
+            />
+          )}
           <button
             className="icon-btn sm"
             onClick={clearNotes}

@@ -385,6 +385,18 @@ pub struct Project {
     /// Automation curves on the playlist.
     #[serde(default)]
     pub automation: Vec<AutomationClip>,
+    /// Named parts of the song, shown above the playlist. They change nothing in the sound.
+    #[serde(default)]
+    pub markers: Vec<SongMarker>,
+}
+
+/// Where a part of the song starts. It lasts until the next marker, or to the end.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SongMarker {
+    pub id: u32,
+    /// In bars from the song start.
+    pub bar: f64,
+    pub name: String,
 }
 
 fn default_arrangement() -> Vec<ArrangementClip> {
@@ -421,6 +433,7 @@ impl Project {
             arrangement: Vec::new(),
             muted_tracks: Vec::new(),
             automation: Vec::new(),
+            markers: Vec::new(),
         };
         project.normalize();
         project
@@ -640,6 +653,7 @@ impl Project {
             arrangement: default_arrangement(),
             muted_tracks: Vec::new(),
             automation: Vec::new(),
+            markers: Vec::new(),
         };
         project.normalize();
         project
@@ -660,6 +674,8 @@ impl Project {
             ins.effects.resize(FX_SLOTS, None);
         }
         self.master_effects.resize(FX_SLOTS, None);
+        self.markers.retain(|m| m.bar.is_finite() && m.bar >= 0.0);
+        self.markers.sort_by(|a, b| a.bar.total_cmp(&b.bar));
         crate::routing::sanitize(&mut self.mixer, &mut self.master_effects);
         for ch in &mut self.channels {
             if let Some(t) = ch.mixer_track {

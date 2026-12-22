@@ -149,6 +149,15 @@ export interface Project {
   muted_tracks: number[];
   /** Automation curves on the playlist. */
   automation?: AutomationClip[];
+  /** Named parts of the song, by start. */
+  markers?: SongMarker[];
+}
+
+/** Where a named part of the song starts, in bars. It lasts until the next one. */
+export interface SongMarker {
+  id: number;
+  bar: number;
+  name: string;
 }
 
 /** A pattern on the playlist. `bar` and `length_bars` are fractional when placed freely. */

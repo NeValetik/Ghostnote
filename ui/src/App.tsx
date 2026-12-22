@@ -50,6 +50,7 @@ import type {
   PianoNote,
   PluginDescriptor,
   Project,
+  SongMarker,
   Telemetry,
   VocalChain,
   WorkspaceView,
@@ -1003,6 +1004,12 @@ export const App: React.FC = () => {
     void dawBridge.setAutomation(automation).catch((err) => setHintText(String(err)));
   };
 
+  const handleMarkersChange = (list: SongMarker[]) => {
+    const markers = [...list].sort((a, b) => a.bar - b.bar);
+    setProject((p) => (p ? { ...p, markers } : p));
+    void dawBridge.setMarkers(markers).catch((err) => setHintText(String(err)));
+  };
+
   const showPlaylistWindow = () => {
     setView("studio");
     editors.showPlaylist();
@@ -1033,6 +1040,17 @@ export const App: React.FC = () => {
     if (recorder.busy) return setHintText("Stop recording to move in the song");
     if (!songMode) handleSetSongMode(true);
     void dawBridge.setPosition(step);
+  };
+
+  const stepMarker = (by: 1 | -1) => {
+    const markers = project?.markers ?? [];
+    if (markers.length === 0) return setHintText("No song markers yet. Add one with the flag above the playlist");
+    const now = songMode ? telemetryRef.current.playhead_step / 16 : -1;
+    // Going back shortly after a part began means the one before it.
+    const to = by > 0 ? markers.find((m) => m.bar > now + 0.01) : markers.filter((m) => m.bar < now - 0.5).pop();
+    if (!to) return setHintText(by > 0 ? "This is the last part of the song" : "This is the first part of the song");
+    handleSeek(to.bar * 16);
+    setHintText(`Song position: ${to.name}`);
   };
 
   /** Selecting a channel; a piano-roll preview tab follows the selection. */
@@ -1197,6 +1215,7 @@ export const App: React.FC = () => {
           automation={project.automation}
           plugins={plugins}
           onAutomationChange={handleAutomationChange}
+          onMarkersChange={handleMarkersChange}
           editingAutomationId={automationEditId}
           onEditAutomation={setAutomationEditId}
           onCreateAutomation={handleCreateAutomation}
@@ -1395,6 +1414,7 @@ export const App: React.FC = () => {
       toggleEditorExpanded: () => setEditorExpanded((v) => !v),
       addSampleFolder: handleAddSampleFolder,
       recordSettings: () => recorder.setPanelOpen(true),
+      stepMarker,
       resetLoudness: () => void dawBridge.resetLoudness(),
       undoAgent,
       demos: isTauri ? [] : DEMO_SONGS.map((s) => ({ title: s.title, load: () => loadDemo(s.id) })),

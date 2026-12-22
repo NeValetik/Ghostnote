@@ -182,6 +182,9 @@ pub struct ArrangementFile {
     /// Automation curves, sorted by track, then start, then id. Absent when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automation: Vec<engine::AutomationClip>,
+    /// Named parts of the song, by start. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<engine::SongMarker>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

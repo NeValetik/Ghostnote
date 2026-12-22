@@ -103,7 +103,9 @@ pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
         a.points.sort_by(|p, q| p.t.total_cmp(&q.t));
     }
     automation.sort_by(|a, b| a.track.cmp(&b.track).then(a.bar.total_cmp(&b.bar)).then(a.id.cmp(&b.id)));
-    out.insert(ARRANGEMENT.into(), to_json(&ArrangementFile { clips, muted_tracks, automation }));
+    let mut markers = project.markers.clone();
+    markers.sort_by(|a, b| a.bar.total_cmp(&b.bar).then(a.id.cmp(&b.id)));
+    out.insert(ARRANGEMENT.into(), to_json(&ArrangementFile { clips, muted_tracks, automation, markers }));
 
     // Mixer.
     let mixer = MixerFile {
@@ -498,6 +500,7 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
     let mut arrangement: Vec<ArrangementClip> = Vec::new();
     let mut muted_tracks = Vec::new();
     let mut automation = Vec::new();
+    let mut markers = Vec::new();
     if let Some(file) = read_optional_json::<ArrangementFile>(&dir.join(ARRANGEMENT))? {
         for c in file.clips {
             if c.pattern >= patterns.len() {
@@ -516,6 +519,7 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
         }
         muted_tracks = file.muted_tracks;
         automation = file.automation;
+        markers = file.markers;
     }
 
     let mut mixer: Vec<MixerInsert> = Vec::new();
@@ -564,6 +568,7 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
         arrangement,
         muted_tracks,
         automation,
+        markers,
     };
     if project.mixer.len() > MIXER_INSERTS {
         project.mixer.truncate(MIXER_INSERTS);

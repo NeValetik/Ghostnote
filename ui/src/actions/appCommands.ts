@@ -48,6 +48,8 @@ export interface AppCommandContext {
   addSampleFolder: () => void;
   recordSettings: () => void;
   resetLoudness: () => void;
+  /** Moves the song to the next (1) or previous (-1) marker. */
+  stepMarker: (by: 1 | -1) => void;
   undoAgent: () => void;
   /** Songs of the browser demo. */
   demos: { title: string; load: () => void }[];
@@ -65,6 +67,12 @@ const PANELS: { id: DockPanelId; title: string; shortcut?: string; keywords: str
   { id: "git", title: "Versions", shortcut: "Mod+Shift+G", keywords: "source control branch history версии ветки" },
   { id: "meters", title: "Meters", keywords: "loudness lufs spectrum громкость спектр" },
 ];
+
+/** Opens a note tool in the piano roll. */
+const rollTool = (c: AppCommandContext, id: PopupId) => {
+  c.showEditor("roll");
+  openPopup(id);
+};
 
 const zoomBy = (steps: number) => {
   const { min, max, step } = SETTINGS["appearance.zoom"];
@@ -153,6 +161,13 @@ export function appCommands(c: AppCommandContext): AppCommand[] {
     { id: "view.showPianoRoll", title: "Show piano roll", group: "View", hidden: true, run: () => c.showEditor("roll") },
     { id: "view.expandEditor", title: "Playlist or piano roll full screen", group: "View", keywords: "maximize expand focus на весь экран развернуть плейлист ноты", checked: c.editorExpanded, run: c.toggleEditorExpanded },
     { id: "playlist.automation", title: "Add automation…", group: "Add", keywords: "volume pan knob curve lane автоматизация кривая громкость", run: () => { c.showEditor("playlist"); openPopup("automation"); } },
+    { id: "playlist.marker", title: "Add song marker", group: "Add", keywords: "section part intro verse chorus drop маркер метка часть песни куплет припев интро", run: () => { c.showEditor("playlist"); openPopup("song-marker"); } },
+    { id: "playlist.nextMarker", title: "Go to the next song part", group: "Transport", keywords: "marker section jump verse chorus следующая часть песни маркер", run: () => c.stepMarker(1) },
+    { id: "playlist.prevMarker", title: "Go to the previous song part", group: "Transport", keywords: "marker section jump back предыдущая часть песни маркер", run: () => c.stepMarker(-1) },
+    { id: "roll.chords", title: "Make chords from notes…", group: "Piano roll", keywords: "triad seventh harmony major minor аккорд аккорды гармония трезвучие", run: () => rollTool(c, "roll-chords") },
+    { id: "roll.arp", title: "Arpeggiate notes…", group: "Piano roll", keywords: "arpeggio arpeggiator up down арпеджио арпеджиатор", run: () => rollTool(c, "roll-arp") },
+    { id: "roll.strum", title: "Strum chords…", group: "Piano roll", keywords: "guitar spread roll перебор бой гитара разнести аккорд струм", run: () => rollTool(c, "roll-strum") },
+    { id: "roll.humanize", title: "Humanize notes…", group: "Piano roll", keywords: "random timing velocity groove оживить очеловечить живая игра случайно хуманайз", run: () => rollTool(c, "roll-humanize") },
     { id: "meters.reset", title: "Reset loudness reading", group: "View", keywords: "lufs meters integrated сбросить громкость измеритель", run: c.resetLoudness },
     { id: "view.zoomIn", title: "Zoom in", group: "View", keywords: "bigger scale крупнее масштаб", shortcut: "Mod+= Mod+Shift+=", whileTyping: true, repeats: true, run: () => zoomBy(1) },
     { id: "view.zoomOut", title: "Zoom out", group: "View", keywords: "smaller scale мельче масштаб", shortcut: "Mod+-", whileTyping: true, repeats: true, run: () => zoomBy(-1) },

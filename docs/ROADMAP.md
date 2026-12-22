@@ -46,11 +46,11 @@ says what is missing), `[ ]` is not started.
 - [ ] Free plugin catalogue for macOS and Linux (Windows builds only today)
 - [ ] Toms, cymbals and percussion (dropped on MIDI import today)
 - [ ] Freeze or bounce a track
-- [ ] Chords, arpeggiator, strum and humanize in the piano roll
+- [x] Chords, arpeggiator, strum and humanize in the piano roll
 - [ ] MIDI learn, sustain pedal and pitch bend
 - [ ] Recording MIDI into a pattern
 - [ ] Tempo and time-signature changes inside a song
-- [ ] Song markers
+- [x] Song markers
 - [ ] Comparing two versions by ear, with a list of what differs
 - [ ] Assistant in the app. `listActions` / `runAction` in `ui/src/actions/actions.ts` already give it every
       command, dialog and field as data

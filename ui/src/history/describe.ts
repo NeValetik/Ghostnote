@@ -7,6 +7,7 @@ export function describeChange(a: Project, b: Project): string | null {
     patternChange(a, b) ??
     (same(a.arrangement.map(clipKey), b.arrangement.map(clipKey)) ? null : listChange("clip", a.arrangement, b.arrangement)) ??
     (same(a.automation ?? [], b.automation ?? []) ? null : listChange("automation clip", a.automation ?? [], b.automation ?? [])) ??
+    (same(a.markers ?? [], b.markers ?? []) ? null : listChange("song marker", a.markers ?? [], b.markers ?? [])) ??
     mixerChange(a, b) ??
     (a.bpm !== b.bpm ? `Tempo ${Math.round(a.bpm)} → ${Math.round(b.bpm)} BPM` : null) ??
     (a.swing !== b.swing ? `Swing ${percent(b.swing)}` : null) ??
