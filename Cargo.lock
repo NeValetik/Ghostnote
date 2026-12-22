@@ -3805,6 +3805,7 @@ checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
  "bitflags 2.13.2",
  "dispatch2",
+ "libc",
  "objc2 0.6.5",
 ]
 
@@ -6410,6 +6411,8 @@ dependencies = [
  "dspf-api",
  "dspf-host",
  "libloading 0.8.9",
+ "objc2-core-foundation",
+ "tempfile",
  "vst3",
  "windows-sys 0.59.0",
 ]

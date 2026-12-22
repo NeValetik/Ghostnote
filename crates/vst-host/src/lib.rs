@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use dspf_host::PluginInstance;
 
+#[cfg(target_os = "macos")]
+mod bundle;
 pub mod editor;
 pub mod folders;
 pub mod vst2;
