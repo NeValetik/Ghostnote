@@ -26,6 +26,7 @@ import type { ExportFormat, PluginDescriptor, Project, Telemetry, WorkspaceView 
 import { DEMO_SONGS, type DemoSongId } from "../bridge";
 import { Knob } from "./Knob";
 import { WindowControls } from "./WindowControls";
+import { useBarFit } from "./useBarFit";
 import { accent, accentHiRgb } from "../settings/accent";
 
 const keysOf = (id: string) => {
@@ -199,6 +200,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
 }) => {
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  useBarFit(menuRef);
   const scopeCanvasRef = useRef<HTMLCanvasElement>(null);
   const timeRef = useRef<HTMLSpanElement>(null);
   const bpmDragRef = useRef<{ startY: number; startBpm: number; at: number } | null>(null);

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The minimize, maximize and close buttons are always in the window. In 1.1.0 the title bar was too long for many window widths, the first one included, and the close button was cut off.
+
 ## [1.1.0]
 
 ### Added
