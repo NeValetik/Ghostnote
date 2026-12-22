@@ -4,6 +4,7 @@ import type { EffectSlot, Telemetry } from "../types";
 import { Knob } from "./Knob";
 import { padReadout } from "../readout";
 import { dawBridge } from "../bridge";
+import { accent, accentHi } from "../settings/accent";
 
 export interface DepecheEqualizerWindowProps {
   bus: number;
@@ -675,8 +676,8 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
               ctx.lineTo(PAD_L + gw, PAD_T + gh);
               ctx.closePath();
               const fillGrad = ctx.createLinearGradient(0, PAD_T, 0, PAD_T + gh);
-              fillGrad.addColorStop(0, "rgba(154, 140, 236, 0.36)");
-              fillGrad.addColorStop(1, "rgba(154, 140, 236, 0.04)");
+              fillGrad.addColorStop(0, accent(0.36));
+              fillGrad.addColorStop(1, accent(0.04));
               ctx.fillStyle = fillGrad;
               ctx.fill();
 
@@ -687,7 +688,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
                 if (i === 0) ctx.moveTo(x, y);
                 else ctx.lineTo(x, y);
               }
-              ctx.strokeStyle = "rgba(190, 180, 255, 0.38)";
+              ctx.strokeStyle = accentHi(0.38);
               ctx.lineWidth = 1;
               ctx.stroke();
             }
@@ -809,7 +810,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
           }
           ctx.lineTo(PAD_L + gw, zeroY);
           ctx.closePath();
-          ctx.fillStyle = st.enabled ? "rgba(182, 168, 255, 0.11)" : "rgba(125, 125, 125, 0.06)";
+          ctx.fillStyle = st.enabled ? accent(0.11) : "rgba(125, 125, 125, 0.06)";
           ctx.fill();
 
           // Glowing composite stroke
@@ -821,7 +822,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
           }
           ctx.strokeStyle = st.enabled ? "#f1f1f1" : "rgba(160, 160, 160, 0.45)";
           ctx.lineWidth = 2.2;
-          ctx.shadowColor = st.enabled ? "rgba(154, 140, 236, 0.65)" : "transparent";
+          ctx.shadowColor = st.enabled ? accent(0.65) : "transparent";
           ctx.shadowBlur = st.enabled ? 8 : 0;
           ctx.stroke();
           ctx.shadowBlur = 0;
@@ -1174,7 +1175,7 @@ export const DepecheEqualizerWindow: React.FC<DepecheEqualizerWindowProps> = ({
           <span className="deq-col-head">MAIN</span>
           <VerticalGainSlider
             value={mainLevel}
-            color="#a79af2"
+            color="var(--accent)"
             height={176}
             onChange={(v) => onSetParam(bus, slot, PARAM_MAIN_LEVEL, v)}
             onDoubleClick={() => onSetParam(bus, slot, PARAM_MAIN_LEVEL, 0)}

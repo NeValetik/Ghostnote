@@ -23,6 +23,7 @@ import type { ExportFormat, PluginDescriptor, Project, Telemetry, WorkspaceView 
 import { DEMO_SONGS, type DemoSongId } from "../bridge";
 import { Knob } from "./Knob";
 import { WindowControls } from "./WindowControls";
+import { accent, accentHiRgb } from "../settings/accent";
 
 const keysOf = (id: string) => {
   const keys = shortcutFor(id);
@@ -262,9 +263,10 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
 
         if (samples.length > 1) {
           // Interpolate between idle grey and accent as playback fades in/out.
-          const r = Math.round(90 + (178 - 90) * glow);
-          const g = Math.round(90 + (168 - 90) * glow);
-          const b = Math.round(102 + (242 - 102) * glow);
+          const [ar, ag, ab] = accentHiRgb();
+          const r = Math.round(90 + (ar - 90) * glow);
+          const g = Math.round(90 + (ag - 90) * glow);
+          const b = Math.round(102 + (ab - 102) * glow);
           ctx.strokeStyle = `rgb(${r},${g},${b})`;
           ctx.lineWidth = 1.2;
           ctx.lineJoin = "round";
@@ -286,7 +288,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           ctx.fill();
           const filled = Math.min(1, level) * barH;
           if (filled > 0.5) {
-            ctx.fillStyle = level > 0.92 ? "#d9a7a2" : "#9486e8";
+            ctx.fillStyle = level > 0.92 ? "#d9a7a2" : accent();
             ctx.beginPath();
             ctx.roundRect(x, 5 + barH - filled, 3, filled, 1.5);
             ctx.fill();

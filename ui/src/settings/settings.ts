@@ -18,6 +18,8 @@ interface ToggleSetting extends Base<boolean> {
 interface ChoiceSetting extends Base<string> {
   type: "choice";
   options: { value: string; label: string }[];
+  /** Shown as dots of the accent colours instead of words. */
+  swatches?: boolean;
 }
 interface NumberSetting extends Base<number> {
   type: "number";
@@ -42,6 +44,22 @@ export const SETTINGS = {
     options: [
       { value: "round", label: "Rounded" },
       { value: "compact", label: "Compact" },
+    ],
+  }),
+  "appearance.accent": choice({
+    section: "Appearance",
+    label: "Accent color",
+    description: "Used for what is playing, selected or can be pressed, and for notes and waveforms.",
+    keywords: "theme colour violet blue teal green amber rose тема цвет акцент оформление",
+    default: "violet",
+    swatches: true,
+    options: [
+      { value: "violet", label: "Violet" },
+      { value: "blue", label: "Blue" },
+      { value: "teal", label: "Teal" },
+      { value: "green", label: "Green" },
+      { value: "amber", label: "Amber" },
+      { value: "rose", label: "Rose" },
     ],
   }),
   "appearance.motion": toggle({

@@ -45,7 +45,7 @@
   width: 100%;
   min-width: 0;
   padding: 3px 5px;
-  border: 1px solid #9486e8;
+  border: 1px solid var(--accent);
   border-radius: 4px;
   background: var(--bg-0);
   color: var(--text-hi);

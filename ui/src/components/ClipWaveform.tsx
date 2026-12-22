@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { getSynthPeaks, isTauri } from "../bridge";
 import { SAMPLER_PARAM, stretchRatio, type Channel, type Pattern } from "../types";
 import { sizeCanvas } from "./Waveform";
+import { accent } from "../settings/accent";
+import { useSetting } from "../settings/settings";
 import "./audioClips.css";
 
 const SAMPLER_ID = "org.depeche.sampler";
@@ -166,9 +168,9 @@ function draw(
     peaks.rect(x, mid - hi * amp, 1, Math.max(0.75, (hi - lo) * amp));
     if (r > 0) body.rect(x, mid - r * amp, 1, 2 * r * amp);
   }
-  ctx.fillStyle = "rgba(148, 134, 232, 0.5)";
+  ctx.fillStyle = accent(0.5);
   ctx.fill(peaks);
-  ctx.fillStyle = "#a99df0";
+  ctx.fillStyle = accent();
   ctx.fill(body);
 }
 
@@ -191,6 +193,7 @@ export const ClipWaveform: React.FC<ClipWaveformProps> = ({ sound, bpm, loopBars
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const accentId = useSetting("appearance.accent");
   const ready = env !== null;
 
   useEffect(() => {
@@ -212,7 +215,7 @@ export const ClipWaveform: React.FC<ClipWaveformProps> = ({ sound, bpm, loopBars
     for (let x = -Math.round(offsetBars * barPx); x < size.w; x += loopPx) {
       draw(ctx, env, x, Math.min(size.w, x + loopPx), soundPx, size.h, { from, to, reverse });
     }
-  }, [env, size, bpm, loopBars, offsetBars, barPx, from, to, reverse, ratio]);
+  }, [env, size, bpm, loopBars, offsetBars, barPx, from, to, reverse, ratio, accentId]);
 
   if (!env) return <>{fallback}</>;
   return (
@@ -227,6 +230,7 @@ export const AudioThumb: React.FC<{ path: string; fallback: React.ReactNode }> =
   const env = useEnvelope(path);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(0);
+  const accentId = useSetting("appearance.accent");
   const ready = env !== null;
 
   useEffect(() => {
@@ -245,7 +249,7 @@ export const AudioThumb: React.FC<{ path: string; fallback: React.ReactNode }> =
     if (!ctx) return;
     ctx.clearRect(0, 0, width, h);
     draw(ctx, env, 0, width, width, h);
-  }, [env, width]);
+  }, [env, width, accentId]);
 
   if (!env) return <>{fallback}</>;
   return <canvas ref={canvasRef} className="picker-wave" aria-hidden />;

@@ -23,6 +23,8 @@ import type { BrowserNode, PluginDescriptor, Project } from "../types";
 import { beginDrag } from "../dnd";
 import { usePaneFocus } from "../paneFocus";
 import { PluginIcon } from "./PluginIcon";
+import { accent, accentHi } from "../settings/accent";
+import { useSetting } from "../settings/settings";
 
 interface RightBrowserProps {
   project: Project;
@@ -115,6 +117,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
   const revealStartRef = useRef(0);
   const playRef = useRef<PreviewHandle | null>(null);
   const loopRef = useRef(0);
+  const accentId = useSetting("appearance.accent");
 
   const drawPreviewFrame = (): boolean => {
     const canvas = waveCanvasRef.current;
@@ -144,8 +147,8 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
     const peaks = peaksRef.current;
     if (peaks) {
       drawPeaks(ctx, w, h, peaks, {
-        color: "rgba(154,140,236,0.6)",
-        playedColor: "#b2a8f2",
+        color: accent(0.6),
+        playedColor: accentHi(),
         reveal,
         playPos: playPos >= 0 ? Math.max(0, playPos) : -1,
       });
@@ -167,7 +170,7 @@ export const RightBrowser: React.FC<RightBrowserProps> = ({
     startPreviewLoop();
     // startPreviewLoop only touches refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewPeaks]);
+  }, [previewPeaks, accentId]);
 
   useEffect(() => () => cancelAnimationFrame(loopRef.current), []);
 

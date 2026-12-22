@@ -11,7 +11,8 @@ says what is missing), `[ ]` is not started.
 - [x] Settings like in VS Code: search, sections, changed marks, JSON, built from one list (`ui/src/settings/settings.ts`)
 - [x] Keyboard shortcuts that can be changed (`ui/src/actions/keybindings.ts`)
 - [x] Moving windows by their titles in the desktop app, resizable inner panes (`ui/src/dock`)
-- [ ] Color themes and an accent color. The piano roll and the clips draw with fixed colors today
+- [x] Accent color (`ui/src/settings/accent.ts`), also on the canvases
+- [ ] Color themes. The greys of the piano roll and the equalizer are still fixed
 - [ ] Settings kept in a project, over the user's own
 - [ ] Named window layouts to switch between
 - [x] Guides: basic and advanced, with a welcome window

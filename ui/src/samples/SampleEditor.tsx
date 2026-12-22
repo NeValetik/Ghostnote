@@ -4,6 +4,8 @@ import { drawPeaks, sizeCanvas, usePeaks } from "../components/Waveform";
 import { DialogShell } from "../dialogs/DialogShell";
 import { SAMPLER_PARAM as P, stretchRatio, type SampleStretch } from "../types";
 import type { SampleDialogContext } from "./index";
+import { accentHi } from "../settings/accent";
+import { useSetting } from "../settings/settings";
 import "./samples.css";
 
 const DEFAULTS: Record<number, number> = { [P.end]: 100, [P.cutoff]: 20000 };
@@ -111,6 +113,8 @@ export const SampleEditor: React.FC<{ ctx: SampleDialogContext; channelId: numbe
   const bpm = ctx.project.bpm;
   const ratio = channel ? stretchRatio(channel, bpm) : 1;
   const duration = info?.duration ?? 0;
+  // The waveform below is drawn again on every render, so a new accent only has to cause one.
+  useSetting("appearance.accent");
 
   useEffect(() => {
     let alive = true;
@@ -147,7 +151,7 @@ export const SampleEditor: React.FC<{ ctx: SampleDialogContext; channelId: numbe
     const px = (ms: number) => Math.min(x1 - x0, (ms / 1000 / (duration * ratio)) * width);
     const reverse = value(P.reverse) >= 0.5;
     const [left, right] = reverse ? [px(fadeOut), px(fadeIn)] : [px(fadeIn), px(fadeOut)];
-    ctx2d.strokeStyle = "rgba(184, 174, 245, 0.9)";
+    ctx2d.strokeStyle = accentHi(0.9);
     ctx2d.beginPath();
     if (left > 0) {
       ctx2d.moveTo(x0, WAVE_H);

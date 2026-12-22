@@ -4,6 +4,7 @@ import { DialogShell } from "../dialogs/DialogShell";
 import { defineDialog, openDialog } from "../dialogs/dialogStore";
 import { searchItems } from "../actions/search";
 import { SETTINGS, SETTING_LINKS, applySettingsText, resetSetting, resetSettings, setSetting, settingsText, useChangedSettings, useSetting, type SettingDef, type SettingId } from "./settings";
+import { accentSwatch } from "./accent";
 import "./settings.css";
 
 const ids = Object.keys(SETTINGS) as SettingId[];
@@ -20,6 +21,15 @@ const Control: React.FC<{ id: SettingId; labelId: string }> = ({ id, labelId }) 
       <button role="switch" aria-checked={value as boolean} aria-labelledby={labelId} className={`switch ${value ? "on" : ""}`} onClick={() => change(!value)}>
         <span />
       </button>
+    );
+  }
+  if (def.type === "choice" && def.swatches) {
+    return (
+      <div className="set-swatches" role="group" aria-labelledby={labelId}>
+        {def.options.map((o) => (
+          <button key={o.value} aria-pressed={value === o.value} aria-label={o.label} title={o.label} style={{ background: accentSwatch(o.value) }} onClick={() => change(o.value)} />
+        ))}
+      </div>
     );
   }
   if (def.type === "choice") {

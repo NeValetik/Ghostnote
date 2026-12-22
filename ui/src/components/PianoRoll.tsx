@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { patternLoopSteps, type Channel, type Pattern, type PianoNote, type Telemetry } from "../types";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
+import { accent, accentHi, accentRgb } from "../settings/accent";
 
 interface PianoRollProps {
   channel: Channel | undefined;
@@ -449,8 +450,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           if (!p.down && g <= 0) presses.delete(midi);
           else glow.set(midi, Math.max(g, 0.05));
         }
-        const [cr, cg, cb] = channel?.color ?? [154, 140, 236];
-        const noteFill = "#9a8cec";
+        const [cr, cg, cb] = channel?.color ?? accentRgb();
+        const noteFill = accent();
         const scaleNow = scaleRef.current;
 
         ctx.fillStyle = "#1c1c1c";
@@ -472,8 +473,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
           if (scaleNow) {
             const rel = (pitch - scaleNow.root + 120) % 12;
-            if (rel === 0) ctx.fillStyle = "rgba(154,140,236,0.24)";
-            else if (scaleNow.pcs.has(rel)) ctx.fillStyle = "rgba(154,140,236,0.10)";
+            if (rel === 0) ctx.fillStyle = accent(0.24);
+            else if (scaleNow.pcs.has(rel)) ctx.fillStyle = accent(0.10);
             else ctx.fillStyle = "rgba(0,0,0,0.22)";
             ctx.fillRect(KEY_WIDTH, y, gridW, ROW_H);
           }
@@ -526,7 +527,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         }
 
         if (endX >= KEY_WIDTH && endX <= gridRight) {
-          ctx.fillStyle = "rgba(154,140,236,0.38)";
+          ctx.fillStyle = accent(0.38);
           ctx.fillRect(Math.round(endX), GRID_TOP, 1, gridH);
         }
 
@@ -560,7 +561,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           const isSel = sel.has(n.id);
 
           ctx.globalAlpha = isSel ? 1 : 0.55 + n.velocity * 0.45;
-          ctx.fillStyle = isSel ? "#b8aef5" : noteFill;
+          ctx.fillStyle = isSel ? accentHi() : noteFill;
           ctx.beginPath();
           ctx.roundRect(x, y, w, h, 3);
           ctx.fill();
@@ -583,16 +584,16 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           const my = Math.min(drag.y0, drag.y1);
           const mw = Math.abs(drag.x1 - drag.x0);
           const mh = Math.abs(drag.y1 - drag.y0);
-          ctx.fillStyle = "rgba(154,140,236,0.12)";
+          ctx.fillStyle = accent(0.12);
           ctx.fillRect(mx, my, mw, mh);
-          ctx.strokeStyle = "rgba(184,174,245,0.7)";
+          ctx.strokeStyle = accentHi(0.7);
           ctx.strokeRect(mx + 0.5, my + 0.5, mw, mh);
         }
 
         // Playhead
         const t = telemetryRef.current;
         const phX = stepToX(t.playhead_step % loopSteps, stepW);
-        ctx.fillStyle = t.is_playing ? "rgba(178,168,242,0.9)" : "rgba(178,168,242,0.3)";
+        ctx.fillStyle = t.is_playing ? accentHi(0.9) : accentHi(0.3);
         ctx.fillRect(phX, GRID_TOP, 1, gridH);
         ctx.restore();
 
@@ -623,7 +624,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           if (scaleNow) {
             const rel = (pitch - scaleNow.root + 120) % 12;
             if (rel === 0 || scaleNow.pcs.has(rel)) {
-              ctx.fillStyle = rel === 0 ? "#b8aef5" : "rgba(154,140,236,0.7)";
+              ctx.fillStyle = rel === 0 ? accentHi() : accent(0.7);
               ctx.fillRect(KEY_WIDTH - 7, y + 3, 4, ROW_H - 7);
             }
           }
@@ -661,10 +662,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const thumbHovered = sbHover === "thumb" || sbHover === "thumb-left" || sbHover === "thumb-right";
         const tx = Math.round(sb.thumbX) + 1;
         const tw = Math.max(18, Math.round(sb.thumbW) - 2);
-        ctx.fillStyle = thumbActive ? "#67628b" : thumbHovered ? "#646464" : "#525252";
+        ctx.fillStyle = thumbActive ? accent(0.55) : thumbHovered ? "#646464" : "#525252";
         ctx.fillRect(tx, 2, tw, HSCROLL_H - 4);
         ctx.strokeStyle = thumbActive
-          ? "#b8aef5"
+          ? accentHi()
           : thumbHovered
             ? "#919191"
             : "#767676";
@@ -683,7 +684,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         ) => {
           ctx.fillStyle = active ? "#606060" : hovered ? "#444444" : "#323232";
           ctx.fillRect(bx + 1, by + 1, bw - 2, bh - 2);
-          ctx.strokeStyle = active ? "#b8aef5" : hovered ? "#787878" : "#525252";
+          ctx.strokeStyle = active ? accentHi() : hovered ? "#787878" : "#525252";
           ctx.lineWidth = 1;
           ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
           ctx.strokeStyle = active || hovered ? "#f3f3f3" : "#cbcbcb";
@@ -785,9 +786,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const vThumbHover = sbHover === "vthumb";
         const vty = Math.round(vm.thumbY) + 1;
         const vth = Math.max(18, Math.round(vm.thumbH) - 2);
-        ctx.fillStyle = vThumbActive ? "#67628b" : vThumbHover ? "#646464" : "#525252";
+        ctx.fillStyle = vThumbActive ? accent(0.55) : vThumbHover ? "#646464" : "#525252";
         ctx.fillRect(vm.vx + 2, vty, VSCROLL_W - 4, vth);
-        ctx.strokeStyle = vThumbActive ? "#b8aef5" : vThumbHover ? "#919191" : "#767676";
+        ctx.strokeStyle = vThumbActive ? accentHi() : vThumbHover ? "#919191" : "#767676";
         ctx.lineWidth = 1;
         ctx.strokeRect(vm.vx + 2.5, vty + 0.5, VSCROLL_W - 5, vth - 1);
 
@@ -828,9 +829,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           const barH = Math.max(4, n.velocity * (VEL_LANE_H - 12));
           const y = velTop + VEL_LANE_H - 4 - barH;
           const isSel = sel.has(n.id);
-          ctx.fillStyle = isSel ? "rgba(184,174,245,0.7)" : "rgba(148,134,232,0.5)";
+          ctx.fillStyle = isSel ? accentHi(0.7) : accent(0.5);
           ctx.fillRect(x + 1.5, y, 2, barH);
-          ctx.fillStyle = isSel ? "#b8aef5" : noteFill;
+          ctx.fillStyle = isSel ? accentHi() : noteFill;
           ctx.beginPath();
           ctx.arc(x + 2.5, y, 3, 0, Math.PI * 2);
           ctx.fill();

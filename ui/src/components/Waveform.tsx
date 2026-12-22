@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { getSamplePeaks, getSynthPeaks, type WavePeaks } from "../bridge";
+import { accent } from "../settings/accent";
+import { useSetting } from "../settings/settings";
 
 /** What a waveform is drawn from: a file on disk or a built-in preview voice. */
 export type WaveSource =
@@ -105,6 +107,7 @@ export const WaveThumb: React.FC<WaveThumbProps> = ({ source, width = 30, height
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [visible, setVisible] = useState(false);
   const peaks = usePeaks(source, visible);
+  const accentId = useSetting("appearance.accent");
 
   useEffect(() => {
     const el = canvasRef.current;
@@ -128,8 +131,8 @@ export const WaveThumb: React.FC<WaveThumbProps> = ({ source, width = 30, height
     const ctx = sizeCanvas(canvas, width, height);
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
-    if (peaks) drawPeaks(ctx, width, height, peaks, { color: "#9486e8", amp: 0.46, trimSilence: true });
-  }, [peaks, width, height]);
+    if (peaks) drawPeaks(ctx, width, height, peaks, { color: accent(), amp: 0.46, trimSilence: true });
+  }, [peaks, width, height, accentId]);
 
   return (
     <canvas

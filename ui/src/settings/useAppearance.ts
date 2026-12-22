@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { isTauri } from "../bridge";
+import { applyAccent } from "./accent";
 import { useSetting } from "./settings";
 
 /** Puts the look chosen in Settings on the page. */
@@ -11,6 +12,8 @@ export function useAppearance() {
     document.documentElement.dataset.corners = corners;
     document.documentElement.dataset.motion = motion ? "on" : "off";
   }, [corners, motion]);
+  const accentId = useSetting("appearance.accent");
+  useEffect(applyAccent, [accentId]);
   useEffect(() => {
     if (!isTauri) return;
     void import("@tauri-apps/api/webview")

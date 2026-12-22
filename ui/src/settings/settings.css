@@ -292,3 +292,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.set-swatches {
+  display: flex;
+  gap: 8px;
+}
+
+.set-swatches button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+}
+
+.set-swatches button[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--bg-1), 0 0 0 4px var(--text-hi);
+}

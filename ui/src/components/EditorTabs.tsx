@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ListMusic, Music, X } from "lucide-react";
 import type { Channel } from "../types";
+import { accentRgb } from "../settings/accent";
 
 /**
  * Editor tabs for the main pane, like VS Code: the playlist is always the first tab, and each
@@ -209,7 +210,7 @@ export const EditorTabStrip: React.FC<EditorTabStripProps> = ({
       {tabs.map((t) => {
         const ch = channels.find((c) => c.id === t.channelId);
         if (!ch) return null;
-        const [r, g, b] = ch.color ?? [154, 140, 236];
+        const [r, g, b] = ch.color ?? accentRgb();
         return (
           <div
             key={t.channelId}

@@ -11,6 +11,7 @@
 - Change any keyboard shortcut in Help > Keyboard shortcuts. It warns when the keys are taken.
 - Open piano rolls can be reordered by dragging their tabs. Drag the borders of the mixer's effects and the playlist's pattern list. Double-click a title bar to fill the workspace with that window.
 - A rounded look. The compact, square one is in Settings.
+- An accent color to choose in Settings: violet, blue, teal, green, amber or rose.
 - Guides that point at the real controls, from a first beat to automation, versions and effects. The welcome window appears once, the first time; after that, the guides are in Settings and in the Help menu.
 - Profiles on this computer. The name of the one in use is written into the versions you save.
 - Groups and sends: a mixer track can go into another one, and send part of its sound to others. Playback, exports and stems all follow it.
