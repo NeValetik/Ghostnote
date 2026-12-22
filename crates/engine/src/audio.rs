@@ -1,6 +1,7 @@
 //! Real-time CPAL audio engine and sample-accurate pattern sequencer.
 
 use std::f32::consts::TAU;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -11,8 +12,11 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::delay::DelayLine;
 use crate::loudness::{LUFS_FLOOR, LoudnessMeter};
+use crate::model::{AutomationTarget, FX_SLOTS, MIXER_INSERTS, MixerInsert, Pattern};
+use crate::record::{
+    AudioInput, InputConfig, Mark, Monitor, MonitorFeed, Take, TakeWriter, clock, line_up, measure_clicks,
+};
 use crate::render::SongSchedule;
-use crate::model::{AutomationTarget, MixerInsert, Pattern, FX_SLOTS, MIXER_INSERTS};
 
 pub const SCOPE_LEN: usize = 128;
 pub const SPECTRUM_BINS: usize = 64;
@@ -41,6 +45,26 @@ pub struct AudioTelemetry {
     /// Master loudness in LUFS: momentary (400 ms), short-term (3 s) and integrated.
     loudness_bits: [AtomicU32; 3],
     loudness_reset: AtomicBool,
+    /// Loudest recent sample of the open input, as `f32` bits.
+    input_level: Arc<AtomicU32>,
+    /// See [`RecordPhase`].
+    record_phase: AtomicU32,
+    /// Beats left of the count-in, as `f32` bits.
+    count_in_bits: AtomicU32,
+    /// Song position where the recording started, in steps, as `f32` bits.
+    record_start_bits: AtomicU32,
+    /// How far behind effects make the whole output, in samples.
+    latency: AtomicU32,
+    /// Live values of every effect, `bus * FX_SLOTS + slot`.
+    fx_meters: Vec<[AtomicU32; 4]>,
+}
+
+/// What the transport is doing for a recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordPhase {
+    Off,
+    CountIn,
+    Recording,
 }
 
 impl AudioTelemetry {
@@ -61,6 +85,53 @@ impl AudioTelemetry {
             spectrum_bus: AtomicU32::new(0),
             loudness_bits: std::array::from_fn(|_| AtomicU32::new(LUFS_FLOOR.to_bits())),
             loudness_reset: AtomicBool::new(false),
+            input_level: Arc::new(AtomicU32::new(0)),
+            record_phase: AtomicU32::new(0),
+            count_in_bits: AtomicU32::new(0),
+            record_start_bits: AtomicU32::new(0),
+            latency: AtomicU32::new(0),
+            fx_meters: (0..(MIXER_INSERTS + 1) * FX_SLOTS).map(|_| Default::default()).collect(),
+        }
+    }
+
+    /// Loudest recent sample of the open input; 1 and above is too loud for the device.
+    pub fn input_level(&self) -> f32 {
+        f32::from_bits(self.input_level.load(Ordering::Relaxed))
+    }
+
+    pub fn record_phase(&self) -> RecordPhase {
+        match self.record_phase.load(Ordering::Relaxed) {
+            1 => RecordPhase::CountIn,
+            2 => RecordPhase::Recording,
+            _ => RecordPhase::Off,
+        }
+    }
+
+    /// Beats left before the recording starts.
+    pub fn count_in(&self) -> f32 {
+        f32::from_bits(self.count_in_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn record_start_step(&self) -> f32 {
+        f32::from_bits(self.record_start_bits.load(Ordering::Relaxed))
+    }
+
+    /// How much later everything is heard because of effects that need to look ahead, in samples.
+    pub fn latency_samples(&self) -> u32 {
+        self.latency.load(Ordering::Relaxed)
+    }
+
+    /// Live values of an effect (`bus` 0 is Master); what they mean is up to the effect.
+    pub fn fx_meters(&self, bus: usize, slot: usize) -> [f32; 4] {
+        match self.fx_meters.get(bus * FX_SLOTS + slot) {
+            Some(m) if slot < FX_SLOTS => std::array::from_fn(|i| f32::from_bits(m[i].load(Ordering::Relaxed))),
+            _ => [0.0; 4],
+        }
+    }
+
+    fn store_meters(&self, bus: usize, slot: usize, values: [f32; 4]) {
+        for (to, v) in self.fx_meters[bus * FX_SLOTS + slot].iter().zip(values) {
+            to.store(v.to_bits(), Ordering::Relaxed);
         }
     }
 
@@ -229,6 +300,34 @@ pub enum EngineCommand {
     UpdateSong(Arc<SongSchedule>),
     /// Move the playhead, in steps (a song position in song mode).
     SetPosition(f64),
+    /// Plays the count-in and then the song from `RecordStart::from`, until `StopRecording`.
+    StartRecording(RecordStart),
+    /// Stops playing and goes back to where the recording started.
+    StopRecording,
+    /// The open input, for hearing yourself.
+    SetMonitorFeed(Option<Box<MonitorFeed>>),
+    /// `insert` is 1-based.
+    SetMonitor { mode: Monitor, insert: Option<u32> },
+}
+
+/// How the transport runs while recording.
+pub struct RecordStart {
+    /// Song position in steps; `None` carries on from wherever the song is playing.
+    from: Option<f64>,
+    count_in_beats: u32,
+    /// Go back to the start after this many steps, again and again.
+    loop_steps: Option<f64>,
+    marks: Producer<Mark>,
+}
+
+struct RecordRun {
+    /// Frames since the start of the count-in.
+    frame: u64,
+    count_in: u64,
+    start: f64,
+    loop_frames: Option<f64>,
+    rounds: u64,
+    marks: Producer<Mark>,
 }
 
 struct AudioChannel {
@@ -336,10 +435,19 @@ struct AudioState {
     bus_right: Vec<Vec<f32>>,
     insert_fx: Vec<Vec<Option<FxSlotRuntime>>>,
     master_fx: Vec<Option<FxSlotRuntime>>,
+    /// The finished block, put together from the stretches [`AudioState::render`] was cut into.
+    out_left: Vec<f32>,
+    out_right: Vec<f32>,
+    /// Clicks to come: frames from now, and whether it is the first beat of a bar.
+    clicks: Vec<(u32, bool)>,
     /// Holds back every mixer track until the slowest one is done.
     align: Vec<DelayLine>,
     /// The same for channels that go straight to the master.
     align_direct: DelayLine,
+    record: Option<RecordRun>,
+    monitor: Option<Box<MonitorFeed>>,
+    monitor_mode: Monitor,
+    monitor_insert: Option<usize>,
     fft_ring: [f32; FFT_SIZE],
     fft_pos: usize,
     fft_hop: usize,
@@ -379,6 +487,9 @@ impl AudioState {
         let mut reseek = false;
         while let Ok(cmd) = self.commands.pop() {
             match cmd {
+                // While recording, the song runs its course: the take has to line up with it.
+                EngineCommand::SetSongMode(_) | EngineCommand::SetPosition(_) | EngineCommand::SetBpm(_)
+                    if self.record.is_some() => {}
                 EngineCommand::SetSongMode(on) => {
                     if on != self.song_mode {
                         self.song_mode = on;
@@ -416,10 +527,14 @@ impl AudioState {
                             ch.pending_preview.push(DspfEvent::all_notes_off(0));
                         }
                     }
+                    if !playing {
+                        self.end_recording();
+                    }
                     self.is_playing = playing;
                     self.telemetry.is_playing.store(playing, Ordering::Relaxed);
                 }
                 EngineCommand::Stop => {
+                    self.end_recording();
                     self.is_playing = false;
                     self.playhead_step = 0.0;
                     reseek = true;
@@ -534,6 +649,7 @@ impl AudioState {
                     mix,
                 } => {
                     if slot < FX_SLOTS {
+                        self.telemetry.store_meters(bus.min(MIXER_INSERTS), slot, [0.0; 4]);
                         let old = if bus == 0 {
                             self.master_fx
                                 .get_mut(slot)
@@ -633,11 +749,171 @@ impl AudioState {
                         ch.pending_preview.push(DspfEvent::note_off(0, note));
                     }
                 }
+                EngineCommand::StartRecording(start) => {
+                    self.start_recording(start);
+                    reseek = true;
+                }
+                EngineCommand::StopRecording => {
+                    if let Some(run) = self.record.take() {
+                        self.playhead_step = run.start;
+                        self.end_recording();
+                        self.is_playing = false;
+                        self.telemetry.is_playing.store(false, Ordering::Relaxed);
+                        self.telemetry.playhead_step_bits.store((run.start as f32).to_bits(), Ordering::Relaxed);
+                        self.release_all();
+                        reseek = true;
+                    }
+                }
+                EngineCommand::SetMonitorFeed(feed) => {
+                    self.monitor = feed;
+                    self.listen_to_input();
+                }
+                EngineCommand::SetMonitor { mode, insert } => {
+                    self.monitor_mode = mode;
+                    self.monitor_insert = insert.map(|t| t as usize - 1).filter(|b| *b < MIXER_INSERTS);
+                    self.listen_to_input();
+                }
             }
         }
         if reseek {
             self.seek_song();
         }
+    }
+
+    fn listen_to_input(&mut self) {
+        let on = self.monitor_mode != Monitor::Off;
+        if let Some(feed) = &mut self.monitor {
+            feed.listen(on);
+        }
+    }
+
+    fn frames_per_beat(&self) -> f64 {
+        60.0 / self.bpm as f64 * self.sample_rate as f64
+    }
+
+    fn start_recording(&mut self, start: RecordStart) {
+        if !self.song_mode {
+            self.song_mode = true;
+            self.telemetry.song_mode.store(true, Ordering::Relaxed);
+            self.playhead_step = 0.0;
+        }
+        if let Some(from) = start.from {
+            self.playhead_step = from.max(0.0);
+            self.resume_notes = true;
+            self.release_all();
+        }
+        let steps_per_frame = 4.0 / self.frames_per_beat();
+        self.record = Some(RecordRun {
+            frame: 0,
+            count_in: (start.count_in_beats as f64 * self.frames_per_beat()).round() as u64,
+            start: self.playhead_step,
+            loop_frames: start.loop_steps.filter(|l| *l >= 1.0).map(|l| l / steps_per_frame),
+            rounds: 0,
+            marks: start.marks,
+        });
+        self.clicks.clear();
+        self.is_playing = true;
+        self.telemetry.is_playing.store(true, Ordering::Relaxed);
+        let at = (self.playhead_step as f32).to_bits();
+        self.telemetry.playhead_step_bits.store(at, Ordering::Relaxed);
+        self.telemetry.record_start_bits.store(at, Ordering::Relaxed);
+        let phase = if start.count_in_beats > 0 { 1 } else { 2 };
+        self.telemetry.count_in_bits.store((start.count_in_beats as f32).to_bits(), Ordering::Relaxed);
+        self.telemetry.record_phase.store(phase, Ordering::Relaxed);
+    }
+
+    fn end_recording(&mut self) {
+        self.record = None;
+        self.clicks.clear();
+        self.telemetry.record_phase.store(0, Ordering::Relaxed);
+        self.telemetry.count_in_bits.store(0, Ordering::Relaxed);
+    }
+
+    /// Effects that need to look ahead make everything late by this many samples.
+    fn latency(&self) -> usize {
+        self.insert_fx.iter().map(|c| chain_latency(c)).max().unwrap_or(0) + chain_latency(&self.master_fx)
+    }
+
+    /// Renders `frames` into `out_left`/`out_right`. `heard_at` is when the first of them will be
+    /// heard, on the recorder's clock.
+    fn render(&mut self, frames: usize, heard_at: f64) {
+        self.drain_commands();
+        if self.out_left.len() < frames {
+            self.out_left.resize(frames, 0.0);
+            self.out_right.resize(frames, 0.0);
+        }
+        let latency = self.latency();
+        self.telemetry.latency.store(latency as u32, Ordering::Relaxed);
+        if let Some(run) = &mut self.record {
+            let time = heard_at + latency as f64 / self.sample_rate as f64;
+            let _ = run.marks.push(Mark { frame: run.frame, time });
+        }
+        let mut done = 0;
+        while done < frames {
+            let n = self.advance_recording(frames - done);
+            self.render_block(n);
+            self.out_left[done..done + n].copy_from_slice(&self.mix_left[..n]);
+            self.out_right[done..done + n].copy_from_slice(&self.mix_right[..n]);
+            done += n;
+        }
+    }
+
+    /// Moves the recording on by up to `most` frames, and returns how many can be rendered in one
+    /// go: the song starts, and a loop goes back, on the exact sample.
+    fn advance_recording(&mut self, most: usize) -> usize {
+        let beat = self.frames_per_beat();
+        let Some(run) = &mut self.record else { return most };
+        if run.frame < run.count_in {
+            let n = most.min((run.count_in - run.frame) as usize);
+            // Clicks on the beats, counted back from where the song starts.
+            let left = (run.count_in - run.frame) as f64 / beat;
+            let next = (left + 0.5 / beat).floor();
+            let offset = ((left - next) * beat).round().max(0.0) as u64;
+            if next >= 1.0 && offset < n as u64 {
+                let accent = next as u64 % 4 == 0;
+                let wait = offset as u32;
+                self.click(wait, accent);
+            }
+            self.telemetry.count_in_bits.store((left as f32).to_bits(), Ordering::Relaxed);
+            if let Some(run) = &mut self.record {
+                run.frame += n as u64;
+            }
+            return n;
+        }
+        if run.frame == run.count_in {
+            self.telemetry.record_phase.store(2, Ordering::Relaxed);
+            self.telemetry.count_in_bits.store(0, Ordering::Relaxed);
+        }
+        let sung = run.frame - run.count_in;
+        let mut n = most;
+        let mut back_to = None;
+        if let Some(len) = run.loop_frames {
+            if sung >= ((run.rounds + 1) as f64 * len).round() as u64 {
+                run.rounds += 1;
+                back_to = Some(run.start);
+            }
+            let end = ((run.rounds + 1) as f64 * len).round() as u64;
+            n = n.min((end - sung).max(1) as usize);
+        }
+        run.frame += n as u64;
+        if let Some(step) = back_to {
+            self.playhead_step = step;
+            self.release_all();
+            self.resume_notes = true;
+            self.seek_song();
+        }
+        n
+    }
+
+    /// The count-in is running: the song waits.
+    fn counting_in(&self) -> bool {
+        self.telemetry.record_phase.load(Ordering::Relaxed) == 1
+    }
+
+    /// Queues a metronome click, held back like the rest of the output.
+    fn click(&mut self, offset: u32, accent: bool) {
+        let wait = offset + self.latency() as u32;
+        self.clicks.push((wait, accent));
     }
 
     /// Starts the notes that are already under way at the playhead, such as an audio clip the
@@ -715,7 +991,8 @@ impl AudioState {
 
     /// Queues this block's notes from the arrangement, looping at the end of the song.
     fn schedule_song(&mut self, frames: usize, steps_per_sample: f64) {
-        let song_len = self.song.length_steps;
+        // Singing past the end of the song is fine.
+        let song_len = if self.record.is_some() { f64::INFINITY } else { self.song.length_steps };
         if song_len <= 0.0 || frames == 0 {
             return;
         }
@@ -762,9 +1039,10 @@ impl AudioState {
         }
 
         if self.metronome_enabled {
-            let first_beat = (block_start / 4.0).ceil() * 4.0;
-            if first_beat < first_end {
-                self.metronome.trigger((first_beat as u64) % 16 == 0);
+            let first_beat = ((block_start - hair) / 4.0).ceil() * 4.0;
+            if first_beat < first_end - hair {
+                let offset = ((first_beat - block_start) / steps_per_sample).round() as usize;
+                self.click(offset.min(last) as u32, (first_beat as u64) % 16 == 0);
             }
         }
 
@@ -775,8 +1053,6 @@ impl AudioState {
     }
 
     fn render_block(&mut self, frames: usize) {
-        self.drain_commands();
-
         if self.mix_left.len() < frames {
             self.mix_left.resize(frames, 0.0);
             self.mix_right.resize(frames, 0.0);
@@ -801,7 +1077,9 @@ impl AudioState {
         let num_steps = loop_steps_usize as f64;
         let steps_per_sample = (self.bpm as f64 / 60.0) * 4.0 / self.sample_rate as f64;
 
-        if self.is_playing && self.song_mode {
+        if self.is_playing && self.counting_in() {
+            // Only clicks.
+        } else if self.is_playing && self.song_mode {
             if std::mem::take(&mut self.resume_notes) {
                 self.resume_held_notes();
             }
@@ -875,11 +1153,7 @@ impl AudioState {
                         steps_per_sample,
                         frames,
                     ) {
-                        let accent = beat_step % 16 == 0;
-                        // Trigger metronome at exact offset by rendering below
-                        // For simplicity, trigger at block start if offset < frames
-                        let _ = offset;
-                        self.metronome.trigger(accent);
+                        self.click(offset, beat_step % 16 == 0);
                     }
                     beat_step += 4;
                 }
@@ -949,6 +1223,26 @@ impl AudioState {
                 .store(ch_peak.to_bits(), Ordering::Relaxed);
         }
 
+        // The singer, through the effects of the track being recorded. As loud as the take will
+        // be when it plays back from a channel in the middle.
+        const SINGER: f32 = 0.85 * std::f32::consts::FRAC_1_SQRT_2;
+        if self.monitor_mode == Monitor::Effects {
+            if let Some(feed) = &mut self.monitor {
+                let (l, r) = match self.monitor_insert {
+                    Some(b) => {
+                        if !bus_used[b] {
+                            self.bus_left[b][..frames].fill(0.0);
+                            self.bus_right[b][..frames].fill(0.0);
+                            bus_used[b] = true;
+                        }
+                        (&mut self.bus_left[b], &mut self.bus_right[b])
+                    }
+                    None => (&mut self.mix_left, &mut self.mix_right),
+                };
+                feed.add_to(&mut l[..frames], &mut r[..frames], self.sample_rate, SINGER);
+            }
+        }
+
         // Every track waits for the one whose effects take longest.
         let slowest = self.insert_fx.iter().map(|c| chain_latency(c)).max().unwrap_or(0);
         self.align_direct.process(&mut self.mix_left[..frames], &mut self.mix_right[..frames], slowest);
@@ -975,7 +1269,7 @@ impl AudioState {
             }
             // Process stacked effects 0..FX_SLOTS in series.
             let late = chain_latency(&self.insert_fx[b]);
-            for slot in &mut self.insert_fx[b] {
+            for (s, slot) in self.insert_fx[b].iter_mut().enumerate() {
                 if let Some(fx) = slot {
                     if fx.enabled {
                         crate::render::process_with_mix(
@@ -988,6 +1282,7 @@ impl AudioState {
                             &mut fx.dry,
                             &host_info,
                         );
+                        self.telemetry.store_meters(b + 1, s, fx.plugin.meters());
                     }
                 }
             }
@@ -1010,7 +1305,7 @@ impl AudioState {
         }
 
         // Master bus: process stacked mastering effects 0..FX_SLOTS in series.
-        for slot in &mut self.master_fx {
+        for (s, slot) in self.master_fx.iter_mut().enumerate() {
             if let Some(fx) = slot {
                 if fx.enabled {
                     crate::render::process_with_mix(
@@ -1023,11 +1318,18 @@ impl AudioState {
                         &mut fx.dry,
                         &host_info,
                     );
+                    self.telemetry.store_meters(0, s, fx.plugin.meters());
                 }
             }
         }
         if !spectrum_fed {
             self.feed_spectrum_master(frames);
+        }
+
+        if self.monitor_mode == Monitor::Direct {
+            if let Some(feed) = &mut self.monitor {
+                feed.add_to(&mut self.mix_left[..frames], &mut self.mix_right[..frames], self.sample_rate, SINGER);
+            }
         }
 
         // Mix metronome + master gain + soft clip + peak & scope telemetry
@@ -1039,6 +1341,10 @@ impl AudioState {
         let mut cursor = self.telemetry.scope_cursor.load(Ordering::Relaxed) as usize;
         // Downsample by 8x so 128 points show ~23ms (~1-2 low-bass cycles) clearly
         for i in 0..frames {
+            if let Some(due) = self.clicks.iter().position(|c| c.0 as usize == i) {
+                let (_, accent) = self.clicks.swap_remove(due);
+                self.metronome.trigger(accent);
+            }
             let click = self.metronome.next_sample(self.sample_rate);
             let l = soft_limit((self.mix_left[i] + click) * self.master_volume);
             let r = soft_limit((self.mix_right[i] + click) * self.master_volume);
@@ -1054,6 +1360,9 @@ impl AudioState {
                     .store(mono.to_bits(), Ordering::Relaxed);
                 cursor = (cursor + 1) % SCOPE_LEN;
             }
+        }
+        for click in &mut self.clicks {
+            click.0 = click.0.saturating_sub(frames as u32);
         }
         self.telemetry
             .scope_cursor
@@ -1264,12 +1573,48 @@ pub struct AudioEngine {
     telemetry: Arc<AudioTelemetry>,
     pub device_name: String,
     pub sample_rate: f32,
+    input: Option<AudioInput>,
+    recording: Option<ActiveTake>,
+}
+
+/// A take in progress.
+struct ActiveTake {
+    writer: TakeWriter,
+    path: PathBuf,
+    count_in_beats: u32,
+    loop_steps: Option<f64>,
+    offset_ms: f64,
+    bpm: f64,
+    output_rate: f64,
+    /// Times the transport was found standing still.
+    stalled: u32,
+}
+
+/// What to record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordRequest {
+    /// The file to write. It must not exist yet.
+    pub path: PathBuf,
+    /// Song position in steps; `None` carries on from wherever the song is playing.
+    pub from: Option<f64>,
+    pub count_in_beats: u32,
+    /// Record the same stretch again and again, this many steps long.
+    pub loop_steps: Option<f64>,
+    /// Moves the take earlier by this much, for a delay the system doesn't know about.
+    pub offset_ms: f64,
+    pub bpm: f64,
 }
 
 /// Name of the system's default output device.
 fn default_output_name(host: &cpal::Host) -> Option<String> {
     host.default_output_device().and_then(|d| d.name().ok())
 }
+
+/// How much later than cpal says a block is heard, in seconds. On Windows, cpal counts the free part
+/// of the output's queue (one 10 ms period) instead of all that is played first: the full 22 ms.
+/// `takes_line_up_on_a_real_sound_card` measures it. What the sound card adds on top differs from
+/// one to the next; the timing test in the recording settings finds that out.
+const OUTPUT_QUEUE: f64 = if cfg!(windows) { 0.012 } else { 0.0 };
 
 /// Output devices the system offers, by name.
 pub fn output_device_names() -> Vec<String> {
@@ -1286,15 +1631,22 @@ impl AudioEngine {
     /// Start the real-time CPAL audio output on the system's default output device.
     /// Falls back cleanly to a silent handle if no output device is available.
     pub fn start(initial_pattern: Pattern, bpm: f32, master_volume: f32) -> Self {
-        let (producer, consumer) = RingBuffer::<EngineCommand>::new(512);
-        let (garbage_tx, garbage_rx) = RingBuffer::<Box<dyn PluginInstance>>::new(256);
-        let garbage_rx: PluginGarbage = Arc::new(std::sync::Mutex::new(garbage_rx));
-
         // The device's rate replaces this once a stream opens.
         let sample_rate = cpal::default_host()
             .default_output_device()
             .and_then(|d| d.default_output_config().ok())
             .map_or(44100, |c| c.sample_rate().0);
+        let mut engine = Self::start_silent(initial_pattern, bpm, master_volume, sample_rate);
+        engine.open_output();
+        engine
+    }
+
+    /// An engine without an output.
+    fn start_silent(initial_pattern: Pattern, bpm: f32, master_volume: f32, sample_rate: u32) -> Self {
+        let (producer, consumer) = RingBuffer::<EngineCommand>::new(512);
+        let (garbage_tx, garbage_rx) = RingBuffer::<Box<dyn PluginInstance>>::new(256);
+        let garbage_rx: PluginGarbage = Arc::new(std::sync::Mutex::new(garbage_rx));
+
         let telemetry = Arc::new(AudioTelemetry::new(sample_rate));
 
         let state = AudioState {
@@ -1327,8 +1679,15 @@ impl AudioEngine {
                 .map(|_| (0..FX_SLOTS).map(|_| None).collect())
                 .collect(),
             master_fx: (0..FX_SLOTS).map(|_| None).collect(),
+            out_left: vec![0.0; 2048],
+            out_right: vec![0.0; 2048],
+            clicks: Vec::with_capacity(16),
             align: (0..MIXER_INSERTS).map(|_| DelayLine::ready()).collect(),
             align_direct: DelayLine::ready(),
+            record: None,
+            monitor: None,
+            monitor_mode: Monitor::Off,
+            monitor_insert: None,
             fft_ring: [0.0; FFT_SIZE],
             fft_pos: 0,
             fft_hop: 0,
@@ -1338,7 +1697,7 @@ impl AudioEngine {
             loudness: LoudnessMeter::new(sample_rate as f32),
         };
 
-        let mut engine = Self {
+        Self {
             stream: None,
             state: Arc::new(std::sync::Mutex::new(state)),
             stream_failed: Arc::new(AtomicBool::new(false)),
@@ -1349,9 +1708,9 @@ impl AudioEngine {
             telemetry,
             device_name: "No Audio Device".into(),
             sample_rate: sample_rate as f32,
-        };
-        engine.open_output();
-        engine
+            input: None,
+            recording: None,
+        }
     }
 
     /// Sends audio to the named device, or with `None` to whatever the system's default
@@ -1445,6 +1804,8 @@ impl AudioEngine {
         if st.sample_rate as u32 == sample_rate {
             return;
         }
+        // A take can't go on at another rate.
+        st.end_recording();
         st.sample_rate = sample_rate as f32;
         st.loudness = LoudnessMeter::new(sample_rate as f32);
         for ch in &mut st.channels {
@@ -1458,6 +1819,111 @@ impl AudioEngine {
         for slot in st.master_fx.iter_mut().flatten() {
             slot.plugin.reset(sample_rate as f32);
         }
+    }
+
+    /* ------------------------------------------------------------------ recording */
+
+    /// Opens the input, or changes its settings. Returns the device's name.
+    pub fn open_input(&mut self, config: InputConfig) -> Result<String, String> {
+        if let Some(input) = self.input.as_mut().filter(|i| !i.failed()) {
+            if input.update(&config) {
+                return Ok(input.name.clone());
+            }
+        }
+        if self.recording.is_some() {
+            return Err("Stop recording before changing the input".into());
+        }
+        self.close_input();
+        let (input, feed) = AudioInput::open(config, Arc::clone(&self.telemetry.input_level))?;
+        let name = input.name.clone();
+        self.input = Some(input);
+        self.send(EngineCommand::SetMonitorFeed(Some(Box::new(feed))));
+        Ok(name)
+    }
+
+    /// Lets go of the input, unless a take is running.
+    pub fn close_input(&mut self) {
+        if self.recording.is_none() && self.input.take().is_some() {
+            self.send(EngineCommand::SetMonitorFeed(None));
+            self.telemetry.input_level.store(0, Ordering::Relaxed);
+        }
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// The take can't go on: the input is gone, or the take is as long as it can be. Call it
+    /// every half a second or so.
+    pub fn recording_must_end(&mut self) -> Option<&'static str> {
+        let take = self.recording.as_mut()?;
+        take.stalled = if self.telemetry.record_phase() == RecordPhase::Off { take.stalled + 1 } else { 0 };
+        if take.stalled >= 3 {
+            return Some("The audio output changed, so the recording stopped. The take is on the playlist.");
+        }
+        if self.input.as_ref().is_none_or(AudioInput::failed) {
+            return Some("The microphone was disconnected. What was recorded up to then is on the playlist.");
+        }
+        take.writer.is_full().then_some("A take can be ten minutes long. It is on the playlist.")
+    }
+
+    /// Starts the count-in and the recording. The input has to be open.
+    pub fn start_recording(&mut self, request: RecordRequest) -> Result<(), String> {
+        if self.recording.is_some() {
+            return Err("A recording is already running".into());
+        }
+        if self.stream.is_none() {
+            return Err("There is no audio output, so the song can't play along".into());
+        }
+        let input = self.input.as_mut().ok_or("No microphone is open")?;
+        let (marks, output_marks) = RingBuffer::new(4_096);
+        let writer = input.start_take(&request.path, output_marks)?;
+        self.recording = Some(ActiveTake {
+            writer,
+            path: request.path,
+            count_in_beats: request.count_in_beats,
+            loop_steps: request.loop_steps,
+            offset_ms: request.offset_ms,
+            bpm: request.bpm,
+            output_rate: self.sample_rate as f64,
+            stalled: 0,
+        });
+        self.send(EngineCommand::StartRecording(RecordStart {
+            from: request.from,
+            count_in_beats: request.count_in_beats,
+            loop_steps: request.loop_steps,
+            marks,
+        }));
+        Ok(())
+    }
+
+    /// Stops, and works out where the take belongs.
+    pub fn finish_recording(&mut self) -> Result<Take, String> {
+        let take = self.recording.take().ok_or("Nothing is being recorded")?;
+        let input = self.input.as_mut().ok_or("No microphone is open")?;
+        let rate = input.sample_rate;
+        let written = input.finish_take(take.writer);
+        self.send(EngineCommand::StopRecording);
+        let written = written?;
+        let at = line_up(&written.input_marks, &written.output_marks, rate as f64, take.output_rate).unwrap_or(0.0);
+        let count_in = take.count_in_beats as f64 * 60.0 / take.bpm;
+        Ok(Take {
+            path: take.path,
+            sample_rate: rate,
+            seconds: written.frames as f64 / rate as f64,
+            start_seconds: at / rate as f64 + count_in + take.offset_ms / 1_000.0,
+            start_step: self.telemetry.record_start_step() as f64,
+            loop_steps: take.loop_steps,
+        })
+    }
+
+    /// Reads a finished timing test: a recording of the count-in's clicks as the microphone heard
+    /// them from the speakers. Returns how late they came, in milliseconds.
+    pub fn read_timing_test(audio: &[f32], take: &Take, count_in: u32, clicks: u32, bpm: f64) -> Option<f64> {
+        let beat = 60.0 / bpm;
+        let first = take.start_seconds - count_in as f64 * beat;
+        let expected: Vec<f64> = (0..clicks).map(|i| first + i as f64 * beat).collect();
+        measure_clicks(audio, take.sample_rate as f64, &expected)
     }
 
     /// Removed plugins waiting to be dropped by the host.
@@ -1496,11 +1962,18 @@ fn build_output_stream(
         failed.store(true, Ordering::Relaxed);
     };
 
-    /// Renders one block into `mix_left`/`mix_right`; `None` (play silence) while the state
+    /// Renders one block into `out_left`/`out_right`; `None` (play silence) while the state
     /// is being handed between streams.
-    fn render(state: &std::sync::Mutex<AudioState>, frames: usize) -> Option<std::sync::MutexGuard<'_, AudioState>> {
+    fn render<'a>(
+        state: &'a std::sync::Mutex<AudioState>,
+        frames: usize,
+        info: &cpal::OutputCallbackInfo,
+    ) -> Option<std::sync::MutexGuard<'a, AudioState>> {
+        let at = info.timestamp();
+        let ahead = at.playback.duration_since(&at.callback).unwrap_or_default().as_secs_f64();
+        let heard_at = clock() + ahead.min(1.0) + OUTPUT_QUEUE;
         let mut st = state.try_lock().ok()?;
-        st.render_block(frames);
+        st.render(frames, heard_at);
         Some(st)
     }
 
@@ -1509,10 +1982,10 @@ fn build_output_stream(
             let state = Arc::clone(state);
             device.build_output_stream(
                 &config,
-                move |data: &mut [f32], _| {
+                move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
                     let frames = data.len() / channels.max(1);
-                    match render(&state, frames) {
-                        Some(st) => write_interleaved_f32(data, channels, &st.mix_left[..frames], &st.mix_right[..frames]),
+                    match render(&state, frames, info) {
+                        Some(st) => write_interleaved_f32(data, channels, &st.out_left[..frames], &st.out_right[..frames]),
                         None => data.fill(0.0),
                     }
                 },
@@ -1524,15 +1997,15 @@ fn build_output_stream(
             let state = Arc::clone(state);
             device.build_output_stream(
                 &config,
-                move |data: &mut [i16], _| {
+                move |data: &mut [i16], info: &cpal::OutputCallbackInfo| {
                     let frames = data.len() / channels.max(1);
-                    let Some(st) = render(&state, frames) else {
+                    let Some(st) = render(&state, frames, info) else {
                         data.fill(0);
                         return;
                     };
                     for i in 0..frames {
-                        let l = (st.mix_left[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-                        let r = (st.mix_right[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                        let l = (st.out_left[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                        let r = (st.out_right[i].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
                         if channels == 1 {
                             data[i] = ((l as i32 + r as i32) / 2) as i16;
                         } else {
@@ -1553,15 +2026,15 @@ fn build_output_stream(
             let state = Arc::clone(state);
             device.build_output_stream(
                 &config,
-                move |data: &mut [u16], _| {
+                move |data: &mut [u16], info: &cpal::OutputCallbackInfo| {
                     let frames = data.len() / channels.max(1);
-                    let Some(st) = render(&state, frames) else {
+                    let Some(st) = render(&state, frames, info) else {
                         data.fill(u16::MAX / 2);
                         return;
                     };
                     for i in 0..frames {
-                        let l = ((st.mix_left[i].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
-                        let r = ((st.mix_right[i].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
+                        let l = ((st.out_left[i].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
+                        let r = ((st.out_right[i].clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
                         if channels == 1 {
                             data[i] = ((l as u32 + r as u32) / 2) as u16;
                         } else {
@@ -1683,8 +2156,15 @@ mod resume_tests {
             bus_right: vec![vec![0.0; 2048]; MIXER_INSERTS],
             insert_fx: (0..MIXER_INSERTS).map(|_| (0..FX_SLOTS).map(|_| None).collect()).collect(),
             master_fx: (0..FX_SLOTS).map(|_| None).collect(),
+            out_left: vec![0.0; 2048],
+            out_right: vec![0.0; 2048],
+            clicks: Vec::with_capacity(16),
             align: (0..MIXER_INSERTS).map(|_| DelayLine::ready()).collect(),
             align_direct: DelayLine::ready(),
+            record: None,
+            monitor: None,
+            monitor_mode: Monitor::Off,
+            monitor_insert: None,
             fft_ring: [0.0; FFT_SIZE],
             fft_pos: 0,
             fft_hop: 0,
@@ -1703,7 +2183,7 @@ mod resume_tests {
         for ch in &mut st.channels {
             ch.events.clear();
         }
-        st.render_block(256);
+        st.render(256, 0.0);
     }
 
     #[test]
@@ -1752,5 +2232,276 @@ mod resume_tests {
             run(&mut st, &mut tx, vec![EngineCommand::SetPosition(step), EngineCommand::SetPlaying(true)]);
             assert!(log.lock().unwrap().resumed.is_empty(), "resumed at step {step}");
         }
+    }
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+    use crate::render::{NoteEvent, RenderChannel, RenderFxSlot, render_song_with_fx};
+
+    /// Plays a single full-scale sample at every note-on.
+    struct Blip;
+    impl PluginInstance for Blip {
+        fn reset(&mut self, _: f32) {}
+        fn params(&self) -> &[dspf_host::ParamInfo] {
+            &[]
+        }
+        fn get_param(&self, _: u32) -> f32 {
+            0.0
+        }
+        fn set_param(&mut self, _: u32, _: f32) {}
+        fn process(&mut self, l: &mut [f32], r: &mut [f32], events: &[DspfEvent], _: &DspfHostInfo) {
+            for e in events.iter().filter(|e| matches!(e.kind, DspfEventKind::NoteOn { .. })) {
+                l[e.sample_offset as usize] += 0.5;
+                r[e.sample_offset as usize] += 0.5;
+            }
+        }
+    }
+
+    /// An effect that answers late, as pitch correction does.
+    struct Late(usize, DelayLine);
+    impl PluginInstance for Late {
+        fn reset(&mut self, _: f32) {}
+        fn params(&self) -> &[dspf_host::ParamInfo] {
+            &[]
+        }
+        fn get_param(&self, _: u32) -> f32 {
+            0.0
+        }
+        fn set_param(&mut self, _: u32, _: f32) {}
+        fn latency(&self) -> u32 {
+            self.0 as u32
+        }
+        fn process(&mut self, l: &mut [f32], r: &mut [f32], _: &[DspfEvent], _: &DspfHostInfo) {
+            self.1.process(l, r, self.0);
+        }
+    }
+    fn late(samples: usize) -> Box<dyn PluginInstance> {
+        Box::new(Late(samples, DelayLine::default()))
+    }
+
+    const SR: f32 = 48_000.0;
+    /// 120 BPM: a step is 6 000 samples.
+    const STEP: usize = 6_000;
+
+    /// Two channels that play on the first beat of every bar: one straight to the master, one
+    /// through mixer track 1. No device.
+    fn engine(bars: usize) -> (AudioEngine, Arc<std::sync::Mutex<AudioState>>) {
+        let mut engine = AudioEngine::start_silent(Pattern::new("p", 16, &[1, 2]), 120.0, 1.0, SR as u32);
+        let list: Vec<NoteEvent> = (0..bars)
+            .flat_map(|b| {
+                let at = |step, on| NoteEvent { step, on, note: 60, velocity: 1.0, region: None };
+                [at(b as f64 * 16.0, true), at(b as f64 * 16.0 + 4.0, false)]
+            })
+            .collect();
+        let mut song = SongSchedule { length_steps: bars as f64 * 16.0, ..Default::default() };
+        song.events.insert(1, list.clone());
+        song.events.insert(2, list);
+        for (id, track) in [(1, None), (2, Some(1))] {
+            engine.send(EngineCommand::AddChannel(AudioChannelInit {
+                channel_id: id,
+                plugin: Box::new(Blip),
+                volume: 1.0,
+                pan: 0.0,
+                muted: false,
+                solo: false,
+                mixer_track: track,
+            }));
+        }
+        engine.send(EngineCommand::UpdateSong(Arc::new(song)));
+        engine.send(EngineCommand::SetSongMode(true));
+        let state = Arc::clone(&engine.state);
+        (engine, state)
+    }
+
+    fn play(state: &std::sync::Mutex<AudioState>, samples: usize) -> Vec<f32> {
+        let mut st = state.lock().unwrap();
+        let mut out = Vec::new();
+        while out.len() < samples {
+            st.render(480, 0.0);
+            out.extend_from_slice(&st.out_left[..480]);
+        }
+        out
+    }
+
+    fn peaks(x: &[f32], over: f32) -> Vec<usize> {
+        (0..x.len()).filter(|i| x[*i].abs() > over).collect()
+    }
+
+    fn start(from: Option<f64>, count_in_beats: u32, loop_steps: Option<f64>) -> (EngineCommand, Consumer<Mark>) {
+        let (marks, rx) = RingBuffer::new(4_096);
+        (EngineCommand::StartRecording(RecordStart { from, count_in_beats, loop_steps, marks }), rx)
+    }
+
+    #[test]
+    fn a_late_effect_doesnt_pull_the_song_apart() {
+        let (mut engine, state) = engine(4);
+        engine.send(EngineCommand::SetFxSlot { bus: 1, slot: 0, plugin: Some(late(1_000)), enabled: true, mix: 1.0 });
+        engine.send(EngineCommand::SetFxSlot { bus: 0, slot: 0, plugin: Some(late(300)), enabled: true, mix: 0.5 });
+        engine.send(EngineCommand::SetPlaying(true));
+        let out = play(&state, STEP * 40);
+        // Both channels arrive on the same sample, and the half-dry master effect doesn't smear.
+        assert_eq!(peaks(&out, 0.01), vec![1_300, STEP * 16 + 1_300, STEP * 32 + 1_300]);
+        assert!((out[1_300] - 0.5f32 * 2.0 * std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01);
+        assert_eq!(engine.telemetry().latency_samples(), 1_300);
+    }
+
+    #[test]
+    fn an_export_starts_on_the_first_sample_whatever_the_effects() {
+        let mut project = crate::model::Project::blank();
+        project.master_volume = 1.0;
+        project.normalize();
+        let id = project.alloc_channel_id();
+        let mut channel = crate::model::Project::starter().channels.remove(0);
+        (channel.id, channel.volume, channel.mixer_track) = (id, 1.0, Some(1));
+        project.channels.push(channel);
+        project.patterns[0].ensure_track(id).steps[0].active = true;
+        project.arrangement.push(crate::model::ArrangementClip {
+            id: 1,
+            track: 0,
+            bar: 0.0,
+            pattern: 0,
+            length_bars: 2.0,
+            muted: false,
+            offset_bars: 0.0,
+        });
+        let render = |fx: usize| {
+            let mut channels = [RenderChannel { channel_id: id, plugin: Box::new(Blip) }];
+            let mut inserts: Vec<Vec<RenderFxSlot>> = (0..MIXER_INSERTS).map(|_| Vec::new()).collect();
+            if fx > 0 {
+                inserts[0].push(RenderFxSlot::new(0, late(fx), 1.0));
+            }
+            render_song_with_fx(&project, &mut channels, &mut inserts, &mut [], SR, |_| true).unwrap()
+        };
+        let (plain, compensated) = (render(0), render(1_234));
+        assert_eq!(peaks(&plain.left, 0.01), vec![0, STEP * 16]);
+        assert_eq!(plain.left, compensated.left);
+    }
+
+    #[test]
+    fn the_song_starts_exactly_after_the_count_in() {
+        let (mut engine, state) = engine(4);
+        let (cmd, mut marks) = start(Some(16.0), 4, None);
+        engine.send(cmd);
+        let out = play(&state, STEP * 4 * 8);
+        let beat = STEP * 4;
+        // Four clicks, the first one higher, then the note at bar 2.
+        for b in 0..4 {
+            assert!(out[b * beat..b * beat + 200].iter().any(|x| x.abs() > 0.1), "no click on beat {b}");
+            assert!(out[b * beat + 9_600..(b + 1) * beat].iter().all(|x| x.abs() < 0.001));
+        }
+        assert_eq!(peaks(&out, 0.6)[0], beat * 4);
+        assert_eq!(engine.telemetry().record_phase(), RecordPhase::Recording);
+        assert_eq!(engine.telemetry().record_start_step(), 16.0);
+        assert_eq!(marks.pop().unwrap().frame, 0);
+        assert_eq!(marks.pop().unwrap().frame, 480);
+
+        // Afterwards the playhead is back at the start, ready to listen.
+        engine.send(EngineCommand::StopRecording);
+        play(&state, 480);
+        assert_eq!(engine.telemetry().playhead_step(), 16.0);
+        assert!(!engine.telemetry().is_playing());
+        assert_eq!(engine.telemetry().record_phase(), RecordPhase::Off);
+    }
+
+    #[test]
+    fn a_loop_goes_back_on_the_exact_sample() {
+        let (mut engine, state) = engine(4);
+        engine.send(start(Some(0.0), 0, Some(16.0)).0);
+        let out = play(&state, STEP * 16 * 3 + 480);
+        assert_eq!(peaks(&out, 0.6), vec![0, STEP * 16, STEP * 32, STEP * 48]);
+    }
+
+    #[test]
+    fn recording_goes_on_past_the_end_and_in_an_empty_song() {
+        let (mut engine, state) = engine(1);
+        engine.send(start(Some(0.0), 0, None).0);
+        let out = play(&state, STEP * 40);
+        assert_eq!(peaks(&out, 0.6), vec![0], "the song must not start over");
+        assert!((engine.telemetry().playhead_step() - 40.0).abs() < 0.01);
+
+        let (mut engine, state) = super::record_tests::engine(0);
+        engine.send(start(None, 4, None).0);
+        play(&state, STEP * 32);
+        assert!((engine.telemetry().playhead_step() - 16.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn nothing_moves_the_song_while_recording() {
+        let (mut engine, state) = engine(4);
+        engine.send(start(Some(0.0), 0, None).0);
+        play(&state, STEP * 4);
+        engine.send(EngineCommand::SetPosition(50.0));
+        engine.send(EngineCommand::SetBpm(200.0));
+        engine.send(EngineCommand::SetSongMode(false));
+        play(&state, STEP * 4);
+        assert!((engine.telemetry().playhead_step() - 8.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn metronome_clicks_fall_on_the_beat_inside_a_block() {
+        let (mut engine, state) = engine(2);
+        engine.send(EngineCommand::SetMetronome(true));
+        engine.send(EngineCommand::SetPosition(1.0));
+        engine.send(EngineCommand::SetPlaying(true));
+        let out = play(&state, STEP * 4);
+        // Beat 2 is three steps away, and the first sample of a sine is zero.
+        let first = peaks(&out, 0.001)[0];
+        assert!((STEP * 3..STEP * 3 + 3).contains(&first), "clicked at {first}");
+    }
+    /// Plays clicks on a real output and records them back digitally, to check the alignment of
+    /// takes on this computer. Name a quiet output to keep the room silent:
+    /// `GHOSTNOTE_TEST_OUTPUT="Steam Streaming Speakers" cargo test -p engine --lib -- --ignored --nocapture`
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs a sound card, and makes noise on it"]
+    fn takes_line_up_on_a_real_sound_card() {
+        const CLICKS: u32 = 8;
+        const BPM: f64 = 240.0;
+        let wanted = std::env::var("GHOSTNOTE_TEST_OUTPUT").unwrap_or_default();
+        let name = output_device_names().into_iter().find(|n| n.contains(&wanted)).expect("no such output");
+        let mut engine = AudioEngine::start_silent(Pattern::new("p", 16, &[]), BPM as f32, 1.0, SR as u32);
+        engine.set_output_device(Some(name.clone())).unwrap();
+        let path = std::env::temp_dir().join(format!("ghostnote-loopback-{}.wav", std::process::id()));
+        // An output that was asleep swallows the first sounds.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let mut late = Vec::new();
+        for _ in 0..4 {
+            let device = cpal::default_host().output_devices().unwrap().find(|d| d.name().is_ok_and(|n| n == name)).unwrap();
+            let level = Arc::clone(&engine.telemetry.input_level);
+            let config = InputConfig { device: None, source: crate::record::InputSource::Auto, gain: 1.0 };
+            let (input, feed) = AudioInput::open_device(&device, config, level).unwrap();
+            engine.input = Some(input);
+            engine.send(EngineCommand::SetMonitorFeed(Some(Box::new(feed))));
+            engine
+                .start_recording(RecordRequest {
+                    path: path.clone(),
+                    from: Some(0.0),
+                    count_in_beats: CLICKS + 4,
+                    loop_steps: None,
+                    offset_ms: 0.0,
+                    bpm: BPM,
+                })
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_secs_f64((CLICKS as f64 + 0.7) * 60.0 / BPM));
+            let take = engine.finish_recording().unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            // The first channel of the samples at the end of the file.
+            let channels = bytes[22] as usize;
+            let frames = (take.seconds * take.sample_rate as f64).round() as usize;
+            let audio: Vec<f32> = bytes[bytes.len() - frames * channels * 4..]
+                .chunks_exact(channels * 4)
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .collect();
+            let _ = std::fs::remove_file(&path);
+            let ms = AudioEngine::read_timing_test(&audio, &take, CLICKS + 4, CLICKS, BPM);
+            println!("{name}: {ms:?} ms late, {:.3} s recorded, starts at {:.4} s", take.seconds, take.start_seconds);
+            late.push(ms.expect("the clicks were not heard"));
+            engine.close_input();
+        }
+        let spread = late.iter().fold(f64::MIN, |a, b| a.max(*b)) - late.iter().fold(f64::MAX, |a, b| a.min(*b));
+        assert!(spread < 3.0, "takes drift apart by {spread:.1} ms");
+        assert!(late.iter().all(|ms| ms.abs() < 5.0), "takes are off by {late:?} ms");
     }
 }

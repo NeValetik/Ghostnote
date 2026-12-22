@@ -123,7 +123,7 @@ impl NoteEvent {
 }
 
 /// The track of a pattern that only plays one audio file from its start: a sound on the playlist.
-fn audio_track<'a>(project: &Project, pattern: &'a crate::model::Pattern) -> Option<&'a crate::model::ChannelPattern> {
+pub(crate) fn audio_track<'a>(project: &Project, pattern: &'a crate::model::Pattern) -> Option<&'a crate::model::ChannelPattern> {
     let mut used = pattern.tracks.iter().filter(|t| !t.notes.is_empty() || t.steps.iter().any(|s| s.active));
     let track = used.next()?;
     if used.next().is_some() || track.steps.iter().any(|s| s.active) || track.notes.len() != 1 {

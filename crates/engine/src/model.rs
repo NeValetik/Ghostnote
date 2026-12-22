@@ -619,9 +619,13 @@ impl Project {
         }
     }
 
-    /// Lowest insert no channel is routed to yet.
+    /// Lowest insert no channel is routed to yet, one without effects if there is any: they were
+    /// put there for something.
     pub fn free_mixer_track(&self) -> Option<u32> {
-        (1..=MIXER_INSERTS as u32).find(|t| !self.channels.iter().any(|c| c.mixer_track == Some(*t)))
+        let free = |t: &u32| !self.channels.iter().any(|c| c.mixer_track == Some(*t));
+        let bare = |t: &u32| self.mixer.get(*t as usize - 1).is_none_or(|m| m.effects.iter().all(Option::is_none));
+        let all = 1..=MIXER_INSERTS as u32;
+        all.clone().find(|t| free(t) && bare(t)).or_else(|| all.clone().find(free))
     }
 
     pub fn active_pattern(&self) -> &Pattern {
