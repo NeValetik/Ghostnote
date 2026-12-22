@@ -94,6 +94,7 @@ fn connect() -> Result<Rc<Host>, String> {
     }
     let (conn, screen) = x11rb::connect(None)
         .map_err(|e| format!("Plugin windows need an X11 display, or XWayland on Wayland ({e})"))?;
+    survive_mistakes();
     let failed = |e: &dyn std::fmt::Display| format!("The display refused a plugin window: {e}");
     let root = conn.setup().roots[screen].root;
     let atoms = Atoms::new(&conn).map_err(|e| failed(&e))?.reply().map_err(|e| failed(&e))?;
@@ -114,6 +115,28 @@ fn connect() -> Result<Rc<Host>, String> {
     });
     HOST.set(Some(host.clone()));
     Ok(host)
+}
+
+/// Xlib, which most plugins use, ends the whole program over the smallest mistake one of them makes
+/// unless somebody else decides about it. GTK does, but not on Wayland.
+fn survive_mistakes() {
+    type Handler = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
+    type SetHandler = unsafe extern "C" fn(Option<Handler>) -> Option<Handler>;
+    unsafe extern "C" fn ignore(_display: *mut c_void, _error: *mut c_void) -> c_int {
+        0
+    }
+    let Ok(xlib) = (unsafe { libloading::Library::new("libX11.so.6") }) else { return };
+    if let Ok(set) = unsafe { xlib.get::<SetHandler>(b"XSetErrorHandler\0") } {
+        unsafe {
+            // Setting none brings back Xlib's own, and tells which one was there before.
+            let current = set(None);
+            let default = set(None);
+            let same = current.map(|h| h as usize) == default.map(|h| h as usize);
+            set(if same { Some(ignore) } else { current });
+        }
+    }
+    // Stays loaded, so that the plugins share it.
+    std::mem::forget(xlib);
 }
 
 fn read_events() {
