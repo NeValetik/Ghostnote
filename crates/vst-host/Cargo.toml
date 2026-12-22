@@ -63,7 +63,13 @@ image.workspace = true
 x11rb = { version = "0.13", features = ["xtest"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphicsContext", "NSRunningApplication"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSGraphicsContext",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSView",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSEnumerator"] }
 
 # Opens windows, which macOS only allows on the main thread.
 [[test]]

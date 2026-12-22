@@ -186,12 +186,14 @@ mod system {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
-    use objc2::MainThreadMarker;
+    use objc2::runtime::AnyObject;
+    use objc2::{MainThreadMarker, msg_send, sel};
     use objc2::rc::{Retained, autoreleasepool};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSWindow,
+        NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSView,
+        NSWindow,
     };
-    use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSString};
+    use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSObjectProtocol, NSPoint, NSString};
 
     pub const CAN_TYPE: bool = true;
 
@@ -233,7 +235,21 @@ mod system {
         let _ = std::fs::remove_file(file);
         let done = std::process::Command::new("screencapture").args(["-x", "-o", &format!("-l{id}")]).arg(file).status();
         assert!(done.is_ok_and(|s| s.success()), "screencapture failed");
+        if window(id).contentView().is_some_and(|v| lacks_opengl(&v)) {
+            println!("    can't be drawn: this Mac has no graphics hardware for the plugin's OpenGL");
+            return None;
+        }
         Some(super::plain(&image::open(file).unwrap().to_rgb8()))
+    }
+
+    /// Some plugins insist on OpenGL hardware, which virtual Macs don't have. They draw nothing
+    /// there, in any program. Their view is then left without a pixel format.
+    fn lacks_opengl(view: &NSView) -> bool {
+        let without = view.respondsToSelector(sel!(pixelFormat)) && {
+            let format: Option<Retained<AnyObject>> = unsafe { msg_send![view, pixelFormat] };
+            format.is_none()
+        };
+        without || view.subviews().iter().any(|v| lacks_opengl(&v))
     }
 
     pub fn key(id: isize, down: bool) {
