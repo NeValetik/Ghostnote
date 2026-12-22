@@ -14,8 +14,8 @@
 [![license](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2d2d2d?style=flat-square)](#license)
 [![sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-9b78fc?style=flat-square)](https://github.com/sponsors/TimurCravtov)
 
-Try the [live demo](https://timurcravtov.github.io/Ghostnote/preview/) in your browser · no install, simulated backend, sound via WebAudio
-<br>[Website](https://timurcravtov.github.io/Ghostnote/) · [Downloads](https://timurcravtov.github.io/Ghostnote/downloads/) · [Docs](https://timurcravtov.github.io/Ghostnote/docs/) · [Sponsor](https://github.com/sponsors/TimurCravtov)
+Try the [live demo](https://ghostnotedaw.com/preview/) in your browser · no install, simulated backend, sound via WebAudio
+<br>[Website](https://ghostnotedaw.com/) · [Downloads](https://ghostnotedaw.com/downloads/) · [Docs](https://ghostnotedaw.com/docs/) · [Sponsor](https://github.com/sponsors/TimurCravtov)
 
 </div>
 
@@ -139,7 +139,7 @@ effects and the open **DSPF** format.
   rest say what to install yourself. Channels stay in place until the plugin is found.
 - **Platforms.** The plugin's own editor window is only implemented on Windows so far. The VST
   hosting code also covers macOS and Linux, but there you work through the plugin's parameters.
-- **Not supported yet:** AU, CLAP and AAX. The [browser demo](https://timurcravtov.github.io/Ghostnote/preview/)
+- **Not supported yet:** AU, CLAP and AAX. The [browser demo](https://ghostnotedaw.com/preview/)
   has no plugin hosting.
 
 ### Open-source plugins
@@ -195,7 +195,7 @@ come in with **File > Import project folder**. Details, including the file layou
 
 ## Getting started
 
-> **Just want to look around?** Open the [live demo](https://timurcravtov.github.io/Ghostnote/preview/). It is the same
+> **Just want to look around?** Open the [live demo](https://ghostnotedaw.com/preview/). It is the same
 > interface running in the browser with a mock backend (no VST hosting, no files). It is built from `ui/` by
 > `.github/workflows/pages.yml` on every push to `main`.
 
@@ -243,7 +243,7 @@ Downloads the open-source plugins listed in
 [`plugins/default-plugins.json`](plugins/default-plugins.json), verified against pinned SHA-256
 hashes, into `plugins/vst3` and `plugins/vst2`. They are gitignored and never committed.
 
-Ghostnote's own plugins come from [GhostnotePlugins](https://github.com/TimurCravtov/GhostnotePlugins/releases):
+Ghostnote's own plugins, which you can [play in your browser](https://plugins.ghostnotedaw.com/), come from [GhostnotePlugins](https://github.com/TimurCravtov/GhostnotePlugins/releases):
 
 ```bash
 npm run official-plugins                       # install or update them
