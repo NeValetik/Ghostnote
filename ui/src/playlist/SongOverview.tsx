@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { SAMPLER_ID, patternLoopSteps, type Channel, type ChannelPattern, type Pattern, type Telemetry } from "../types";
+import { sizeCanvas } from "../components/Waveform";
 import { PlayheadTrail } from "./playheadTrail";
 import "./overview.css";
 
@@ -124,12 +125,10 @@ export const SongOverview: React.FC<Props> = ({ clips, mutedTracks, patterns, ch
     if (!el) return;
     const draw = () => {
       const { clientWidth: w, clientHeight: h } = el;
-      const g = el.getContext("2d");
-      if (!g || !w || !h) return;
-      const scale = window.devicePixelRatio || 1;
-      el.width = Math.round(w * scale);
-      el.height = Math.round(h * scale);
-      g.scale(scale, scale);
+      if (!w || !h) return;
+      const g = sizeCanvas(el, w, h);
+      if (!g) return;
+      g.clearRect(0, 0, w, h);
       const step = w / (totalBars * 16);
       const [top, notes, drums] = [3, h - 7, h - 5];
       // The selected pattern last, on top of what shares its bars.

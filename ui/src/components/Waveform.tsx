@@ -83,6 +83,8 @@ export function drawPeaks(
   }
 }
 
+/** Gets a canvas ready to draw on. Its picture stays in normal memory: from graphics memory it would be
+ *  gone for good when the display driver restarts, as most of these are drawn only once. */
 export function sizeCanvas(canvas: HTMLCanvasElement, w: number, h: number) {
   const dpr = window.devicePixelRatio || 1;
   const pw = Math.round(w * dpr);
@@ -91,7 +93,7 @@ export function sizeCanvas(canvas: HTMLCanvasElement, w: number, h: number) {
     canvas.width = pw;
     canvas.height = ph;
   }
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
   return ctx;
 }
