@@ -7,9 +7,14 @@ mod keys;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod system;
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod system;
+#[cfg(not(any(windows, target_os = "macos")))]
 #[path = "unsupported.rs"]
 mod system;
+#[cfg(target_os = "macos")]
+mod view;
 
 use crate::EditorHandle;
 
@@ -19,7 +24,7 @@ pub struct EditorWindow {
 }
 
 impl EditorWindow {
-    /// The system's own name for the window: an `HWND` on Windows.
+    /// The system's own name for the window: an `HWND` on Windows, the window number on macOS.
     pub fn id(&self) -> isize {
         self.id
     }
@@ -59,7 +64,7 @@ pub fn set_key_forwarder(f: KeyForwarder) {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn forward_key(tag: u32, code: &'static str, down: bool, repeat: bool) -> bool {
     match KEY_FORWARDER.try_lock() {
         Ok(slot) => match slot.as_ref() {
@@ -70,5 +75,79 @@ fn forward_key(tag: u32, code: &'static str, down: bool, repeat: bool) -> bool {
             None => false,
         },
         Err(_) => false,
+    }
+}
+
+/// The note keys held down in one window, so that none is left sounding when the window closes or
+/// loses the keyboard before the key is let go.
+#[cfg(any(target_os = "macos", test))]
+struct HeldKeys {
+    tag: u32,
+    down: std::cell::RefCell<Vec<&'static str>>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl HeldKeys {
+    fn new(tag: u32) -> Self {
+        Self { tag, down: Default::default() }
+    }
+
+    /// Whether the app took the key.
+    fn press(&self, code: &'static str) -> bool {
+        let repeat = self.down.borrow().contains(&code);
+        let taken = forward_key(self.tag, code, true, repeat);
+        if taken && !repeat {
+            self.down.borrow_mut().push(code);
+        }
+        taken
+    }
+
+    /// Whether it was the app that took the key when it was pressed.
+    fn release(&self, code: &'static str) -> bool {
+        let mut down = self.down.borrow_mut();
+        let Some(i) = down.iter().position(|c| *c == code) else { return false };
+        down.remove(i);
+        drop(down);
+        forward_key(self.tag, code, false, false);
+        true
+    }
+
+    fn release_all(&self) {
+        for code in self.down.take() {
+            forward_key(self.tag, code, false, false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    #[test]
+    fn held_keys_repeat_and_are_let_go_once() {
+        let keys = HeldKeys::new(7);
+        assert!(!keys.press("KeyZ"), "nobody listens yet, so the plugin keeps its keys");
+        assert!(!keys.release("KeyZ"));
+
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let log = heard.clone();
+        set_key_forwarder(Box::new(move |tag, code, down, repeat| log.lock().unwrap().push((tag, code, down, repeat))));
+        assert!(keys.press("KeyZ") && keys.press("KeyZ") && keys.press("KeyX"));
+        assert!(keys.release("KeyZ"));
+        assert!(!keys.release("KeyZ"));
+        keys.release_all();
+        keys.release_all();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                (7, "KeyZ", true, false),
+                (7, "KeyZ", true, true),
+                (7, "KeyX", true, false),
+                (7, "KeyZ", false, false),
+                (7, "KeyX", false, false),
+            ]
+        );
     }
 }

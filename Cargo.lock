@@ -6408,10 +6408,14 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "vst-host"
 version = "1.2.0"
 dependencies = [
+ "block2 0.6.2",
  "dspf-api",
  "dspf-host",
  "libloading 0.8.9",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
  "tempfile",
  "vst3",
  "windows-sys 0.59.0",

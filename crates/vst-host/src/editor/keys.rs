@@ -36,3 +36,56 @@ pub fn from_scan_code(scan: u32) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// By virtual key code.
+#[cfg(any(target_os = "macos", test))]
+pub fn from_mac_key_code(key: u16) -> Option<&'static str> {
+    Some(match key {
+        6 => "KeyZ",
+        1 => "KeyS",
+        7 => "KeyX",
+        2 => "KeyD",
+        8 => "KeyC",
+        9 => "KeyV",
+        5 => "KeyG",
+        11 => "KeyB",
+        4 => "KeyH",
+        45 => "KeyN",
+        38 => "KeyJ",
+        46 => "KeyM",
+        12 => "KeyQ",
+        19 => "Digit2",
+        13 => "KeyW",
+        20 => "Digit3",
+        14 => "KeyE",
+        15 => "KeyR",
+        23 => "Digit5",
+        17 => "KeyT",
+        22 => "Digit6",
+        16 => "KeyY",
+        26 => "Digit7",
+        32 => "KeyU",
+        34 => "KeyI",
+        33 => "BracketLeft",
+        30 => "BracketRight",
+        49 => "Space",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    #[test]
+    fn every_system_forwards_the_same_keys() {
+        let pc: Vec<_> = (0..256).filter_map(from_scan_code).collect();
+        let mac: Vec<_> = (0..256).filter_map(from_mac_key_code).collect();
+        assert_eq!(pc.len(), 28);
+        assert_eq!(pc.iter().collect::<BTreeSet<_>>().len(), pc.len(), "each key once");
+        assert_eq!(pc.len(), mac.len());
+        assert_eq!(pc.into_iter().collect::<BTreeSet<_>>(), mac.into_iter().collect());
+    }
+}
