@@ -461,7 +461,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
             >
               <ChevronLeft size={13} />
             </button>
-            <span className="pattern-name" key={pattern.name + patternIndex}>
+            <span className="pattern-name" key={pattern.name + patternIndex} title={pattern.name}>
               {pattern.name}
             </span>
             <button

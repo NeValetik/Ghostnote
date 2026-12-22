@@ -918,8 +918,21 @@ button {
   text-align: center;
   font-size: 11px;
   color: var(--text-hi);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   animation: fade-in var(--med) var(--ease);
+}
+
+/* A narrow rack puts the controls on a second row. */
+.channel-rack-window > .pane-head {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 36px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  row-gap: 2px;
 }
 
 /* ==========================================================================
