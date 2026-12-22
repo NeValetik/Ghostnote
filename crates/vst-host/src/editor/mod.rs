@@ -10,10 +10,15 @@ mod system;
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
 mod system;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod system;
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 #[path = "unsupported.rs"]
 mod system;
-#[cfg(target_os = "macos")]
+#[cfg(target_os = "linux")]
+mod glib;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod view;
 
 use crate::EditorHandle;
@@ -24,7 +29,8 @@ pub struct EditorWindow {
 }
 
 impl EditorWindow {
-    /// The system's own name for the window: an `HWND` on Windows, the window number on macOS.
+    /// The system's own name for the window: an `HWND` on Windows, the window number on macOS, an
+    /// X11 window on Linux.
     pub fn id(&self) -> isize {
         self.id
     }
@@ -64,7 +70,7 @@ pub fn set_key_forwarder(f: KeyForwarder) {
     }
 }
 
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn forward_key(tag: u32, code: &'static str, down: bool, repeat: bool) -> bool {
     match KEY_FORWARDER.try_lock() {
         Ok(slot) => match slot.as_ref() {
@@ -80,13 +86,13 @@ fn forward_key(tag: u32, code: &'static str, down: bool, repeat: bool) -> bool {
 
 /// The note keys held down in one window, so that none is left sounding when the window closes or
 /// loses the keyboard before the key is let go.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 struct HeldKeys {
     tag: u32,
     down: std::cell::RefCell<Vec<&'static str>>,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 impl HeldKeys {
     fn new(tag: u32) -> Self {
         Self { tag, down: Default::default() }
@@ -110,6 +116,11 @@ impl HeldKeys {
         drop(down);
         forward_key(self.tag, code, false, false);
         true
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_empty(&self) -> bool {
+        self.down.borrow().is_empty()
     }
 
     fn release_all(&self) {
