@@ -13,10 +13,11 @@ use vst_host::{EditorHandle, EditorWindow, VstFile, VstFormat, VstInfo};
 use engine::{
     ArrangementClip, AudioChannelInit, AutomationClip, AudioEngine, AudioTelemetry, Channel, EffectSlot,
     EngineCommand, ExportFormat, FX_SLOTS, MIXER_INSERTS, MixerInsert, Pattern, PianoNote,
-    PluginGarbage, Project, RenderChannel, RenderFxSlot, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
+    PluginGarbage, Project, RecordPhase, RenderChannel, RenderFxSlot, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
 };
 mod document;
 mod midi_in;
+mod recording;
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
@@ -99,6 +100,18 @@ pub struct TelemetryDto {
     pub lufs_momentary: f32,
     pub lufs_short_term: f32,
     pub lufs_integrated: f32,
+    /// "off", "count_in" or "recording".
+    pub record: String,
+    /// Beats left of the count-in.
+    pub count_in: f32,
+    /// Song position where the recording started, in steps.
+    pub record_start: f32,
+    /// Loudest recent sample of the open microphone; 1 is too loud.
+    pub input_level: f32,
+    /// How far behind effects make what is heard, in milliseconds.
+    pub latency_ms: f32,
+    /// Why the recording can't go on, if it can't.
+    pub record_problem: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,21 +138,49 @@ struct EngineBridge {
     msg_tx: mpsc::Sender<HostMsg>,
     telemetry: Arc<AudioTelemetry>,
     garbage: PluginGarbage,
+    record_problem: RecordProblem,
 }
+
+/// Set while a recording has to end by itself.
+type RecordProblem = Arc<Mutex<Option<&'static str>>>;
 
 /// Messages to the thread that owns the audio stream.
 enum HostMsg {
     Engine(EngineCommand),
+    /// Runs on that thread, with the engine.
+    Call(Box<dyn FnOnce(&mut AudioEngine) + Send>),
     /// `None` follows the system default output.
     SetOutput(Option<String>, mpsc::Sender<Result<(), String>>),
     /// Reply: the device names, and the one picked by name (if any).
     ListOutputs(mpsc::Sender<(Vec<String>, Option<String>)>),
 }
 
+/// Talks to the engine without holding on to the rest of the app.
+#[derive(Clone)]
+struct EngineHandle(mpsc::Sender<HostMsg>);
+
+impl EngineHandle {
+    /// Runs `f` with the engine and waits for its answer.
+    fn call<T: Send + 'static>(&self, f: impl FnOnce(&mut AudioEngine) -> T + Send + 'static) -> Result<T, String> {
+        let (tx, rx) = mpsc::channel();
+        let job = Box::new(move |e: &mut AudioEngine| {
+            let _ = tx.send(f(e));
+        });
+        self.0.send(HostMsg::Call(job)).map_err(|_| "The audio engine has stopped".to_string())?;
+        rx.recv_timeout(Duration::from_secs(20)).map_err(|_| "The audio device did not respond".to_string())
+    }
+}
+
 impl EngineBridge {
+    fn handle(&self) -> EngineHandle {
+        EngineHandle(self.msg_tx.clone())
+    }
+
     fn start(initial_pattern: Pattern, bpm: f32, master_volume: f32) -> Self {
         let (msg_tx, msg_rx) = mpsc::channel::<HostMsg>();
         let (ready_tx, ready_rx) = mpsc::channel::<(Arc<AudioTelemetry>, PluginGarbage)>();
+        let record_problem = RecordProblem::default();
+        let problem = Arc::clone(&record_problem);
 
         std::thread::Builder::new()
             .name("depeche-audio-host".into())
@@ -153,8 +194,14 @@ impl EngineBridge {
                 loop {
                     match msg_rx.recv_timeout(Duration::from_millis(500)) {
                         Ok(HostMsg::Engine(cmd)) => engine.send(cmd),
+                        Ok(HostMsg::Call(job)) => job(&mut engine),
                         Ok(HostMsg::SetOutput(name, reply)) => {
-                            let _ = reply.send(engine.set_output_device(name));
+                            let result = if engine.is_recording() {
+                                Err("Stop recording before changing the audio output".into())
+                            } else {
+                                engine.set_output_device(name)
+                            };
+                            let _ = reply.send(result);
                         }
                         Ok(HostMsg::ListOutputs(reply)) => {
                             let picked = engine.requested_output_device().map(str::to_owned);
@@ -166,13 +213,16 @@ impl EngineBridge {
                     if last_poll.elapsed() >= Duration::from_secs(1) {
                         last_poll = std::time::Instant::now();
                         engine.poll_output();
+                        if let Ok(mut p) = problem.lock() {
+                            *p = engine.recording_must_end();
+                        }
                     }
                 }
             })
             .expect("spawn audio host thread");
 
         let (telemetry, garbage) = ready_rx.recv().expect("audio host thread failed to initialize");
-        Self { msg_tx, telemetry, garbage }
+        Self { msg_tx, telemetry, garbage, record_problem }
     }
 
     fn send(&self, cmd: EngineCommand) {
@@ -233,6 +283,7 @@ struct DawState {
     export_cancel: Arc<AtomicBool>,
     /// The `.gnote` file this project lives in. `None` until an unsaved project is saved.
     document: Option<ghostnote_project::Document>,
+    recording: recording::RecordState,
 }
 
 struct AppState {
@@ -242,6 +293,7 @@ struct AppState {
     channel_ids: Mutex<Vec<u32>>,
     shutdown: Arc<AtomicBool>,
     midi: midi_in::MidiState,
+    record_problem: RecordProblem,
     /// A project the system asked us to open (double-clicked `.gnote`), until the window takes it.
     pending_open: Mutex<Option<PathBuf>>,
 }
@@ -282,6 +334,7 @@ impl DawState {
             exporting: false,
             export_cancel: Arc::new(AtomicBool::new(false)),
             document: None,
+            recording: recording::RecordState::default(),
         };
 
         state.sync_all_channels_to_engine();
@@ -575,6 +628,13 @@ impl DawState {
     }
 
     fn sync_all_channels_to_engine(&mut self) {
+        // Another project: a running recording ends here. Its file is kept.
+        self.recording.forget();
+        let _ = self.engine.msg_tx.send(HostMsg::Call(Box::new(|e| {
+            if e.is_recording() {
+                let _ = e.finish_recording();
+            }
+        })));
         self.release_all_editors();
         self.engine.send(EngineCommand::ClearAllFx);
         let channels = self.project.channels.clone();
@@ -865,7 +925,7 @@ fn set_audio_output(state: State<AppState>, name: Option<String>) -> Result<Audi
 
 #[tauri::command]
 fn get_telemetry(state: State<AppState>) -> TelemetryDto {
-    snapshot_telemetry(&state.telemetry, &state.channel_ids)
+    snapshot_telemetry(&state)
 }
 
 #[tauri::command]
@@ -873,10 +933,8 @@ fn set_spectrum_bus(state: State<AppState>, bus: u32) {
     state.telemetry.set_spectrum_bus(bus);
 }
 
-fn snapshot_telemetry(
-    telemetry: &AudioTelemetry,
-    channel_ids: &Mutex<Vec<u32>>,
-) -> TelemetryDto {
+fn snapshot_telemetry(state: &AppState) -> TelemetryDto {
+    let (telemetry, channel_ids) = (&*state.telemetry, &state.channel_ids);
     let (peak_left, peak_right) = telemetry.peaks();
     let mut scope_arr = [0.0_f32; SCOPE_LEN];
     telemetry.read_scope(&mut scope_arr);
@@ -907,6 +965,17 @@ fn snapshot_telemetry(
         lufs_momentary,
         lufs_short_term,
         lufs_integrated,
+        record: match telemetry.record_phase() {
+            RecordPhase::Off => "off",
+            RecordPhase::CountIn => "count_in",
+            RecordPhase::Recording => "recording",
+        }
+        .into(),
+        count_in: telemetry.count_in(),
+        record_start: telemetry.record_start_step(),
+        input_level: telemetry.input_level(),
+        latency_ms: telemetry.latency_samples() as f32 / telemetry.sample_rate().max(1) as f32 * 1_000.0,
+        record_problem: state.record_problem.lock().ok().and_then(|p| p.map(str::to_owned)),
     }
 }
 
@@ -933,6 +1002,9 @@ fn stop_playback(state: State<AppState>) -> Result<(), String> {
 #[tauri::command]
 fn set_bpm(state: State<AppState>, bpm: f32) -> Result<f32, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
+    if state.telemetry.record_phase() != RecordPhase::Off {
+        return Err("The tempo can't change while recording".into());
+    }
     let clamped = bpm.clamp(40.0, 260.0);
     daw.project.bpm = clamped;
     daw.engine.send(EngineCommand::SetBpm(clamped));
@@ -2930,6 +3002,7 @@ fn main() {
     let daw = DawState::new();
     let telemetry = Arc::clone(&daw.engine.telemetry);
     let garbage = Arc::clone(&daw.engine.garbage);
+    let record_problem = Arc::clone(&daw.engine.record_problem);
     let initial_ids: Vec<u32> = daw.project.channels.iter().map(|c| c.id).collect();
     let shutdown = Arc::new(AtomicBool::new(false));
 
@@ -2940,6 +3013,7 @@ fn main() {
         channel_ids: Mutex::new(initial_ids),
         shutdown: Arc::clone(&shutdown),
         midi: midi_in::MidiState::default(),
+        record_problem,
         // Double-clicking a `.gnote` file starts Ghostnote with its path as an argument.
         pending_open: Mutex::new(document::project_path_from_args(&std::env::args().collect::<Vec<_>>())),
     };
@@ -2992,7 +3066,7 @@ fn main() {
                         if state.shutdown.load(Ordering::Relaxed) {
                             break;
                         }
-                        let snap = snapshot_telemetry(&state.telemetry, &state.channel_ids);
+                        let snap = snapshot_telemetry(&state);
                         let _ = app_handle.emit("daw-telemetry", &snap);
 
                         // Plugins removed by the audio thread are dropped on the main thread,
@@ -3087,6 +3161,17 @@ fn main() {
             duplicate_channels,
             list_audio_outputs,
             set_audio_output,
+            recording::list_audio_inputs,
+            recording::open_audio_input,
+            recording::close_audio_input,
+            recording::start_recording,
+            recording::stop_recording,
+            recording::discard_last_take,
+            recording::measure_record_delay,
+            recording::vocal_chains,
+            recording::apply_vocal_chain,
+            recording::detect_song_key,
+            recording::get_fx_meters,
             set_arrangement,
             set_automation,
             set_song_mode,
