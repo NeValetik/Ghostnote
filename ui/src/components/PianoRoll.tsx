@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getSetting, useSetting } from "../settings/settings";
 import {
   Play,
@@ -11,23 +11,36 @@ import {
   Magnet,
   Music2,
   AlignStartVertical,
+  Circle,
   Trash2,
+  WandSparkles,
   ZoomIn,
   ZoomOut,
   Maximize2,
   Minimize2,
 } from "lucide-react";
-import { patternLoopSteps, type Channel, type Pattern, type PianoNote, type Telemetry } from "../types";
+import { patternLoopSteps, type Channel, type Pattern, type PianoNote, type Signature, type Telemetry } from "../types";
+import { usePopup } from "../actions/popups";
+import { barSteps, beatGroup } from "../tempo/songTime";
+import { NoteToolsPanel } from "../pianoroll/NoteToolsPanel";
+import { runNoteTool, type NoteTool } from "../pianoroll/noteTools";
+import { useCommands } from "../actions/commandStore";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
 import { accent, accentHi, accentRgb } from "../settings/accent";
 
 interface PianoRollProps {
   channel: Channel | undefined;
   pattern: Pattern;
+  /** What the pattern is played in. */
+  signature: Signature;
   nextNoteId: number;
   telemetryRef: React.MutableRefObject<Telemetry>;
   isPlayingPattern?: boolean;
   onTogglePlayPattern?: () => void;
+  /** Notes played on a keyboard go into the pattern, which loops over at least `minLoop` steps. */
+  recordingNotes?: boolean;
+  minLoop?: number;
+  onToggleRecordNotes?: () => void;
   isExpanded?: boolean;
   onToggleExpand?: () => void;
   onUpdateNotes: (channelId: number, notes: PianoNote[]) => void;
@@ -165,7 +178,11 @@ type ScrollHover =
 export const PianoRoll: React.FC<PianoRollProps> = ({
   channel,
   pattern,
+  signature,
   nextNoteId,
+  recordingNotes = false,
+  minLoop = 0,
+  onToggleRecordNotes,
   telemetryRef,
   isPlayingPattern,
   onTogglePlayPattern,
@@ -178,6 +195,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   onSetHint,
   heldNotesRef,
 }) => {
+  // Bars and beats, in steps.
+  const metreRef = useRef({ bar: 16, group: 4 });
+  metreRef.current = { bar: barSteps(signature), group: beatGroup(signature) };
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [tool, setTool] = useState<Tool>("draw");
@@ -212,12 +232,14 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   selectedRef.current = selected;
   const notesRef = useRef<PianoNote[]>([]);
   const localIdRef = useRef<number>(nextNoteId);
+  /** What a note tool would make of the notes, while its panel is open. */
+  const previewRef = useRef<PianoNote[] | null>(null);
   const lastLenRef = useRef<number>(1);
   const dragRef = useRef<DragMode | null>(null);
   const numStepsRef = useRef(pattern.num_steps);
   numStepsRef.current = pattern.num_steps;
   const loopStepsRef = useRef(patternLoopSteps(pattern));
-  loopStepsRef.current = patternLoopSteps(pattern);
+  loopStepsRef.current = Math.max(minLoop, patternLoopSteps(pattern));
 
   const track = channel ? pattern.tracks.find((t) => t.channel_id === channel.id) : undefined;
   const notes = track?.notes ?? [];
@@ -508,13 +530,14 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         const subDivs = Math.max(1, Math.round(1 / snapSteps));
         const lineEvery = Math.max(1, snapSteps);
         const drawFine = stepW * lineEvery >= 6;
-        const drawBeats = stepW * 4 >= 6;
+        const { bar, group } = metreRef.current;
+        const drawBeats = stepW * group >= 6;
         const iStart = Math.max(0, Math.floor(firstVisStep * subDivs));
         const iEnd = Math.ceil(lastVisStep * subDivs);
         for (let i = iStart; i <= iEnd; i++) {
           const stepPos = i / subDivs;
-          const isBar = Math.abs(stepPos % 16) < 1e-4;
-          const isBeat = Math.abs(stepPos % 4) < 1e-4;
+          const isBar = Math.abs(stepPos % bar) < 1e-4;
+          const isBeat = Math.abs((stepPos % bar) % group) < 1e-4;
           const isStep = Math.abs(stepPos % 1) < 1e-4;
           if (!isBar) {
             if (isBeat && !drawBeats) continue;
@@ -551,7 +574,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         ctx.globalAlpha = 1;
 
         // Notes
-        const curNotes = notesRef.current;
+        const curNotes = previewRef.current ?? notesRef.current;
         for (const n of curNotes) {
           const x = stepToX(n.start_step, stepW) + 1;
           const w = Math.max(6, n.duration_steps * stepW - 2);
@@ -756,15 +779,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         ctx.clip();
         ctx.font = "500 10px Inter, system-ui, sans-serif";
         const labelEvery =
-          stepW * 4 >= 34 ? 4 : stepW * 16 >= 28 ? 16 : stepW * 32 >= 28 ? 32 : 64;
+          [bar, bar * 2].find((n) => stepW * n >= 28) ?? bar * 4;
+        const beats = stepW * group >= 34;
         const firstLabel = Math.max(0, Math.floor(firstVisStep / labelEvery) * labelEvery);
         for (let s = firstLabel; s <= lastVisStep + labelEvery; s += labelEvery) {
-          const x = stepToX(s, stepW);
-          if (x < KEY_WIDTH - 32 || x > gridRight) continue;
-          const bar = Math.floor(s / 16) + 1;
-          const beat = Math.floor((s % 16) / 4) + 1;
-          ctx.fillStyle = s % 16 === 0 ? "#c5c5c5" : "#717171";
-          ctx.fillText(s % 16 === 0 ? `${bar}` : `${bar}.${beat}`, x + 4, RULER_TOP + 15);
+          for (let at = s; at < (beats ? s + bar : s + 1); at += group) {
+            const x = stepToX(at, stepW);
+            if (x < KEY_WIDTH - 32 || x > gridRight) continue;
+            const number = Math.floor(s / bar) + 1;
+            ctx.fillStyle = at === s ? "#c5c5c5" : "#717171";
+            ctx.fillText(at === s ? `${number}` : `${number}.${(at - s) / group + 1}`, x + 4, RULER_TOP + 15);
+          }
         }
         ctx.fillStyle = noteFill;
         ctx.beginPath();
@@ -898,7 +923,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const src = sel.size > 0 ? notesRef.current.filter((n) => sel.has(n.id)) : notesRef.current;
     if (src.length === 0) return;
     const minStart = Math.min(...src.map((n) => n.start_step));
-    const originBar = Math.floor(minStart / 16) * 16;
+    const { bar } = metreRef.current;
+    const originBar = Math.floor(minStart / bar) * bar;
     pianoClipboard = { notes: cloneNotes(src), originBar };
     if (cut) {
       deleteNotes(new Set(src.map((n) => n.id)));
@@ -916,9 +942,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     // Short selections (<= 1 beat) latch contiguously (hi-hat rolls & chords);
     // multi-beat / bar selections latch to full bar boundaries just like FL Studio.
     if (span <= 4) return Math.max(snapSteps, span);
-    const blockStart = Math.floor(minStart / 16) * 16;
-    const blockEnd = Math.ceil(maxEnd / 16) * 16;
-    return Math.max(16, blockEnd - blockStart);
+    const { bar } = metreRef.current;
+    const blockStart = Math.floor(minStart / bar) * bar;
+    const blockEnd = Math.ceil(maxEnd / bar) * bar;
+    return Math.max(bar, blockEnd - blockStart);
   };
 
   const scrollNotesIntoViewRight = (created: PianoNote[]) => {
@@ -940,7 +967,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const clip = pianoClipboard;
     const { stepW } = getLayout();
     const firstVisStep = Math.max(0, viewRef.current.scrollX / stepW);
-    const pasteBar = Math.floor(firstVisStep / 16) * 16;
+    const { bar } = metreRef.current;
+    const pasteBar = Math.floor(firstVisStep / bar) * bar;
     let offset = pasteBar - clip.originBar;
     const stride = blockStride(clip.notes);
     const existing = notesRef.current;
@@ -964,7 +992,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     commit([...notesRef.current, ...created]);
     setSelected(new Set(created.map((n) => n.id)));
     scrollNotesIntoViewRight(created);
-    const landedBar = Math.floor(Math.min(...created.map((n) => n.start_step)) / 16) + 1;
+    const landedBar = Math.floor(Math.min(...created.map((n) => n.start_step)) / bar) + 1;
     onSetHint(`Pasted ${pluralNotes(created.length)} at bar ${landedBar}`);
   };
 
@@ -986,6 +1014,11 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     onSetHint(`Duplicated ${pluralNotes(created.length)}`);
   };
 
+  const clearNotes = () => {
+    commit([]);
+    setSelected(new Set());
+  };
+
   const quantize = () => {
     if (notesRef.current.length === 0) return;
     const sel = selectedRef.current;
@@ -1003,6 +1036,50 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     );
   };
 
+  // Chords, arpeggio, strum and humanize. What they would do is drawn in place of the notes until applied.
+  const [chordsOpen, setChordsOpen] = usePopup("roll-chords");
+  const [arpOpen, setArpOpen] = usePopup("roll-arp");
+  const [strumOpen, setStrumOpen] = usePopup("roll-strum");
+  const [humanizeOpen, setHumanizeOpen] = usePopup("roll-humanize");
+  const [noteTool, setNoteTool] = useState<NoteTool["kind"] | null>(null);
+  const [toolPreview, setToolPreview] = useState<NoteTool | null>(null);
+  const toolsBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const wanted = chordsOpen ? "chords" : arpOpen ? "arp" : strumOpen ? "strum" : humanizeOpen ? "humanize" : null;
+    if (!wanted) return;
+    [setChordsOpen, setArpOpen, setStrumOpen, setHumanizeOpen].forEach((set) => set(false));
+    setNoteTool(wanted);
+  }, [chordsOpen, arpOpen, strumOpen, humanizeOpen, setChordsOpen, setArpOpen, setStrumOpen, setHumanizeOpen]);
+  const closeTools = useCallback(() => {
+    setNoteTool(null);
+    setToolPreview(null);
+  }, []);
+  useEffect(closeTools, [channel?.id, closeTools]);
+
+  /** All notes of the channel after the tool ran on the selected ones, or on all if none are. */
+  const withTool = (tool: NoteTool): { all: PianoNote[]; made: PianoNote[] } => {
+    const targets = selected.size > 0 ? notes.filter((n) => selected.has(n.id)) : notes;
+    const rest = selected.size > 0 ? notes.filter((n) => !selected.has(n.id)) : [];
+    const scaleSteps = SCALES.find((sc) => sc.id === scale.id)?.steps ?? [];
+    const made = runNoteTool(tool, targets, {
+      minPitch: MIN_PITCH,
+      maxPitch: MAX_PITCH,
+      endStep: loopStepsRef.current,
+      scale: scaleSteps.length > 0 ? { root: scale.root, steps: scaleSteps } : null,
+    }).filter((n) => n.id !== 0 || !rest.some((r) => r.pitch === n.pitch && Math.abs(r.start_step - n.start_step) < 1e-3));
+    return { all: [...rest, ...made], made };
+  };
+  previewRef.current = noteTool && toolPreview ? withTool(toolPreview).all : null;
+
+  const applyTool = (tool: NoteTool) => {
+    const { all, made } = withTool(tool);
+    const ids = new Map(made.map((n) => [n, n.id || localIdRef.current++]));
+    commit(all.map((n) => (ids.has(n) ? { ...n, id: ids.get(n)! } : n)));
+    if (selected.size > 0) setSelected(new Set(ids.values()));
+    onSetHint(`${{ chords: "Chords", arp: "Arpeggio", strum: "Strum", humanize: "Humanize" }[tool.kind]}: ${pluralNotes(made.length)}`);
+    closeTools();
+  };
+
   const zoomBy = (factor: number) => {
     const v = viewRef.current;
     const { gridW, stepW } = getLayout();
@@ -1011,6 +1088,16 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     v.scrollX = center * getLayout().stepW - gridW / 2;
     clampView();
   };
+
+  useCommands(
+    "piano-roll",
+    channel && notes.length > 0
+      ? [
+          { id: "roll.quantize", title: "Quantize notes", group: "Piano roll", keywords: "snap grid timing выровнять ноты по сетке квантизация", run: quantize },
+          { id: "roll.clear", title: "Clear all notes of the channel", group: "Piano roll", keywords: "delete empty удалить очистить ноты", run: clearNotes },
+        ]
+      : [],
+  );
 
   // FL-style Piano Roll shortcuts (while focused):
   // Ctrl+B duplicate, Ctrl+C/X/V copy/cut/paste, Ctrl+Z/Y/Shift+Z undo/redo,
@@ -1699,6 +1786,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
               >
                 {isPlayingPattern ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
               </button>
+              {onToggleRecordNotes && (
+                <button
+                  className={`icon-btn sm ${recordingNotes ? "rec-notes-on" : ""}`}
+                  onClick={onToggleRecordNotes}
+                  title={recordingNotes ? "Stop recording notes (Shift+N)" : "Record the notes you play into the pattern (Shift+N)"}
+                  aria-label="Record notes"
+                  aria-pressed={recordingNotes}
+                >
+                  <Circle size={10} fill="currentColor" />
+                </button>
+              )}
               <span className="tb-sep" />
             </>
           )}
@@ -1767,11 +1865,33 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             <AlignStartVertical size={13} />
           </button>
           <button
+            ref={toolsBtnRef}
+            className={`icon-btn sm ${noteTool ? "active" : ""}`}
+            onClick={() => (noteTool ? closeTools() : setNoteTool("chords"))}
+            disabled={!channel || notes.length === 0}
+            title="Chords, arpeggio, strum and humanize"
+            aria-label="Note tools"
+            aria-haspopup="dialog"
+            aria-expanded={noteTool !== null}
+          >
+            <WandSparkles size={13} />
+          </button>
+          {noteTool && channel && (
+            <NoteToolsPanel
+              anchor={toolsBtnRef.current}
+              kind={noteTool}
+              onKind={setNoteTool}
+              count={selected.size > 0 ? selected.size : notes.length}
+              target={selected.size > 0 ? `${pluralNotes(selected.size)} selected` : `all ${pluralNotes(notes.length)}`}
+              hasScale={scale.id !== "off"}
+              onPreview={setToolPreview}
+              onApply={applyTool}
+              onClose={closeTools}
+            />
+          )}
+          <button
             className="icon-btn sm"
-            onClick={() => {
-              commit([]);
-              setSelected(new Set());
-            }}
+            onClick={clearNotes}
             disabled={!channel || notes.length === 0}
             title="Clear all notes in this channel"
           >

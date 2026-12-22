@@ -1,0 +1,59 @@
+/* The named parts of the song, between the ruler and the tracks. */
+.pl-markers {
+  position: sticky;
+  top: 22px;
+  z-index: 4;
+  display: flex;
+  height: 20px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.pl-markers-corner {
+  padding: 4px 8px;
+  color: var(--text-dim);
+  font-size: 9.5px;
+}
+
+.pl-markers-lane {
+  position: relative;
+  flex: 1;
+}
+
+.pl-marker {
+  position: absolute;
+  top: 2px;
+  height: 15px;
+  padding: 0 6px;
+  overflow: clip;
+  background: var(--bg-3);
+  border-left: 2px solid var(--text-sub);
+  border-radius: 3px;
+  color: var(--text);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+  touch-action: none;
+}
+
+/* The name stays in view while the start of its part is scrolled away. */
+.pl-marker > span {
+  position: sticky;
+  left: 100px;
+}
+
+.pl-marker:hover {
+  color: var(--text-hi);
+  border-left-color: var(--text-hi);
+}
+
+.pl-marker.moving {
+  z-index: 1;
+  border-left-color: var(--accent);
+}
+
+.pl-marker .picker-rename {
+  height: 15px;
+  max-width: 140px;
+  padding: 0 4px;
+}

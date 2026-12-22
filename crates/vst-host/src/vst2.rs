@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use dspf_api::{DspfEvent, DspfEventKind, DspfHostInfo};
-use dspf_host::{ParamInfo, PluginInstance};
+use dspf_host::{AFTERTOUCH, PITCH_BEND, ParamInfo, PluginInstance};
 use libloading::Library;
 
 use crate::{MAX_BLOCK, MAX_EXPOSED_PARAMS, VstInfo, c_buf_to_string};
@@ -240,6 +240,8 @@ pub struct Vst2Plugin {
     midi: Box<[VstMidiEvent; MAX_EVENTS]>,
     events: Box<VstEvents>,
     held: [bool; 128],
+    /// Wheels and knobs that moved since the last block.
+    moved: Vec<[u8; 3]>,
     // Declared last so it's dropped after the plugin is closed.
     _lib: Arc<Library>,
 }
@@ -319,6 +321,7 @@ impl Vst2Plugin {
                 events: [std::ptr::null_mut(); MAX_EVENTS],
             }),
             held: [false; 128],
+            moved: Vec::with_capacity(MAX_EVENTS / 2),
             _lib: Arc::new(lib),
         };
         plugin.in_ptrs = plugin.inputs.iter_mut().map(|b| b.as_mut_ptr()).collect();
@@ -459,6 +462,26 @@ impl Vst2Plugin {
 }
 
 impl PluginInstance for Vst2Plugin {
+    fn midi_control(&mut self, controller: u8, value: f32) {
+        let value = value.clamp(0.0, 1.0);
+        let seven = (value * 127.0).round() as u8;
+        let bytes = match controller {
+            PITCH_BEND => {
+                let v = ((value * 16_384.0).round() as u16).min(16_383);
+                [0xE0, (v & 0x7f) as u8, (v >> 7) as u8]
+            }
+            AFTERTOUCH => [0xD0, seven, 0],
+            c => [0xB0, c & 0x7f, seven],
+        };
+        // The latest place of a wheel is enough.
+        let same = |m: &[u8; 3]| m[0] == bytes[0] && (bytes[0] != 0xB0 || m[1] == bytes[1]);
+        if let Some(m) = self.moved.iter_mut().find(|m| same(m)) {
+            *m = bytes;
+        } else if self.moved.len() < self.moved.capacity() {
+            self.moved.push(bytes);
+        }
+    }
+
     fn reset(&mut self, sample_rate: f32) {
         self.host.sample_rate = sample_rate;
         self.host.time.sample_rate = sample_rate as f64;
@@ -521,6 +544,10 @@ impl PluginInstance for Vst2Plugin {
             let end = start + len;
 
             self.events.num_events = 0;
+            for i in 0..self.moved.len() {
+                self.push_midi(0, self.moved[i]);
+            }
+            self.moved.clear();
             for ev in events {
                 let at = ev.sample_offset as usize;
                 if at < start || at >= end {

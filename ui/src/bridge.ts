@@ -1,3 +1,4 @@
+import { songTime } from "./tempo/songTime";
 import { allTracks, canConnect, effectsOf, freeTrack, isFed } from "./routing";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -22,7 +23,7 @@ import type {
   MixerInsert,
   PianoNote,
   Pattern,
-  PluginDescriptor,
+  PluginDescriptor, MidiControl, SongMarker, TimeChange,
   Project,
   RecordRequest,
   Recorded,
@@ -587,6 +588,57 @@ const MOCK_PLUGINS: PluginDescriptor[] = [
       { id: 0, name: "Decay", unit: "ms", min: 40, max: 450, default_value: 175 },
       { id: 1, name: "Spread", unit: "ms", min: 3, max: 35, default_value: 10 },
       { id: 2, name: "Tone", unit: "%", min: 0, max: 100, default_value: 58 },
+    ],
+  },
+  {
+    id: "org.depeche.tom",
+    name: "Studio Tom",
+    vendor: "Ghostnote",
+    version: "0.1.0",
+    category: "Instrument",
+    format: "builtin",
+    is_external: false,
+    loadable: true,
+    path: null,
+    params: [
+      { id: 0, name: "Pitch", unit: "Hz", min: 50, max: 320, default_value: 130 },
+      { id: 1, name: "Bend", unit: "%", min: 0, max: 100, default_value: 35 },
+      { id: 2, name: "Decay", unit: "ms", min: 80, max: 1500, default_value: 550 },
+      { id: 3, name: "Attack", unit: "%", min: 0, max: 100, default_value: 35 },
+    ],
+  },
+  {
+    id: "org.depeche.cymbal",
+    name: "Studio Cymbal",
+    vendor: "Ghostnote",
+    version: "0.1.0",
+    category: "Instrument",
+    format: "builtin",
+    is_external: false,
+    loadable: true,
+    path: null,
+    params: [
+      { id: 0, name: "Decay", unit: "ms", min: 150, max: 6000, default_value: 2400 },
+      { id: 1, name: "Tone", unit: "%", min: 0, max: 100, default_value: 60 },
+      { id: 2, name: "Bell", unit: "%", min: 0, max: 100, default_value: 10 },
+      { id: 3, name: "Wash", unit: "%", min: 0, max: 100, default_value: 80 },
+    ],
+  },
+  {
+    id: "org.depeche.percussion",
+    name: "Percussion",
+    vendor: "Ghostnote",
+    version: "0.1.0",
+    category: "Instrument",
+    format: "builtin",
+    is_external: false,
+    loadable: true,
+    path: null,
+    params: [
+      { id: 0, name: "Sound", unit: "Rimshot|Cowbell|Wood block|Shaker|Tambourine|Conga|Triangle", min: 0, max: 6, default_value: 1 },
+      { id: 1, name: "Tune", unit: "st", min: -12, max: 12, default_value: 0 },
+      { id: 2, name: "Length", unit: "%", min: 25, max: 300, default_value: 100 },
+      { id: 3, name: "Tone", unit: "%", min: 0, max: 100, default_value: 50 },
     ],
   },
   {
@@ -1443,7 +1495,25 @@ function makeDemoProject(id?: DemoSongId): Project {
 
 let mockProject = makeDemoProject();
 let midiTarget = 0;
-const midiListeners = new Set<(e: { note: number; velocity: number; on: boolean }) => void>();
+/** A key of a MIDI keyboard went down or up; `step` is the one heard in the pattern then. */
+export interface MidiActivity {
+  note: number;
+  velocity: number;
+  on: boolean;
+  channel_id: number;
+  step: number;
+}
+
+const midiListeners = new Set<(e: MidiActivity) => void>();
+
+/** A knob, fader or wheel of a controller moved; numbered as in `MidiControl`. */
+export interface MidiMove {
+  controller: number;
+  channel: number;
+  /** 0..1 */
+  value: number;
+}
+const midiMoveListeners = new Set<(e: MidiMove) => void>();
 
 type MidiAccessLike = { inputs: Map<string, { name?: string | null; onmidimessage: ((ev: { data?: Uint8Array | null }) => void) | null }> };
 let webMidi: Promise<MidiAccessLike | null> | null = null;
@@ -1455,14 +1525,16 @@ function webMidiAccess(): Promise<MidiAccessLike | null> {
   return webMidi;
 }
 
-/** One raw MIDI message: a note on or off, or a controller. Note-on with velocity 0 is a note-off. */
-export function parseMidiMessage(bytes: number[]): { kind: "on"; note: number; velocity: number } | { kind: "off"; note: number } | { kind: "cc" } | null {
+/** One raw MIDI message: a note on or off, or a knob or wheel. Note-on with velocity 0 is a note-off. */
+export function parseMidiMessage(bytes: number[]): { kind: "on"; note: number; velocity: number } | { kind: "off"; note: number } | ({ kind: "move" } & MidiMove) | null {
   if (bytes.length < 3) return null;
   const [status, a, b] = bytes;
   const type = status & 0xf0;
   if (type === 0x90 && b > 0) return { kind: "on", note: a & 0x7f, velocity: b & 0x7f };
   if (type === 0x90 || type === 0x80) return { kind: "off", note: a & 0x7f };
-  if (type === 0xb0) return { kind: "cc" };
+  // Sustain, and "all notes off" and the like, aren't knobs.
+  if (type === 0xb0 && a !== 64 && a < 120) return { kind: "move", controller: a, channel: status & 0x0f, value: (b & 0x7f) / 127 };
+  if (type === 0xe0) return { kind: "move", controller: 129, channel: status & 0x0f, value: Math.min(1, (a + b * 128) / 16383) };
   return null;
 }
 
@@ -1479,6 +1551,7 @@ function mockSongLength(): number {
     .reduce((m, c) => Math.max(m, (c.bar + c.length_bars) * 16), 0);
 }
 let mockPlayhead = 0;
+let mockMinLoop = 0;
 let mockLastStep = -1;
 
 // ---------------------------------------------------------------------------
@@ -1573,13 +1646,14 @@ export const dawBridge = {
       const dt = (now - lastTime) / 1000;
       lastTime = now;
       const activePat = mockProject.patterns[mockProject.active_pattern] ?? mockProject.patterns[0];
-      let numSteps = patternLoopSteps(activePat);
+      let numSteps = Math.max(mockMinLoop, patternLoopSteps(activePat));
       if (mockSongMode) {
         numSteps = mockSongLength();
       }
 
       if (mockPlaying && numSteps > 0) {
-        const stepsPerSec = (mockProject.bpm / 60) * 4;
+        const bpm = mockSongMode ? songTime(mockProject).bpmAt(mockPlayhead / 16) : mockProject.bpm;
+        const stepsPerSec = (bpm / 60) * 4;
         mockPlayhead = (mockPlayhead + dt * stepsPerSec) % numSteps;
         const curStep = Math.floor(mockPlayhead);
         if (curStep !== mockLastStep) {
@@ -1599,7 +1673,7 @@ export const dawBridge = {
           } else if (activePat) {
             plays.push({ pat: activePat, local: curStep });
           }
-          const stepSec = 60 / mockProject.bpm / 4;
+          const stepSec = 60 / bpm / 4;
           const anySolo = mockProject.channels.some((c) => c.solo);
           for (const { pat, local } of plays) {
             for (const ch of mockProject.channels) {
@@ -1697,6 +1771,12 @@ export const dawBridge = {
     mockProject.automation = automation;
   },
 
+  /** Stores the named parts of the song. */
+  async setMarkers(markers: SongMarker[]) {
+    if (isTauri) return invoke<void>("set_markers", { markers });
+    mockProject.markers = markers;
+  },
+
   async setSongMode(song: boolean) {
     if (isTauri) return invoke<void>("set_song_mode", { song });
     if (song !== mockSongMode) mockPlayhead = 0;
@@ -1725,6 +1805,23 @@ export const dawBridge = {
 
   async cancelExport() {
     if (isTauri) return invoke<void>("cancel_export");
+  },
+
+  /** Replaces an instrument by a recording of it. Null if it was cancelled (`cancelExport`). */
+  async freezeChannel(channelId: number): Promise<Project | null> {
+    if (isTauri) return invoke<Project | null>("freeze_channel", { channelId });
+    throw "Freezing needs the desktop app";
+  },
+
+  async unfreezeChannel(channelId: number): Promise<Project> {
+    if (isTauri) return invoke<Project>("unfreeze_channel", { channelId });
+    throw "Freezing needs the desktop app";
+  },
+
+  onFreezeProgress(cb: (p: number) => void): () => void {
+    if (!isTauri) return () => {};
+    const stop = listen<number>("freeze-progress", (ev) => cb(ev.payload));
+    return () => void stop.then((fn) => fn());
   },
 
   /** Export progress (0..1), then done or failed. */
@@ -1762,10 +1859,12 @@ export const dawBridge = {
     mockLastStep = -1;
   },
 
-  async setBpm(bpm: number): Promise<number> {
-    if (isTauri) return invoke<number>("set_bpm", { bpm });
-    mockProject.bpm = Math.min(260, Math.max(40, bpm));
-    return mockProject.bpm;
+  /** The song's first tempo and its changes. Resolves to the project if frozen instruments had to wake up for it. */
+  async setTempo(bpm: number, changes: TimeChange[]): Promise<Project | null> {
+    if (isTauri) return invoke<Project | null>("set_tempo", { bpm, changes });
+    mockProject.bpm = bpm;
+    mockProject.time_changes = changes;
+    return null;
   },
 
   async setProjectName(name: string): Promise<string> {
@@ -2079,7 +2178,7 @@ export const dawBridge = {
       const base = src.name.replace(/ \d+$/, "");
       let n = 2;
       while (mockProject.channels.some((c) => c.name === `${base} ${n}`)) n++;
-      mockProject.channels.splice(idx + 1, 0, { ...structuredClone(src), id, name: `${base} ${n}` });
+      mockProject.channels.splice(idx + 1, 0, { ...structuredClone(src), id, name: `${base} ${n}`, frozen: null });
       for (const pat of mockProject.patterns) {
         const tr = pat.tracks.find((t) => t.channel_id === srcId);
         const copy = tr
@@ -2406,10 +2505,18 @@ export const dawBridge = {
     return structuredClone(mockProject);
   },
 
-  async previewNoteOn(channelId: number, note: number, velocity: number) {
-    if (isTauri) return invoke<void>("preview_note_on", { channelId, note, velocity });
+  /** Plays a note. Returns the step of the pattern that was heard when it came. */
+  async previewNoteOn(channelId: number, note: number, velocity: number): Promise<number> {
+    if (isTauri) return invoke<number>("preview_note_on", { channelId, note, velocity });
     const ch = mockProject.channels.find((c) => c.id === channelId);
     auditionSynthPreview(ch?.name ?? "synth", note);
+    return mockPlayhead;
+  },
+
+  /** Loops the pattern over at least this many steps while notes are recorded; 0 is its own length. */
+  async setMinLoop(steps: number) {
+    if (isTauri) return invoke<void>("set_min_loop", { steps });
+    mockMinLoop = steps;
   },
 
   async previewNoteOff(channelId: number, note: number) {
@@ -2434,10 +2541,11 @@ export const dawBridge = {
     if (!input) throw new Error(`MIDI input "${name}" is not connected`);
     input.onmidimessage = (ev) => {
       const msg = parseMidiMessage(ev.data ? [...ev.data] : []);
-      if (!msg || msg.kind === "cc") return;
+      if (!msg) return;
+      if (msg.kind === "move") return midiMoveListeners.forEach((fn) => fn(msg));
       const ch = mockProject.channels.find((c) => c.id === midiTarget) ?? mockProject.channels[0];
       if (ch && msg.kind === "on") auditionSynthPreview(ch.name, msg.note);
-      midiListeners.forEach((fn) => fn({ note: msg.note, velocity: msg.kind === "on" ? msg.velocity : 0, on: msg.kind === "on" }));
+      midiListeners.forEach((fn) => fn({ note: msg.note, velocity: msg.kind === "on" ? msg.velocity : 0, on: msg.kind === "on", channel_id: ch?.id ?? 0, step: mockPlayhead }));
     };
     return name;
   },
@@ -2448,16 +2556,30 @@ export const dawBridge = {
     if (isTauri) return invoke<void>("set_midi_target", { channelId });
   },
 
+  onMidiControl(cb: (e: MidiMove) => void): () => void {
+    if (!isTauri) {
+      midiMoveListeners.add(cb);
+      return () => midiMoveListeners.delete(cb);
+    }
+    const stop = listen<MidiMove>("midi-control", (ev) => cb(ev.payload));
+    return () => void stop.then((fn) => fn());
+  },
+
+  async setMidiControls(controls: MidiControl[]) {
+    if (isTauri) return invoke<void>("set_midi_controls", { controls });
+    mockProject.midi_controls = controls;
+  },
+
   /** Notes arriving from hardware, for the activity light. */
-  onMidiActivity(cb: (e: { note: number; velocity: number; on: boolean }) => void): () => void {
+  onMidiActivity(cb: (e: MidiActivity) => void): () => void {
     if (!isTauri) {
       midiListeners.add(cb);
       return () => midiListeners.delete(cb);
     }
     let stop: UnlistenFn | null = null;
     let active = true;
-    void listen<{ note: number | null; velocity: number; on: boolean }>("midi-activity", (ev) => {
-      if (active && ev.payload.note != null) cb({ note: ev.payload.note, velocity: ev.payload.velocity, on: ev.payload.on });
+    void listen<MidiActivity>("midi-activity", (ev) => {
+      if (active) cb(ev.payload);
     }).then((fn) => (active ? (stop = fn) : fn()));
     return () => {
       active = false;

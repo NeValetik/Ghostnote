@@ -65,17 +65,40 @@ impl SampleData {
 }
 
 /// What a sampler plays: audio, and the slices of it when it is cut up. Slice `n` is played by
-/// the note `FIRST_SLICE + n`, always at the original speed.
+/// the note `FIRST_SLICE + n`, always at the original speed. In a song with several tempos there
+/// is a version of it for each.
 #[derive(Clone)]
-pub struct Sound {
+pub struct Sound(Arc<Vec<Version>>);
+
+struct Version {
+    /// In beats per minute.
+    tempo: f32,
     data: SampleData,
     /// Where each slice starts, in frames, ascending. Empty: the whole sample, pitched by note.
-    slices: Arc<Vec<f64>>,
+    slices: Vec<f64>,
 }
 
 impl Sound {
     /// `audio` is the sample after stretching by `ratio`; `slices` are in seconds of the original.
     pub fn new(audio: SampleData, ratio: f64, slices: &[f32]) -> Self {
+        Self::with_tempos(vec![(0.0, audio, ratio)], slices)
+    }
+
+    /// The sample as it is at each tempo, with what it was stretched by. At least one; the first
+    /// is for notes that don't say which they want.
+    pub fn with_tempos(versions: Vec<(f32, SampleData, f64)>, slices: &[f32]) -> Self {
+        Self(Arc::new(versions.into_iter().map(|(tempo, audio, ratio)| Version::new(tempo, audio, ratio, slices)).collect()))
+    }
+
+    fn nearest(&self, tempo: Option<f32>) -> usize {
+        let Some(tempo) = tempo else { return 0 };
+        let off = |i: &usize| (self.0[*i].tempo - tempo).abs();
+        (0..self.0.len()).min_by(|a, b| off(a).total_cmp(&off(b))).unwrap_or(0)
+    }
+}
+
+impl Version {
+    fn new(tempo: f32, audio: SampleData, ratio: f64, slices: &[f32]) -> Self {
         let last = audio.len().saturating_sub(1) as f64;
         let mut frames: Vec<f64> = slices
             .iter()
@@ -84,13 +107,13 @@ impl Sound {
             .collect();
         frames.sort_by(f64::total_cmp);
         frames.dedup();
-        Self { data: audio, slices: Arc::new(frames) }
+        Self { tempo, data: audio, slices: frames }
     }
 }
 
 impl From<SampleData> for Sound {
     fn from(data: SampleData) -> Self {
-        Self { data, slices: Arc::default() }
+        Self::new(data, 1.0, &[])
     }
 }
 
@@ -242,6 +265,35 @@ struct Voice {
     looped: bool,
     filter: [f32; 4],
     age: u64,
+    fade: Option<ClipFade>,
+    /// Samples since the note began, unlike `pos` not turned back by a loop.
+    played: f64,
+    /// The tempo the note asked for, and which version of the sound that is.
+    tempo: Option<f32>,
+    version: usize,
+}
+
+/// Fades of the playlist clip a note belongs to, in output samples.
+#[derive(Clone, Copy, Default)]
+struct ClipFade {
+    fade_in: f64,
+    fade_out: f64,
+    /// How much of the clip was over when the note began, and how much there was to go.
+    before: f64,
+    left: f64,
+}
+
+impl ClipFade {
+    /// Two of these over each other keep the loudness even (equal power).
+    #[inline]
+    fn gain(&self, played: f64) -> f32 {
+        let part = |done: f64, len: f64| if len > 0.0 { (done / len).clamp(0.0, 1.0) } else { 1.0 };
+        let (a, b) = (part(self.before + played, self.fade_in), part(self.left - played, self.fade_out));
+        if a >= 1.0 && b >= 1.0 {
+            return 1.0;
+        }
+        ((a * std::f64::consts::FRAC_PI_2).sin() * (b * std::f64::consts::FRAC_PI_2).sin()) as f32
+    }
 }
 
 impl Voice {
@@ -259,6 +311,10 @@ impl Voice {
         looped: false,
         filter: [0.0; 4],
         age: 0,
+        fade: None,
+        played: 0.0,
+        tempo: None,
+        version: 0,
     };
 
     /// Moves `pos` back into a loop that is `width` long and overlaps itself by `fade`.
@@ -317,6 +373,12 @@ pub struct SamplerInstance {
     /// Region (start, length in seconds) for the next note-on.
     next_start: f64,
     next_len: Option<f64>,
+    /// Its clip's fades: in, out, and the clip before and after the region, in seconds.
+    next_fade: Option<[f64; 4]>,
+    /// The tempo whose version of the sound the next note plays.
+    next_tempo: Option<f32>,
+    /// What the pitch wheel multiplies the speed by.
+    bend: f64,
 }
 
 impl SamplerInstance {
@@ -338,6 +400,9 @@ impl SamplerInstance {
             clock: 0,
             next_start: 0.0,
             next_len: None,
+            next_fade: None,
+            next_tempo: None,
+            bend: 1.0,
         }
     }
 
@@ -351,9 +416,9 @@ impl SamplerInstance {
 
     /// The part of the sample a note plays, as (first frame, frames), and how much it is
     /// transposed in semitones. `None` for a note no slice belongs to.
-    fn part(&self, note: u8) -> Option<(f64, f64, f64)> {
-        let last = self.sound.data.len().saturating_sub(1) as f64;
-        let slices = &self.sound.slices;
+    fn part(&self, version: usize, note: u8) -> Option<(f64, f64, f64)> {
+        let Version { data, slices, .. } = &self.sound.0[version];
+        let last = data.len().saturating_sub(1) as f64;
         if slices.is_empty() {
             let from = self.value(P_START) as f64 / 100.0 * last;
             let to = self.value(P_END) as f64 / 100.0 * last;
@@ -364,10 +429,6 @@ impl SamplerInstance {
         Some((from, slices.get(n + 1).copied().unwrap_or(last) - from, 0.0))
     }
 
-    fn loop_fade(&self, width: f64) -> f64 {
-        (LOOP_FADE_SECONDS * self.sound.data.sample_rate as f64).min(width / 4.0)
-    }
-
     /// Takes a replacement sound, if the host has left one.
     fn receive(&mut self) {
         let Ok(mut x) = self.slot.0.try_lock() else { return };
@@ -376,16 +437,19 @@ impl SamplerInstance {
             return;
         }
         let Some(next) = x.next.take() else { return };
-        let scale = next.data.len() as f64 / self.sound.data.len().max(1) as f64;
-        x.old = Some(std::mem::replace(&mut self.sound, next));
-        drop(x);
+        // The lock is held to the end, so that the old sound can't go away meanwhile.
+        let old = &*x.old.insert(std::mem::replace(&mut self.sound, next));
         for i in 0..MAX_VOICES {
             if !self.voices[i].active {
                 continue;
             }
-            match self.part(self.voices[i].note) {
+            let Voice { tempo, version, note, .. } = self.voices[i];
+            let now = self.sound.nearest(tempo);
+            match self.part(now, note) {
                 Some((from, width, _)) => {
+                    let scale = self.sound.0[now].data.len() as f64 / old.0[version].data.len().max(1) as f64;
                     let v = &mut self.voices[i];
+                    v.version = now;
                     v.pos *= scale;
                     v.end *= scale;
                     (v.from, v.width) = (from, width);
@@ -397,8 +461,14 @@ impl SamplerInstance {
 
     fn note_on(&mut self, note: u8, velocity: f32) {
         let (skip, length) = (std::mem::take(&mut self.next_start), self.next_len.take());
-        let Some((from, width, semitones)) = self.part(note) else { return };
-        let step = 2f64.powf(semitones / 12.0) * self.sound.data.sample_rate as f64 / self.sample_rate as f64;
+        let fade = self.next_fade.take().zip(length).map(|([fade_in, fade_out, before, after], len)| {
+            let rate = self.sample_rate as f64;
+            ClipFade { fade_in: fade_in * rate, fade_out: fade_out * rate, before: before * rate, left: (len + after) * rate }
+        });
+        let tempo = self.next_tempo.take();
+        let version = self.sound.nearest(tempo);
+        let Some((from, width, semitones)) = self.part(version, note) else { return };
+        let step = 2f64.powf(semitones / 12.0) * self.sound.0[version].data.sample_rate as f64 / self.sample_rate as f64;
         let slot = self
             .voices
             .iter()
@@ -427,6 +497,10 @@ impl SamplerInstance {
             looped: false,
             filter: [0.0; 4],
             age: self.clock,
+            fade,
+            played: 0.0,
+            tempo,
+            version,
         };
     }
 
@@ -441,9 +515,6 @@ impl SamplerInstance {
     }
 
     fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
-        if self.sound.data.len() < 2 {
-            return;
-        }
         let gain = 10f32.powf(self.value(P_GAIN) / 20.0);
         let attack_inc = 1.0 / (self.value(P_ATTACK).max(0.01) * 0.001 * self.sample_rate);
         let release_dec = 1.0 / (self.value(P_RELEASE).max(1.0) * 0.001 * self.sample_rate);
@@ -452,19 +523,23 @@ impl SamplerInstance {
         let cutoff = self.value(P_CUTOFF);
         let filter = (cutoff < CUTOFF_OPEN).then(|| LowPass::new(cutoff, self.value(P_RESONANCE), self.sample_rate));
         let (fade_in, fade_out) = (self.value(P_FADE_IN) as f64, self.value(P_FADE_OUT) as f64);
-        let max_loop_fade = self.loop_fade(f64::INFINITY);
-        let (src_l, src_r) = (&self.sound.data.left[..], &self.sound.data.right[..]);
         let sample_rate = self.sample_rate as f64;
+        let bend = self.bend;
 
         for v in self.voices.iter_mut().filter(|v| v.active) {
-            let loop_fade = max_loop_fade.min(v.width / 4.0);
+            let Version { data, slices, .. } = &self.sound.0[v.version];
+            if data.len() < 2 {
+                continue;
+            }
+            let (src_l, src_r) = (&data.left[..], &data.right[..]);
+            let loop_fade = (LOOP_FADE_SECONDS * data.sample_rate as f64).min(v.width / 4.0);
             // Too short a loop would be a buzz, and an empty one would never end.
             let looping = looping && v.width >= 64.0;
             let (from, width) = (v.from, v.width);
             let place = move |pos: f64| if reverse { from + width - pos } else { from + pos };
             let per_ms = v.step * 0.001 * sample_rate;
             // A slice ends in the middle of the sound, so it is faded like a crop.
-            let stop = if self.sound.slices.is_empty() || looping { v.end } else { v.end.min(v.width) };
+            let stop = if slices.is_empty() || looping { v.end } else { v.end.min(v.width) };
             for (out_l, out_r) in left.iter_mut().zip(right.iter_mut()) {
                 if looping {
                     v.wrap(loop_fade);
@@ -503,16 +578,26 @@ impl SamplerInstance {
                     let end = if looping { v.end } else { v.end.min(v.width) };
                     fade *= ((end - v.pos) / (fade_out * per_ms)).clamp(0.0, 1.0) as f32;
                 }
+                if let Some(f) = &v.fade {
+                    fade *= f.gain(v.played);
+                }
                 let amp = gain * v.velocity * v.env * fade;
                 *out_l += l * amp;
                 *out_r += r * amp;
-                v.pos += v.step;
+                v.pos += v.step * bend;
+                v.played += 1.0;
             }
         }
     }
 }
 
 impl PluginInstance for SamplerInstance {
+    fn midi_control(&mut self, controller: u8, value: f32) {
+        if controller == dspf_host::PITCH_BEND {
+            self.bend = 2f64.powf(dspf_host::bend_semitones(value) as f64 / 12.0);
+        }
+    }
+
     fn resume_note(&mut self, note: u8, velocity: f32, elapsed_secs: f64, region: Option<(f64, f64)>) -> bool {
         if let Some((start, len)) = region {
             self.next_start = start;
@@ -527,7 +612,8 @@ impl PluginInstance for SamplerInstance {
             return true; // no slice for this note
         }
         if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.age == self.clock) {
-            v.pos += elapsed_secs.max(0.0) * self.sample_rate as f64 * v.step;
+            v.played = elapsed_secs.max(0.0) * self.sample_rate as f64;
+            v.pos += v.played * v.step;
             // Always fade in: the middle of a recording is rarely at a zero crossing.
             v.env = 0.0;
         }
@@ -555,6 +641,14 @@ impl PluginInstance for SamplerInstance {
             }
             dspf_host::PARAM_REGION_LEN => {
                 self.next_len = Some(value as f64);
+                return;
+            }
+            dspf_host::PARAM_SOUND_TEMPO => {
+                self.next_tempo = Some(value);
+                return;
+            }
+            dspf_host::PARAM_FADE_IN..=dspf_host::PARAM_CLIP_AFTER => {
+                self.next_fade.get_or_insert_default()[(id - dspf_host::PARAM_FADE_IN) as usize] = value.max(0.0) as f64;
                 return;
             }
             _ => {}
@@ -616,6 +710,21 @@ mod tests {
             bpm: 120.0,
             is_playing: true,
         }
+    }
+
+    #[test]
+    fn the_pitch_wheel_changes_the_speed() {
+        let length = |wheel: f32| {
+            let mut s = SamplerInstance::new(ramp(300), 44_100.0);
+            s.set_param(P_ATTACK, 0.0);
+            s.midi_control(dspf_host::PITCH_BEND, wheel);
+            let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
+            s.process(&mut l, &mut r, &[DspfEvent::note_on(0, 60, 1.0)], &host());
+            l.iter().rposition(|x| *x != 0.0).unwrap()
+        };
+        // Two semitones up are 12% faster.
+        let (rest, up) = (length(0.5) as f32, length(1.0) as f32);
+        assert!((rest / up - 1.1225).abs() < 0.01, "{rest} {up}");
     }
 
     #[test]
@@ -705,6 +814,48 @@ mod tests {
             &host(),
         );
         assert!(s.voices[0].active && !s.voices[0].releasing);
+    }
+
+    #[test]
+    fn clip_fades_rise_and_fall_and_cross_at_even_power() {
+        let flat = SampleData { left: Arc::new(vec![1.0; 60_000]), right: Arc::new(vec![1.0; 60_000]), sample_rate: 44_100.0 };
+        let mut s = SamplerInstance::new(flat, 44_100.0);
+        s.set_param(P_ATTACK, 0.0);
+        // Half a second, with a tenth of a second in and two tenths out.
+        for (id, v) in [
+            (dspf_host::PARAM_REGION_START, 0.0),
+            (dspf_host::PARAM_REGION_LEN, 0.5),
+            (dspf_host::PARAM_FADE_IN, 0.1),
+            (dspf_host::PARAM_FADE_OUT, 0.2),
+            (dspf_host::PARAM_CLIP_BEFORE, 0.0),
+            (dspf_host::PARAM_CLIP_AFTER, 0.0),
+        ] {
+            s.set_param(id, v);
+        }
+        let mut play = |events: &[DspfEvent]| {
+            let (mut l, mut r) = (vec![0.0; 30_000], vec![0.0; 30_000]);
+            s.process(&mut l, &mut r, events, &host());
+            l
+        };
+        let out = play(&[DspfEvent::note_on(0, 60, 1.0)]);
+        assert!(out[0].abs() < 1e-3 && (out[2_205] - 0.7071).abs() < 1e-3 && out[8_000] == 1.0);
+        assert!((out[17_640] - 0.7071).abs() < 1e-3 && out[22_040] < 1e-2 && out[22_060] == 0.0);
+        assert!((out[2_205].powi(2) + out[17_640].powi(2) - 1.0).abs() < 1e-2);
+        // They belong to that one note.
+        assert_eq!(play(&[DspfEvent::note_on(0, 60, 1.0)])[100], 1.0);
+    }
+
+    /// Playback started in the middle of a clip's fade-out goes on from there.
+    #[test]
+    fn a_fade_goes_on_where_playback_starts() {
+        let flat = SampleData { left: Arc::new(vec![1.0; 60_000]), right: Arc::new(vec![1.0; 60_000]), sample_rate: 44_100.0 };
+        let mut s = SamplerInstance::new(flat, 44_100.0);
+        s.set_param(dspf_host::PARAM_FADE_OUT, 0.5);
+        assert!(s.resume_note(60, 1.0, 0.25, Some((0.0, 0.5))));
+        let (mut l, mut r) = (vec![0.0; 2_000], vec![0.0; 2_000]);
+        s.process(&mut l, &mut r, &[], &host());
+        let left = 1.0 - (0.25 * 44_100.0 + 1_000.0) / 22_050.0;
+        assert!((l[1_000] - (left * std::f32::consts::FRAC_PI_2).sin()).abs() < 1e-3);
     }
 
     /// The voice loop as it was before start, end, loop, filter and fades existed.
@@ -847,11 +998,11 @@ mod tests {
         s.process(&mut [0.0; 4_000], &mut [0.0; 4_000], &[DspfEvent::note_on(0, 60, 1.0)], &host());
         slot.swap(long.into());
         s.process(&mut [0.0; 1], &mut [0.0; 1], &[], &host());
-        assert!(s.voices[0].active && (s.voices[0].pos - 8_001.0).abs() < 1e-6 && s.sound.data.len() == 20_000);
+        assert!(s.voices[0].active && (s.voices[0].pos - 8_001.0).abs() < 1e-6 && s.sound.0[0].data.len() == 20_000);
         // And again, though the first replacement was never picked up by anyone but the sampler.
         slot.swap(ramp(5_000).into());
         slot.swap(ramp(10_000).into());
         s.process(&mut [0.0; 1], &mut [0.0; 1], &[], &host());
-        assert_eq!(s.sound.data.len(), 10_000);
+        assert_eq!(s.sound.0[0].data.len(), 10_000);
     }
 }

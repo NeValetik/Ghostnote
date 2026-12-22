@@ -39,7 +39,9 @@ export function patternLoopSteps(pattern: Pattern | undefined): number {
       if (end > maxEnd) maxEnd = end;
     }
   }
-  return maxEnd > base ? Math.max(base, Math.ceil(maxEnd / 16) * 16) : base;
+  // A pattern that isn't whole 4/4 bars long is repeated as it is.
+  const unit = base % 16 === 0 ? 16 : base;
+  return Math.ceil(maxEnd / unit) * unit;
 }
 
 export interface Channel {
@@ -60,6 +62,8 @@ export interface Channel {
   stretch?: SampleStretch | null;
   /** Where the sample is cut, in seconds of the file; note 60 plays the first slice. */
   slices?: number[];
+  /** The channel with the recording that plays in this one's place while it is frozen. */
+  frozen?: number | null;
 }
 
 export interface SampleStretch {
@@ -149,6 +153,43 @@ export interface Project {
   muted_tracks: number[];
   /** Automation curves on the playlist. */
   automation?: AutomationClip[];
+  /** Named parts of the song, by start. */
+  markers?: SongMarker[];
+  /** Where the tempo or the time signature changes, by start. */
+  time_changes?: TimeChange[];
+  /** What the knobs and faders of a MIDI controller move. */
+  midi_controls?: MidiControl[];
+}
+
+export interface MidiControl {
+  /** 0-119, 128 for aftertouch, 129 for the pitch wheel. */
+  controller: number;
+  /** MIDI channel, 0-15. */
+  channel: number;
+  target: AutomationTarget;
+}
+
+export interface Signature {
+  beats: number;
+  /** 2, 4, 8 or 16. */
+  unit: number;
+}
+
+/** From `bar` on the song has another tempo, another time signature, or both. */
+export interface TimeChange {
+  id: number;
+  /** Like the `bar` of a clip: in whole notes from the start, whatever the signatures. */
+  bar: number;
+  /** Not at the very start: that is the project's `bpm`. */
+  bpm?: number | null;
+  signature?: Signature | null;
+}
+
+/** Where a named part of the song starts, in bars. It lasts until the next one. */
+export interface SongMarker {
+  id: number;
+  bar: number;
+  name: string;
 }
 
 /** A pattern on the playlist. `bar` and `length_bars` are fractional when placed freely. */
@@ -161,6 +202,9 @@ export interface ArrangementClip {
   muted: boolean;
   /** How far into the sound the clip starts, in bars (cropped from the left). */
   offset_bars?: number;
+  /** Fades at the ends of a sound, in bars. */
+  fade_in_bars?: number;
+  fade_out_bars?: number;
 }
 
 /** What an automation clip moves. Inserts are 1-based; `bus` 0 is Master. Mirrors the engine's enum. */

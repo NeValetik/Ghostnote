@@ -18,12 +18,13 @@ const MINOR: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 
 fn has_pitch(ch: &Channel) -> bool {
     let id = ch.plugin_id.to_lowercase();
     let name = ch.name.to_lowercase();
-    !["kick", "snare", "hihat", "clap", "drum", "sampler", "percussion"].iter().any(|w| id.contains(w))
+    !["kick", "snare", "hihat", "clap", "drum", "sampler", "percussion", ".tom", "cymbal"].iter().any(|w| id.contains(w))
         && !["drum", "kick", "snare", "percussion"].iter().any(|w| name.contains(w))
 }
 
 /// The key the song is most likely in, or `None` if there are too few notes to tell.
 pub fn song_key(project: &Project) -> Option<Key> {
+    let project = &project.thawed();
     let song = SongSchedule::build(project);
     let mut weight = [0.0f64; 12];
     let mut add = |note: u8, steps: f64| weight[note as usize % 12] += steps.clamp(0.25, 16.0);

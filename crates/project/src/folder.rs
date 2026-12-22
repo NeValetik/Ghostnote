@@ -68,6 +68,7 @@ pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
             sample: samples.get(&ch.id).cloned(),
             stretch: ch.stretch,
             slices: ch.slices.clone(),
+            frozen: ch.frozen,
             params: params_of(&ch.param_values),
         };
         out.insert(channel_file_name(ch.id, &ch.name), to_json(&file));
@@ -90,6 +91,8 @@ pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
             length_bars: c.length_bars,
             muted: c.muted,
             offset_bars: c.offset_bars,
+            fade_in_bars: c.fade_in_bars,
+            fade_out_bars: c.fade_out_bars,
         })
         .collect();
     clips.sort_by(|a, b| a.track.cmp(&b.track).then(a.bar.total_cmp(&b.bar)).then(a.id.cmp(&b.id)));
@@ -101,7 +104,11 @@ pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
         a.points.sort_by(|p, q| p.t.total_cmp(&q.t));
     }
     automation.sort_by(|a, b| a.track.cmp(&b.track).then(a.bar.total_cmp(&b.bar)).then(a.id.cmp(&b.id)));
-    out.insert(ARRANGEMENT.into(), to_json(&ArrangementFile { clips, muted_tracks, automation }));
+    let mut markers = project.markers.clone();
+    markers.sort_by(|a, b| a.bar.total_cmp(&b.bar).then(a.id.cmp(&b.id)));
+    let mut time_changes = project.time_changes.clone();
+    engine::tempo::clean_changes(&mut time_changes);
+    out.insert(ARRANGEMENT.into(), to_json(&ArrangementFile { clips, muted_tracks, automation, markers, time_changes, midi_controls: project.midi_controls.clone() }));
 
     // Mixer.
     let mixer = MixerFile {
@@ -478,6 +485,7 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
                 sample_path,
                 stretch: f.stretch,
                 slices: f.slices,
+                frozen: f.frozen,
                 plugin_path: None, // resolved from the plugin id by the app
             }
         })
@@ -496,6 +504,9 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
     let mut arrangement: Vec<ArrangementClip> = Vec::new();
     let mut muted_tracks = Vec::new();
     let mut automation = Vec::new();
+    let mut markers = Vec::new();
+    let mut time_changes = Vec::new();
+    let mut midi_controls = Vec::new();
     if let Some(file) = read_optional_json::<ArrangementFile>(&dir.join(ARRANGEMENT))? {
         for c in file.clips {
             if c.pattern >= patterns.len() {
@@ -508,10 +519,15 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
                 pattern: c.pattern,
                 length_bars: c.length_bars,
                 muted: c.muted, offset_bars: c.offset_bars,
+                fade_in_bars: c.fade_in_bars,
+                fade_out_bars: c.fade_out_bars,
             });
         }
         muted_tracks = file.muted_tracks;
         automation = file.automation;
+        markers = file.markers;
+        time_changes = file.time_changes;
+        midi_controls = file.midi_controls;
     }
 
     let mut mixer: Vec<MixerInsert> = Vec::new();
@@ -560,6 +576,9 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
         arrangement,
         muted_tracks,
         automation,
+        markers,
+        time_changes,
+        midi_controls,
     };
     if project.mixer.len() > MIXER_INSERTS {
         project.mixer.truncate(MIXER_INSERTS);

@@ -114,6 +114,9 @@ pub struct ChannelFile {
     /// Where the sample is cut, in seconds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slices: Vec<f32>,
+    /// The channel with the recording that plays instead. Absent unless it is frozen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<u32>,
     /// Plugin parameters, sorted by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,
@@ -182,6 +185,15 @@ pub struct ArrangementFile {
     /// Automation curves, sorted by track, then start, then id. Absent when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automation: Vec<engine::AutomationClip>,
+    /// Named parts of the song, by start. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<engine::SongMarker>,
+    /// Changes of tempo and time signature, by start. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_changes: Vec<engine::TimeChange>,
+    /// What a MIDI controller moves, in the order it was learned. Absent when there is nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_controls: Vec<engine::MidiControl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -196,6 +208,10 @@ pub struct ClipFile {
     pub muted: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub offset_bars: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_in_bars: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_out_bars: f64,
 }
 
 fn is_zero(v: &f64) -> bool {

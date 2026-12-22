@@ -349,8 +349,10 @@ button {
    ========================================================================== */
 .topbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  /* The transport is centred while there is room, then the sides push it rather than overlap it. */
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
+  gap: 8px;
   height: 46px;
   padding: 0 0 0 12px;
   flex-shrink: 0;
@@ -1304,6 +1306,23 @@ button {
   opacity: 0.4;
 }
 
+/* A recording plays instead of this instrument. */
+.rack-row.frozen-row .steps-grid,
+.rack-row.frozen-row .mini-piano-strip,
+.rack-row.frozen-row .channel-pill-name {
+  opacity: 0.5;
+}
+
+.channel-frozen {
+  flex-shrink: 0;
+  margin-right: 5px;
+  opacity: 0.8;
+}
+
+.channel-frozen.busy {
+  animation: spin 2s linear infinite;
+}
+
 /* Soft LED */
 .mute-led {
   width: 7px;
@@ -1702,7 +1721,9 @@ input.rack-track-num.editing {
   flex: 1;
   min-width: 0;
   margin-left: 6px;
-  overflow: hidden;
+  /* Scrolls sideways when the window is too narrow for all of it. */
+  overflow: auto hidden;
+  scrollbar-width: none;
 }
 
 .edit-tools {
@@ -5036,14 +5057,22 @@ textarea:focus-visible {
    TOP BAR — fit narrow windows without ever overlapping the centre transport.
    Each step gives up the least useful thing first.
    ========================================================================== */
-@media (max-width: 1560px) {
+.topbar {
+  container: topbar / inline-size;
+}
+
+.tb-menus-one {
+  display: none;
+}
+
+@container topbar (max-width: 1460px) {
   .view-switch-label,
   .tr-scope {
     display: none;
   }
 }
 
-@media (max-width: 1360px) {
+@container topbar (max-width: 1260px) {
   .tb-project {
     width: 110px;
   }
@@ -5053,9 +5082,53 @@ textarea:focus-visible {
   }
 }
 
-@media (max-width: 1100px) {
+/* The menus become one button; then go the switches that are in the View menu too. The window
+   buttons of Windows and Linux need room of their own. */
+@container topbar (max-width: 1220px) {
+  .tb-menus {
+    display: none;
+  }
+
+  .tb-menus-one {
+    display: block;
+  }
+}
+
+@container topbar (max-width: 1370px) {
+  .topbar:has(.win-controls) .tb-menus {
+    display: none;
+  }
+
+  .topbar:has(.win-controls) .tb-menus-one {
+    display: block;
+  }
+}
+
+@container topbar (max-width: 965px) {
+  .tb-extra {
+    display: none !important;
+  }
+}
+
+@container topbar (max-width: 1100px) {
+  .topbar:has(.win-controls) .tb-extra {
+    display: none !important;
+  }
+}
+
+@container topbar (max-width: 720px) {
   .tb-project {
-    width: 80px;
+    width: 70px;
+  }
+
+  .tb-center .time {
+    display: none;
+  }
+}
+
+@container topbar (max-width: 930px) {
+  .topbar:has(.win-controls) .tb-center .time {
+    display: none;
   }
 }
 

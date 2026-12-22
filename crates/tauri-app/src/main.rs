@@ -15,7 +15,10 @@ use engine::{
     EngineCommand, ExportFormat, FX_SLOTS, MIXER_INSERTS, Pattern, PianoNote,
     PluginGarbage, Project, RecordPhase, RenderChannel, RenderFxSlot, SCOPE_LEN, SPECTRUM_BINS, SongSchedule,
 };
+mod agent_clients;
+mod agents;
 mod document;
+mod freeze;
 mod history;
 mod midi_in;
 mod recording;
@@ -273,6 +276,8 @@ struct DawState {
     vst_info: HashMap<String, VstInfo>,
     /// Main-thread handles of loaded VSTs, by channel id, for their editor windows.
     editors: HashMap<u32, EditorHandle>,
+    /// What VSTs were set to when their channel was frozen or undone.
+    resting: HashMap<u32, Resting>,
     /// Open plugin editor windows, by channel id.
     editor_windows: HashMap<u32, EditorWindow>,
     /// Main-thread handles of loaded VST effects, by `(bus, slot)` (`bus == 0` = Master).
@@ -290,6 +295,25 @@ struct DawState {
     document: Option<ghostnote_project::Document>,
     recording: recording::RecordState,
     recovery: recovery::Recovery,
+}
+
+/// A VST that isn't loaded at the moment.
+struct Resting {
+    plugin_id: String,
+    state: vst_host::PluginState,
+    /// The channel's parameters at the time. Ones that were changed since are newer than `state`.
+    params: Vec<(u32, f32)>,
+}
+
+impl Resting {
+    fn wake(&self, ch: &Channel, editor: &EditorHandle, plugin: &mut dyn PluginInstance) {
+        if self.plugin_id != ch.plugin_id || !editor.set_state(&self.state) {
+            return;
+        }
+        for param in ch.param_values.iter().filter(|p| !self.params.contains(p)) {
+            plugin.set_param(param.0, param.1);
+        }
+    }
 }
 
 struct AppState {
@@ -334,6 +358,7 @@ impl DawState {
             vst_files,
             vst_info: HashMap::new(),
             editors: HashMap::new(),
+            resting: HashMap::new(),
             editor_windows: HashMap::new(),
             fx_editors: HashMap::new(),
             fx_editor_windows: HashMap::new(),
@@ -467,6 +492,9 @@ impl DawState {
                 for &(pid, val) in &ch.param_values {
                     inst.set_param(pid, val);
                 }
+                if let (Some(resting), Some(editor)) = (self.resting.remove(&ch.id), self.editors.get(&ch.id)) {
+                    resting.wake(ch, editor, &mut *inst);
+                }
                 Some(AudioChannelInit {
                     channel_id: ch.id,
                     plugin: inst,
@@ -592,11 +620,12 @@ impl DawState {
         fx: FxScope,
     ) -> RenderGraph {
         let mut channels = Vec::new();
+        let tempos = project.tempo_map().tempos();
         for ch in &project.channels {
-            if only.is_some_and(|ids| !ids.contains(&ch.id)) {
+            if only.is_some_and(|ids| !ids.contains(&ch.id)) || project.is_frozen(ch) {
                 continue;
             }
-            match self.render_instance(ch, project.bpm, sample_rate) {
+            match self.render_instance(ch, &tempos, sample_rate) {
                 Ok(plugin) => channels.push(RenderChannel { channel_id: ch.id, plugin }),
                 Err(err) => log::warn!("Export: skipping {}: {err}", ch.name),
             }
@@ -643,8 +672,10 @@ impl DawState {
             }
         })));
         self.release_all_editors();
+        self.resting.clear();
         self.engine.send(EngineCommand::ClearAllFx);
-        let channels = self.project.channels.clone();
+        let mut channels = self.project.channels.clone();
+        channels.retain(|c| !self.project.is_frozen(c));
         let mut inits = Vec::with_capacity(channels.len());
         for ch in &channels {
             if let Some(init) = self.instantiate_for_channel(ch) {
@@ -708,9 +739,9 @@ impl DawState {
     /// A second instance of a channel's plugin for offline rendering, set up like the live one:
     /// for VSTs a copy of the live plugin's full state (including edits made in its window),
     /// otherwise the channel's parameter values.
-    fn render_instance(&mut self, ch: &Channel, bpm: f32, sample_rate: f32) -> Result<Box<dyn PluginInstance>, String> {
+    fn render_instance(&mut self, ch: &Channel, tempos: &[f32], sample_rate: f32) -> Result<Box<dyn PluginInstance>, String> {
         if ch.plugin_id == SAMPLER_ID {
-            let sound = self.render_sound(ch, bpm)?;
+            let sound = self.render_sound(ch, tempos)?;
             let mut inst: Box<dyn PluginInstance> = Box::new(SamplerInstance::new(sound, sample_rate));
             for &(pid, val) in &ch.param_values {
                 inst.set_param(pid, val);
@@ -724,6 +755,9 @@ impl DawState {
             if !restored {
                 for &(pid, val) in &ch.param_values {
                     inst.set_param(pid, val);
+                }
+                if let Some(resting) = self.resting.get(&ch.id) {
+                    resting.wake(ch, &copy, &mut *inst);
                 }
             }
             return Ok(inst);
@@ -1006,17 +1040,29 @@ fn stop_playback(state: State<AppState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Sets the tempo at the start of the song and the changes of tempo and time signature in it.
+/// Returns the project if more than that had to change: see `Project::set_tempo`.
 #[tauri::command]
-fn set_bpm(state: State<AppState>, bpm: f32) -> Result<f32, String> {
+fn set_tempo(state: State<AppState>, bpm: f32, changes: Vec<engine::TimeChange>) -> Result<Option<Project>, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
     if state.telemetry.record_phase() != RecordPhase::Off {
         return Err("The tempo can't change while recording".into());
     }
-    let clamped = bpm.clamp(40.0, 260.0);
-    daw.project.bpm = clamped;
-    daw.engine.send(EngineCommand::SetBpm(clamped));
+    if !bpm.is_finite() {
+        return Err("The tempo must be a number".into());
+    }
+    let mut project = daw.project.clone();
+    if project.set_tempo(bpm, changes) {
+        daw.apply_project(project);
+        update_channel_ids(&state, &daw.project);
+        return Ok(Some(daw.project.clone()));
+    }
+    daw.project = project;
+    let bpm = daw.project.bpm;
+    daw.engine.send(EngineCommand::SetBpm(bpm));
+    daw.sync_song();
     daw.refresh_samples();
-    Ok(clamped)
+    Ok(None)
 }
 
 #[tauri::command]
@@ -1068,8 +1114,8 @@ fn select_pattern(state: State<AppState>, index: usize) -> Result<Project, Strin
 #[tauri::command]
 fn clone_active_pattern(state: State<AppState>) -> Result<Project, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
-    if daw.project.patterns.len() >= 8 {
-        return Err("Maximum of 8 patterns reached".into());
+    if daw.project.patterns.len() >= engine::MAX_PATTERNS {
+        return Err(format!("A project can have {} patterns at most", engine::MAX_PATTERNS));
     }
     let mut cloned = daw.project.active_pattern().clone();
     let new_idx = daw.project.patterns.len();
@@ -1143,6 +1189,7 @@ fn add_channel(
         sample_path: None,
         stretch: None,
         slices: Vec::new(),
+        frozen: None,
         plugin_path: None,
     };
 
@@ -1181,6 +1228,7 @@ fn add_vst_channel(
         sample_path: None,
         stretch: None,
         slices: Vec::new(),
+        frozen: None,
         plugin_path: Some(file.path.to_string_lossy().into_owned()),
     };
     // Loaded here, on the main thread, before the audio thread ever sees it.
@@ -1268,6 +1316,7 @@ fn add_sample_channel(
         sample_path: Some(path),
         stretch: None,
         slices: Vec::new(),
+        frozen: None,
         plugin_path: None,
     };
     let init = daw
@@ -1338,6 +1387,7 @@ fn drop_sample_to_arrangement(
             sample_path: Some(path.clone()),
             stretch: None,
             slices: Vec::new(),
+            frozen: None,
             plugin_path: None,
         };
         let init = daw
@@ -1394,6 +1444,8 @@ fn drop_sample_to_arrangement(
         pattern: pat_idx,
         length_bars: clip_bars,
         muted: false, offset_bars: 0.0,
+        fade_in_bars: 0.0,
+        fade_out_bars: 0.0,
     });
 
     daw.sync_active_pattern();
@@ -1444,6 +1496,7 @@ fn drop_plugin_to_arrangement(
             sample_path: None,
             stretch: None,
             slices: Vec::new(),
+            frozen: None,
             plugin_path: None,
         };
         if let Some(init) = daw.instantiate_for_channel(&ch) {
@@ -1484,6 +1537,8 @@ fn drop_plugin_to_arrangement(
         pattern: pat_idx,
         length_bars: 1.0,
         muted: false, offset_bars: 0.0,
+        fade_in_bars: 0.0,
+        fade_out_bars: 0.0,
     });
 
     daw.sync_active_pattern();
@@ -1526,6 +1581,9 @@ fn replace_channel_sample(
         return Err(format!("Channel {channel_id} not found"));
     };
     daw.release_editor(channel_id);
+    if daw.project.is_frozen(&daw.project.channels[idx]) {
+        return Err(format!("Unfreeze {} first", daw.project.channels[idx].name));
+    }
     let mut updated = daw.project.channels[idx].clone();
     updated.name = clean_name;
     updated.plugin_id = SAMPLER_ID.into();
@@ -1561,6 +1619,9 @@ fn replace_channel_plugin(
         return Err(format!("Channel {channel_id} not found"));
     };
 
+    if daw.project.is_frozen(&daw.project.channels[idx]) {
+        return Err(format!("Unfreeze {} first", daw.project.channels[idx].name));
+    }
     let mut updated = daw.project.channels[idx].clone();
     updated.sample_path = None;
     updated.stretch = None;
@@ -1638,7 +1699,7 @@ fn duplicate_channels(state: State<AppState>, channel_ids: Vec<u32>) -> Result<P
         };
         let id = daw.project.alloc_channel_id();
         let name = unique_channel_name(&daw.project, &src.name);
-        let ch = Channel { id, name, ..src.clone() };
+        let ch = Channel { id, name, frozen: None, ..src.clone() };
 
         let Some(init) = daw.instantiate_for_channel(&ch) else {
             return Err(format!("Could not copy {}: its plugin failed to load", src.name));
@@ -1701,6 +1762,12 @@ fn remove_channel(state: State<AppState>, channel_id: u32) -> Result<Project, St
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
     if daw.project.channels.len() <= 1 {
         return Err("Cannot remove the last channel".into());
+    }
+    // Without its recording a frozen instrument plays itself again.
+    if daw.project.frozen_behind(channel_id).is_some() {
+        daw.unfreeze(channel_id)?;
+        update_channel_ids(&state, &daw.project);
+        return Ok(daw.project.clone());
     }
     daw.release_editor(channel_id);
     daw.project.channels.retain(|c| c.id != channel_id);
@@ -2070,6 +2137,19 @@ fn set_automation(state: State<AppState>, automation: Vec<AutomationClip>) -> Re
     Ok(())
 }
 
+#[tauri::command]
+fn set_midi_controls(state: State<AppState>, controls: Vec<engine::MidiControl>) -> Result<(), String> {
+    state.daw.lock().map_err(|e| e.to_string())?.project.midi_controls = controls;
+    Ok(())
+}
+
+/// Stores the named parts of the song. They change nothing in the sound.
+#[tauri::command]
+fn set_markers(state: State<AppState>, markers: Vec<engine::SongMarker>) -> Result<(), String> {
+    state.daw.lock().map_err(|e| e.to_string())?.project.markers = markers;
+    Ok(())
+}
+
 /// Song mode plays the arrangement; pattern mode loops the current pattern.
 #[tauri::command]
 fn set_song_mode(state: State<AppState>, song: bool) -> Result<(), String> {
@@ -2413,19 +2493,23 @@ fn import_midi(state: State<AppState>) -> Result<Option<MidiImportDto>, String> 
     }
     {
         let daw = state.daw.lock().map_err(|e| e.to_string())?;
-        if daw.project.patterns.len() >= 8 {
-            return Err("The project already has 8 patterns; delete one first".into());
+        if daw.project.patterns.len() >= engine::MAX_PATTERNS {
+            return Err(format!("The project already has {} patterns; delete one first", engine::MAX_PATTERNS));
         }
     }
     let mut ids = Vec::with_capacity(plan.channels.len());
     for planned in &plan.channels {
         let project = add_channel(state.clone(), planned.plugin_id.clone(), Some(planned.name.clone()))?;
-        ids.push(project.channels.last().map(|c| c.id).ok_or("The instrument could not be created")?);
+        let id = project.channels.last().map(|c| c.id).ok_or("The instrument could not be created")?;
+        for (param, value) in &planned.params {
+            set_channel_param(state.clone(), id, *param, *value)?;
+        }
+        ids.push(id);
     }
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
     let index = engine::midi::apply_import(&mut daw.project, &plan, &ids)?;
     daw.project.active_pattern = index;
-    if plan.bpm.is_some() {
+    if plan.bpm.is_some() || !plan.changes.is_empty() {
         let bpm = daw.project.bpm;
         daw.engine.send(EngineCommand::SetBpm(bpm));
         daw.refresh_samples();
@@ -2488,6 +2572,9 @@ fn open_plugin_editor(
         .iter()
         .find(|c| c.id == channel_id)
         .ok_or("No such channel")?;
+    if daw.project.is_frozen(ch) {
+        return Err(format!("{} is frozen: unfreeze it to change its sound", ch.name));
+    }
     let plugin_name = daw
         .vst_info
         .get(&ch.plugin_id)
@@ -2579,19 +2666,28 @@ fn update_channel_notes(
     Ok(daw.project.clone())
 }
 
+/// Plays a note, and returns the step of the pattern that was heard when it came.
 #[tauri::command]
 fn preview_note_on(
     state: State<AppState>,
     channel_id: u32,
     note: u8,
     velocity: f32,
-) -> Result<(), String> {
+) -> Result<f64, String> {
+    let step = state.telemetry.heard_step();
     let daw = state.daw.lock().map_err(|e| e.to_string())?;
     daw.engine.send(EngineCommand::PreviewNoteOn {
         channel_id,
         note,
         velocity: velocity.clamp(0.05, 1.0),
     });
+    Ok(step)
+}
+
+/// Loops the pattern over at least this many steps while notes are recorded; 0 is its own length.
+#[tauri::command]
+fn set_min_loop(state: State<AppState>, steps: usize) -> Result<(), String> {
+    state.daw.lock().map_err(|e| e.to_string())?.engine.send(EngineCommand::SetMinLoop(steps.min(16 * 64)));
     Ok(())
 }
 
@@ -2880,6 +2976,7 @@ fn fresh_project(name: &str, sample_folders: &[PathBuf]) -> Project {
                 sample_path: Some(path.to_string_lossy().into_owned()),
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
             });
         }
@@ -3027,6 +3124,9 @@ fn base64_encode(input: &[u8]) -> String {
 
 fn main() {
     env_logger::init();
+    if agents::run_if_asked() {
+        return;
+    }
 
     let daw = DawState::new();
     let telemetry = Arc::clone(&daw.engine.telemetry);
@@ -3059,9 +3159,11 @@ fn main() {
             }
         }))
         .manage(app_state)
+        .manage(agents::Agents::default())
         .setup(|app| {
             let app_handle = app.handle().clone();
             samples::start(app_handle.clone());
+            agents::start(&app_handle);
 
             if let (Some(dir), Ok(mut daw)) = (recovery::data_dir(&app_handle), app.state::<AppState>().daw.lock()) {
                 daw.recovery.open(dir);
@@ -3130,6 +3232,11 @@ fn main() {
             delete_pattern,
             open_link,
             history::history_apply,
+            agents::agents_state,
+            agents::agents_set_access,
+            agents::agents_reply,
+            agent_clients::agent_clients,
+            agent_clients::agent_connect,
             samples::sample_info,
             samples::detect_slices,
             samples::set_sample_stretch,
@@ -3178,10 +3285,11 @@ fn main() {
             list_midi_inputs,
             connect_midi_input,
             set_midi_target,
+            set_min_loop,
             reset_loudness,
             set_playing,
             stop_playback,
-            set_bpm,
+            set_tempo,
             set_project_name,
             set_swing,
             set_master_volume,
@@ -3211,6 +3319,8 @@ fn main() {
             duplicate_channels,
             list_audio_outputs,
             set_audio_output,
+            freeze::freeze_channel,
+            freeze::unfreeze_channel,
             recording::list_audio_inputs,
             recording::open_audio_input,
             recording::close_audio_input,
@@ -3224,6 +3334,8 @@ fn main() {
             recording::get_fx_meters,
             set_arrangement,
             set_automation,
+            set_markers,
+            set_midi_controls,
             set_song_mode,
             set_position,
             export_song,
@@ -3249,6 +3361,7 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = &event {
                 recovery::flush(&app.state::<AppState>());
+                agents::stop(app);
             }
             // macOS hands a double-clicked file over as an event, not as an argument.
             #[cfg(target_os = "macos")]

@@ -76,6 +76,10 @@ pub trait DspfPlugin: Send + 'static {
         0
     }
 
+    /// The pitch wheel moved: everything sounding is this many semitones off until it moves again.
+    /// Plugins without a pitch ignore it. Only plugins built into the app get this.
+    fn pitch_bend(&mut self, _semitones: f32) {}
+
     /// Up to four live values for the plugin's window: a detected pitch, a gain reduction. What
     /// they mean is up to the plugin.
     fn meters(&self) -> [f32; 4] {

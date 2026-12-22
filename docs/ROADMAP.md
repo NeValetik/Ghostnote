@@ -37,20 +37,22 @@ says what is missing), `[ ]` is not started.
 - [x] Slicing by hits into a pattern
 - [~] Time-stretch that follows the song's tempo. Renders and exports are tested; still to be judged by ear while
       playing, and timed on long files
-- [ ] Fades and crossfades on playlist clips
+- [x] Fades and crossfades on playlist clips
 - [ ] Automation of send levels
 
 ## 5. Next
 
 - [ ] VST plugin windows on macOS and Linux
 - [ ] Free plugin catalogue for macOS and Linux (Windows builds only today)
-- [ ] Toms, cymbals and percussion (dropped on MIDI import today)
-- [ ] Freeze or bounce a track
-- [ ] Chords, arpeggiator, strum and humanize in the piano roll
-- [ ] MIDI learn, sustain pedal and pitch bend
-- [ ] Recording MIDI into a pattern
-- [ ] Tempo and time-signature changes inside a song
-- [ ] Song markers
+- [x] Toms, cymbals and percussion, also on MIDI import
+- [x] Freeze or bounce a track
+- [x] Chords, arpeggiator, strum and humanize in the piano roll
+- [x] Sustain pedal
+- [x] MIDI learn and pitch bend
+- [ ] Recording the pitch wheel and other controllers as automation
+- [x] Recording MIDI into a pattern
+- [x] Tempo and time-signature changes inside a song
+- [x] Song markers
 - [ ] Comparing two versions by ear, with a list of what differs
 - [ ] Assistant in the app. `listActions` / `runAction` in `ui/src/actions/actions.ts` already give it every
       command, dialog and field as data

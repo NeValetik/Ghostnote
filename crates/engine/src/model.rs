@@ -103,7 +103,8 @@ impl Pattern {
     }
 
     /// Effective playback length in 16th-note steps: at least `num_steps`,
-    /// extended to full bars (multiples of 16) when piano-roll notes reach further.
+    /// extended to full bars (multiples of 16) when piano-roll notes reach further. A pattern of
+    /// another length, such as one in 3/4, is repeated whole instead.
     pub fn effective_len_steps(&self) -> usize {
         let base = self.num_steps.max(1);
         let mut max_end = base as f32;
@@ -116,7 +117,8 @@ impl Pattern {
             }
         }
         if max_end > base as f32 {
-            ((max_end / 16.0).ceil() as usize * 16).max(base)
+            let unit = if base % 16 == 0 { 16 } else { base };
+            (max_end / unit as f32).ceil() as usize * unit
         } else {
             base
         }
@@ -239,6 +241,9 @@ pub struct Channel {
     /// the first slice, the next key the second, and so on. Empty: the whole sample, pitched by note.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slices: Vec<f32>,
+    /// The channel with the recording that plays in this one's place while it is frozen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<u32>,
     /// File of an external VST2/VST3 plugin, so projects reopen it even if scanning changes.
     #[serde(default)]
     pub plugin_path: Option<String>,
@@ -277,6 +282,11 @@ pub struct ArrangementClip {
     /// How far into the pattern the clip starts, in bars: a sound cropped from the left.
     #[serde(default)]
     pub offset_bars: f64,
+    /// Fades at the clip's ends, in bars. Only sounds have them, patterns play as they are.
+    #[serde(default)]
+    pub fade_in_bars: f64,
+    #[serde(default)]
+    pub fade_out_bars: f64,
 }
 
 /// What an automation clip moves. Mixer inserts are 1-based like `Channel::mixer_track`;
@@ -352,6 +362,16 @@ pub struct AutomationClip {
     pub muted: bool,
 }
 
+/// A knob, fader or wheel of a MIDI controller that moves something in the project.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MidiControl {
+    /// 0-119, `dspf_host::AFTERTOUCH` or `dspf_host::PITCH_BEND`.
+    pub controller: u8,
+    /// MIDI channel, 0-15.
+    pub channel: u8,
+    pub target: AutomationTarget,
+}
+
 /// Root project document. Saved as a `.gnote` file by `ghostnote-project`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
@@ -380,6 +400,27 @@ pub struct Project {
     /// Automation curves on the playlist.
     #[serde(default)]
     pub automation: Vec<AutomationClip>,
+    /// Named parts of the song, shown above the playlist. They change nothing in the sound.
+    #[serde(default)]
+    pub markers: Vec<SongMarker>,
+    /// Where the tempo or the time signature changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_changes: Vec<crate::tempo::TimeChange>,
+    /// What the knobs and faders of a MIDI controller move.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_controls: Vec<MidiControl>,
+}
+
+/// How many patterns a project can have.
+pub const MAX_PATTERNS: usize = 128;
+
+/// Where a part of the song starts. It lasts until the next marker, or to the end.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SongMarker {
+    pub id: u32,
+    /// In bars from the song start.
+    pub bar: f64,
+    pub name: String,
 }
 
 fn default_arrangement() -> Vec<ArrangementClip> {
@@ -390,6 +431,8 @@ fn default_arrangement() -> Vec<ArrangementClip> {
         pattern,
         length_bars: 2.0,
         muted: false, offset_bars: 0.0,
+        fade_in_bars: 0.0,
+        fade_out_bars: 0.0,
     };
     vec![clip(1, 0, 0.0, 0), clip(2, 0, 2.0, 0), clip(3, 1, 4.0, 1)]
 }
@@ -414,6 +457,9 @@ impl Project {
             arrangement: Vec::new(),
             muted_tracks: Vec::new(),
             automation: Vec::new(),
+            markers: Vec::new(),
+            time_changes: Vec::new(),
+            midi_controls: Vec::new(),
         };
         project.normalize();
         project
@@ -436,6 +482,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![(0, 48.0), (1, 175.0), (2, 260.0), (3, 28.0)],
             },
@@ -452,6 +499,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![(0, 185.0), (1, 75.0), (2, 165.0), (3, 22.0)],
             },
@@ -468,6 +516,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![(0, 48.0), (1, 72.0), (2, 48.0)],
             },
@@ -484,6 +533,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![(0, 175.0), (1, 10.0), (2, 58.0)],
             },
@@ -500,6 +550,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![
                     (0, 0.0),    // Saw
@@ -525,6 +576,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![
                     (0, 1.0),    // Square
@@ -633,6 +685,9 @@ impl Project {
             arrangement: default_arrangement(),
             muted_tracks: Vec::new(),
             automation: Vec::new(),
+            markers: Vec::new(),
+            time_changes: Vec::new(),
+            midi_controls: Vec::new(),
         };
         project.normalize();
         project
@@ -653,6 +708,17 @@ impl Project {
             ins.effects.resize(FX_SLOTS, None);
         }
         self.master_effects.resize(FX_SLOTS, None);
+        let ids: Vec<u32> = self.channels.iter().map(|c| c.id).collect();
+        for ch in &mut self.channels {
+            ch.frozen = ch.frozen.filter(|by| *by != ch.id && ids.contains(by));
+        }
+        self.midi_controls.retain(|m| match m.target {
+            AutomationTarget::ChannelVolume { channel } | AutomationTarget::ChannelPan { channel } | AutomationTarget::ChannelParam { channel, .. } => ids.contains(&channel),
+            _ => true,
+        });
+        self.markers.retain(|m| m.bar.is_finite() && m.bar >= 0.0);
+        self.markers.sort_by(|a, b| a.bar.total_cmp(&b.bar));
+        crate::tempo::clean_changes(&mut self.time_changes);
         crate::routing::sanitize(&mut self.mixer, &mut self.master_effects);
         for ch in &mut self.channels {
             if let Some(t) = ch.mixer_track {
@@ -795,6 +861,8 @@ mod delete_pattern_tests {
                 length_bars: 1.0,
                 muted: false,
                 offset_bars: 0.0,
+                fade_in_bars: 0.0,
+                fade_out_bars: 0.0,
             })
             .collect();
         p

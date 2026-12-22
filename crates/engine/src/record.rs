@@ -18,6 +18,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use rtrb::{Consumer, Producer, RingBuffer};
 
+use crate::tempo::TempoMap;
+
 /// Longest take, in seconds. The sampler that plays it back holds ten minutes.
 pub const MAX_TAKE_SECONDS: u32 = 590;
 
@@ -626,30 +628,37 @@ pub struct Pass {
     /// Song position in steps.
     pub step: f64,
     pub length_steps: f64,
-    /// Where it starts in the file, in steps.
+    /// Where it starts in the file, in steps at the tempos the song has before `step`.
     pub offset_steps: f64,
 }
 
 impl Take {
     /// The clips the take is made of, in the order they were sung. The last one is the keeper: a
     /// pass that was stopped before its middle is left out, unless it is the only one.
-    pub fn passes(&self, bpm: f64) -> Vec<Pass> {
-        let per_second = bpm / 15.0;
-        let start = self.start_seconds * per_second;
-        let total = self.seconds * per_second - start;
+    pub fn passes(&self, tempo: &TempoMap) -> Vec<Pass> {
+        let origin = tempo.secs(self.start_step);
+        let total = self.seconds - self.start_seconds;
         if total <= 0.0 {
             return Vec::new();
         }
-        let len = self.loop_steps.filter(|l| *l > 0.0).unwrap_or(f64::INFINITY);
+        // In seconds, like everything here up to where the clips are made.
+        let len = self.loop_steps.filter(|l| *l > 0.0).map_or(f64::INFINITY, |l| tempo.between(self.start_step, self.start_step + l));
         let mut out = Vec::new();
         let mut done = 0.0;
         while total - done > 1.0e-6 {
             let length = (total - done).min(len);
             if out.is_empty() || length >= len * 0.5 {
                 // Before the file starts there is nothing to play.
-                let late = (-(start + done)).max(0.0);
+                let from = self.start_seconds + done;
+                let late = (-from).max(0.0);
                 if length > late {
-                    out.push(Pass { step: self.start_step + late, length_steps: length - late, offset_steps: start + done + late });
+                    let step = tempo.step(origin + late);
+                    out.push(Pass {
+                        step,
+                        length_steps: tempo.step(origin + length) - step,
+                        // Where the file would have to start to be heard like this.
+                        offset_steps: step - tempo.step(origin - from),
+                    });
                 }
             }
             done += length;
@@ -746,26 +755,44 @@ mod tests {
     #[test]
     fn the_count_in_is_kept_but_hidden() {
         // 120 BPM: 8 steps per second. Two seconds of count-in, eight seconds of singing.
-        let p = take(10.0, 2.0, None).passes(120.0);
+        let p = take(10.0, 2.0, None).passes(&TempoMap::constant(120.0));
         assert_eq!(p, vec![Pass { step: 32.0, length_steps: 64.0, offset_steps: 16.0 }]);
     }
 
     #[test]
     fn a_late_file_moves_the_clip_instead() {
-        let p = take(4.0, -0.5, None).passes(120.0);
+        let p = take(4.0, -0.5, None).passes(&TempoMap::constant(120.0));
         assert_eq!(p, vec![Pass { step: 36.0, length_steps: 32.0, offset_steps: 0.0 }]);
+    }
+
+    #[test]
+    fn a_take_through_two_tempos_ends_where_the_singer_did() {
+        // Two bars at 120 BPM (8 steps a second), then 60 (4 steps a second). It starts at step
+        // 16, so two of its ten seconds of singing are at the first tempo.
+        let mut p = crate::model::Project::blank();
+        p.bpm = 120.0;
+        p.time_changes = vec![crate::tempo::TimeChange { id: 1, bar: 2.0, bpm: Some(60.0), signature: None }];
+        let map = p.tempo_map();
+        let sung = Take { start_step: 16.0, ..take(11.0, 1.0, None) };
+        assert_eq!(sung.passes(&map), vec![Pass { step: 16.0, length_steps: 48.0, offset_steps: 8.0 }]);
+        // Rounds of two bars take 2 + 4 seconds.
+        let rounds = Take { start_step: 16.0, ..take(13.0, 1.0, Some(32.0)) }.passes(&map);
+        assert_eq!(rounds.len(), 2);
+        assert!(rounds.iter().all(|r| (r.step, r.length_steps) == (16.0, 32.0)));
+        // The second one starts seven seconds into the file.
+        assert!((map.between(16.0 - rounds[1].offset_steps, 16.0) - 7.0).abs() < 1e-9);
     }
 
     #[test]
     fn every_round_of_a_loop_is_a_pass() {
         // Rounds of 4 seconds: two whole ones and one that was stopped after a second.
-        let p = take(11.0, 2.0, Some(32.0)).passes(120.0);
+        let p = take(11.0, 2.0, Some(32.0)).passes(&TempoMap::constant(120.0));
         assert_eq!(p.len(), 2);
         assert_eq!((p[1].step, p[1].offset_steps, p[1].length_steps), (32.0, 48.0, 32.0));
         // Stopped after three of four seconds: that counts.
-        assert_eq!(take(13.0, 2.0, Some(32.0)).passes(120.0).len(), 3);
+        assert_eq!(take(13.0, 2.0, Some(32.0)).passes(&TempoMap::constant(120.0)).len(), 3);
         // The only one counts, however short.
-        assert_eq!(take(3.0, 2.0, Some(32.0)).passes(120.0).len(), 1);
+        assert_eq!(take(3.0, 2.0, Some(32.0)).passes(&TempoMap::constant(120.0)).len(), 1);
     }
 
     #[test]

@@ -200,10 +200,46 @@ export const SETTINGS = {
     step: 1,
     unit: "",
   }),
+  "notes.quantize": choice({
+    section: "Keyboard",
+    label: "Snap recorded notes",
+    description: "Moves the start of each note you record to the nearest line of the grid. Their length stays as played.",
+    keywords: "quantize record midi timing grid квантизация запись нот выровнять сетка",
+    default: "1",
+    options: [
+      { value: "0", label: "Off" },
+      { value: "0.5", label: "1/32" },
+      { value: "1", label: "1/16" },
+      { value: "2", label: "1/8" },
+      { value: "4", label: "1/4" },
+    ],
+  }),
+  "notes.recordBars": choice({
+    section: "Keyboard",
+    label: "Record notes over",
+    description: "How long the pattern loops while you record notes. A pattern that is longer keeps its own length.",
+    keywords: "length bars loop pattern record midi длина такты цикл запись нот",
+    default: "0",
+    options: [
+      { value: "0", label: "The pattern" },
+      { value: "2", label: "2 bars" },
+      { value: "4", label: "4 bars" },
+      { value: "8", label: "8 bars" },
+    ],
+  }),
 } satisfies Record<string, SettingDef>;
 
 /** Rows of the Settings window that open another window instead of holding a value. */
 export const SETTING_LINKS = [
+  {
+    id: "agents.open",
+    section: "Agents",
+    label: "Agents",
+    description: "Let Claude Code or another assistant work in the open project, and see what it did.",
+    keywords: "claude ai mcp allow assistant клод ии агент ассистент помощник доступ",
+    button: "Open agents",
+    dialog: "agents",
+  },
   {
     id: "guides.open",
     section: "Guides",

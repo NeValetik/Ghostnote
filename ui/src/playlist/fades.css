@@ -1,0 +1,59 @@
+.clip-fade {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.clip-fade.in {
+  left: 0;
+}
+
+.clip-fade.out {
+  right: 0;
+}
+
+.clip-fade polygon {
+  fill: rgba(0, 0, 0, 0.45);
+}
+
+.clip-fade polyline {
+  fill: none;
+  stroke: var(--accent-hi);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+
+.clip-fade-handle {
+  position: absolute;
+  z-index: 2;
+  top: 2px;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--accent-hi);
+  border-radius: 50%;
+  background: var(--bg-1);
+  opacity: 0;
+  cursor: ew-resize;
+}
+
+/* Easier to hit than it looks. */
+.clip-fade-handle::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+.pl-clip:hover .clip-fade-handle {
+  opacity: 1;
+}
+
+.clip-fade-handle:hover {
+  background: var(--accent-hi);
+}
+
+/* Over a neighbour it is crossfaded with, so that both of their edges can be reached. */
+.pl-clip.audio:hover {
+  z-index: 2;
+}

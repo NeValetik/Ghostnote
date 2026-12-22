@@ -56,6 +56,50 @@ fn what_was_saved_is_what_reopens() {
 }
 
 #[test]
+fn midi_controls_are_saved() {
+    let t = tempfile::tempdir().unwrap();
+    let path = t.path().join("a.gnote");
+    let mut p = Project::starter();
+    let on = |channel| engine::AutomationTarget::ChannelVolume { channel };
+    let control = |controller, target| engine::MidiControl { controller, channel: 2, target };
+    p.midi_controls = vec![control(21, on(p.channels[1].id)), control(7, engine::AutomationTarget::MasterVolume)];
+    let kept = p.midi_controls.clone();
+    p.midi_controls.push(control(8, on(999)));
+    p.normalize();
+    assert_eq!(p.midi_controls, kept, "nothing is left of a removed channel");
+    Document::create(&path, &mut p, "x").unwrap();
+    let (_doc, back, _) = Document::open(&path).unwrap();
+    assert_eq!(back.midi_controls, kept);
+}
+
+#[test]
+fn song_markers_are_saved_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.gnote");
+    let mut p = Project::starter();
+    let at = |id, bar, name: &str| engine::SongMarker { id, bar, name: name.into() };
+    p.markers = vec![at(1, 8.0, "Verse"), at(2, 0.0, "Intro")];
+    Document::create(&path, &mut p, "x").unwrap();
+    let (_doc, back, _) = Document::open(&path).unwrap();
+    assert_eq!(back.markers, vec![at(2, 0.0, "Intro"), at(1, 8.0, "Verse")]);
+}
+
+#[test]
+fn tempo_and_signature_changes_are_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.gnote");
+    let mut p = Project::starter();
+    let waltz = engine::Signature { beats: 3, unit: 4 };
+    p.time_changes = vec![
+        engine::TimeChange { id: 1, bar: 8.0, bpm: Some(90.5), signature: None },
+        engine::TimeChange { id: 2, bar: 0.0, bpm: None, signature: Some(waltz) },
+    ];
+    Document::create(&path, &mut p, "x").unwrap();
+    let (_doc, back, _) = Document::open(&path).unwrap();
+    assert_eq!(back.time_changes.iter().map(|c| (c.bar, c.bpm, c.signature)).collect::<Vec<_>>(), [(0.0, None, Some(waltz)), (8.0, Some(90.5), None)]);
+}
+
+#[test]
 fn samples_are_embedded_and_travel_with_the_file() {
     let t = tempfile::tempdir().unwrap();
     let source = t.path().join("kick.wav");

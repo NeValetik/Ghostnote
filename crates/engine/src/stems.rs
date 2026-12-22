@@ -107,9 +107,7 @@ pub fn stem_project(project: &Project, group: &StemGroup) -> Project {
 /// How many samples every stem has: the song plus a fixed tail.
 pub fn stem_length_samples(project: &Project, sample_rate: u32) -> usize {
     let steps = crate::render::song_length_steps(project);
-    let bpm = project.bpm.clamp(40.0, 260.0) as f64;
-    let steps_per_sample = (bpm / 60.0) * 4.0 / sample_rate as f64;
-    (steps / steps_per_sample).ceil() as usize + (STEM_TAIL_SECONDS * sample_rate as f32) as usize
+    (project.tempo_map().secs(steps) * sample_rate as f64 - 1e-6).ceil() as usize + (STEM_TAIL_SECONDS * sample_rate as f32) as usize
 }
 
 /// Pads with silence or trims (with a short fade) so the audio is exactly `samples` long.
@@ -146,7 +144,7 @@ mod tests {
 
     fn song() -> Project {
         let mut p = Project::starter();
-        p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false, offset_bars: 0.0 }];
+        p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false, offset_bars: 0.0, fade_in_bars: 0.0, fade_out_bars: 0.0 }];
         p
     }
 

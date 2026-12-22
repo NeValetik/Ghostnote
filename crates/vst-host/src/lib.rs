@@ -257,9 +257,12 @@ pub fn plugin_id(f: &VstFile) -> String {
 fn system_dirs() -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut vst3_dirs: Vec<PathBuf> = Vec::new();
     let mut vst2_dirs: Vec<PathBuf> = Vec::new();
+    // Installers can also put plugins in the user's own folders, which need no administrator.
+    let own = |var: &str| std::env::var_os(var).filter(|d| !d.is_empty()).map(PathBuf::from);
 
     #[cfg(target_os = "windows")]
     {
+        vst3_dirs.extend(own("LOCALAPPDATA").map(|d| d.join(r"Programs\Common\VST3")));
         vst3_dirs.push(PathBuf::from(r"C:\Program Files\Common Files\VST3"));
         vst2_dirs.push(PathBuf::from(r"C:\Program Files\VstPlugins"));
         vst2_dirs.push(PathBuf::from(r"C:\Program Files\Steinberg\VstPlugins"));
@@ -267,11 +270,20 @@ fn system_dirs() -> (Vec<PathBuf>, Vec<PathBuf>) {
     }
     #[cfg(target_os = "macos")]
     {
+        if let Some(home) = own("HOME") {
+            vst3_dirs.push(home.join("Library/Audio/Plug-Ins/VST3"));
+            vst2_dirs.push(home.join("Library/Audio/Plug-Ins/VST"));
+        }
         vst3_dirs.push(PathBuf::from("/Library/Audio/Plug-Ins/VST3"));
         vst2_dirs.push(PathBuf::from("/Library/Audio/Plug-Ins/VST"));
     }
     #[cfg(target_os = "linux")]
     {
+        if let Some(home) = own("HOME") {
+            vst3_dirs.push(home.join(".vst3"));
+            vst2_dirs.push(home.join(".vst"));
+            vst2_dirs.push(home.join(".lxvst"));
+        }
         vst3_dirs.push(PathBuf::from("/usr/lib/vst3"));
         vst3_dirs.push(PathBuf::from("/usr/local/lib/vst3"));
         vst2_dirs.push(PathBuf::from("/usr/lib/vst"));
@@ -349,6 +361,19 @@ pub(crate) fn utf16_to_string(buf: &[u16]) -> String {
 #[cfg(test)]
 mod id_tests {
     use super::*;
+
+    #[test]
+    fn the_users_own_plugin_folder_comes_before_the_shared_one() {
+        let dirs = default_dirs(Path::new("plugins"));
+        let at = |part: &str| dirs.iter().position(|d| d.ends_with(part));
+        #[cfg(target_os = "macos")]
+        {
+            let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+            let own = dirs.iter().position(|d| *d == home.join("Library/Audio/Plug-Ins/VST3")).unwrap();
+            assert!(own < dirs.iter().position(|d| d == Path::new("/Library/Audio/Plug-Ins/VST3")).unwrap());
+        }
+        assert_eq!(at("plugins/vst3"), Some(0));
+    }
 
     #[test]
     fn plugin_ids_are_lowercase_with_dashes() {

@@ -4,13 +4,26 @@
 
 ### Added
 
+- Agents: let Claude Code, or another assistant that speaks MCP, work in the open project. Each change is a named step you can undo. Off until you allow it, in Help > Agents. See `docs/AGENTS_IN_APP.md`.
+- Plugins installed for one user only are found too (`~/Library/Audio/Plug-Ins`, `%LOCALAPPDATA%\Programs\Common\VST3`, `~/.vst3`, `~/.vst`).
 - Undo and redo for the whole project (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z). The Edit history panel lists every edit by name; click one to go back to it.
 - Unsaved work is copied every few seconds, away from your project file. After a crash, or after quitting without saving, Ghostnote offers it back at the next start.
-- Search commands, windows and single settings with Ctrl/Cmd+K, and open them right at the field you need.
+- Search commands, windows and single settings with Ctrl/Cmd+K, and open them right at the field you need. In English and Russian: exports, patterns, the selected channel, audio output, MIDI input and recording settings are there too.
 - A Settings window with a search, sections, marks on what you changed, a reset for each setting, and all of it as JSON to copy to another computer. New ones: zoom, browser side, status bar, reopening the last project, following the playhead, and hearing sounds and notes as you click them.
 - Change any keyboard shortcut in Help > Keyboard shortcuts. It warns when the keys are taken.
 - Open piano rolls can be reordered by dragging their tabs. Drag the borders of the mixer's effects and the playlist's pattern list. Double-click a title bar to fill the workspace with that window.
 - A rounded look. The compact, square one is in Settings.
+- Three more drum instruments: Studio Tom, Studio Cymbal and Percussion (rimshot, cowbell, wood block, shaker, tambourine, conga, triangle). They follow the pitch of the note, so one tom plays a whole fill.
+- MIDI files keep their toms, cymbals, open hats and percussion when imported, and exported drums use the General MIDI notes, so other programs play the right ones.
+- A project can have 128 patterns instead of 8.
+- Record notes into the pattern with Shift+N, from a MIDI keyboard or the computer keyboard. Recording starts with the first note and goes round after round; notes snap to the grid you choose, and the pattern can loop over 2, 4 or 8 bars meanwhile (Settings > Keyboard). The sustain pedal works.
+- Give the knobs and faders of a MIDI controller something to move: right-click a knob or fader on screen, choose Learn MIDI control, and move the one on the controller. All of them are listed in the MIDI controls window. They are saved in the project.
+- The pitch wheel bends the built-in synths, strings and samplers by up to two semitones. VST plugins get the pitch wheel, the mod wheel, aftertouch and the other controllers, and do with them what they are made for.
+- Freeze an instrument from its right-click menu, or by searching for "freeze": a recording of it plays in the song, and the plugin is closed, so heavy projects run lighter. Fader, pan, mixer track and effects stay adjustable, and the tempo too. Unfreeze it to change its notes or sound.
+- Note tools in the piano roll: turn notes into chords (also in the chosen scale), arpeggios and strums, or humanize their timing and velocity. You see the result before you apply it.
+- Tempo and time-signature changes inside a song. Add them in a lane above the playlist or in the Tempo and time signature window, drag them to move them. Bar numbers, snapping, the metronome and the count-in follow the signature; stretched samples, recordings, exports and MIDI files follow the tempo.
+- Song markers: name the parts of a song above the playlist, click one to play from it, drag to move it. They are saved in the project, and agents can set them.
+- Fades on the sounds of the playlist: drag the dots in the corners of a clip. Pull the edge of a sound over the one next to it to crossfade them. Exports and stems have them too.
 - An accent color to choose in Settings: violet, blue, teal, green, amber or rose.
 - Guides that point at the real controls, from a first beat to automation, versions and effects. The welcome window appears once, the first time; after that, the guides are in Settings and in the Help menu.
 - Profiles on this computer. The name of the one in use is written into the versions you save.
@@ -27,6 +40,7 @@
 
 ### Fixed
 
+- The title bar no longer overlaps itself in a narrow window: labels go first, then the menus become one button.
 - Windows can be moved in the desktop app: take one by its tab or by the dots on its title bar. Arrows on the window under the pointer show the places it can go, and a label says what a drop will do. Floating windows dock the same way. The other windows keep their size, and borders are easier to grab.
 - Dock window puts the mixer back at the bottom and the browser at its side, not always on the right.
 - Folders inside a sample pack open on the first click. It took two.

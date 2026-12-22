@@ -42,7 +42,7 @@ gaps they leave:
 | A project breaks a year later: "missing plugin", a plugin update that sounds different | Plugins are requested by ID and recorded in a lock file; opening a project lists what is missing and downloads open-source plugins with a checked SHA-256 |
 | Proprietary, hard-to-read project formats | An open, documented project file (SQLite holding readable JSON), plus the open [DSPF](docs/DSPF_SPEC.md) plugin format |
 | "What if the chorus were half-time?" means copying the project | Versions of a song are branches inside the project file |
-| Limited scripting, no way for tools or agents to drive the app | A scriptable engine; an MCP server is planned |
+| Limited scripting, no way for tools or agents to drive the app | A scriptable engine; an MCP server that agents can use on the open project |
 | Rendering needs the GUI | The engine already renders offline, so a command-line render is a natural next step |
 | Locked to one OS, or paid-only | Windows, macOS and Linux, free and open source |
 
@@ -61,7 +61,8 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
   four switchable patterns, and drag-and-drop for samples and plugins.
 - **Piano Roll.** Click-to-preview keyboard, snap (`1/4`, `1/8`, `1/16`, `1/32`), draw, move and
   resize notes, a velocity lane, and live playhead. Play notes from your computer keyboard.
-- **Playlist.** Arrange patterns on tracks, loop, slice, mute and seek along a ruler.
+- **Playlist.** Arrange patterns on tracks, loop, slice, mute and seek along a ruler. Tempo and time
+  signature can change anywhere in the song.
 - **Mixer.** Master plus 14 inserts, 8 effect slots per insert with drag-and-drop ordering and
   bypass, live level meters.
 - **Recording.** One click records a microphone or an instrument onto the playlist: count-in, live
@@ -74,14 +75,24 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
   spectrum and a loudness history on the master bus.
 - **Export.** Render to WAV or MP3, or export **stems**: one WAV per mixer track, all the same
   length. Export the song or a pattern as a **MIDI** file, and import `.mid` files as new patterns.
-- **MIDI input.** Pick a hardware controller in the status bar and play the selected instrument.
+- **Freeze.** Right-click a channel and choose **Freeze**: a recording of the instrument plays in the
+  song and its plugin is closed, which saves processor time. Its fader, pan, mixer track, effects and
+  the tempo can still be changed. The recording ends where the song ends, and in pattern mode a frozen
+  instrument is silent. After changing its notes choose **Freeze again**, or **Unfreeze** to have the
+  instrument back.
+- **MIDI input.** Pick a hardware controller in the status bar and play the selected instrument, with
+  its pitch and mod wheels. Right-click any knob or fader and choose **Learn MIDI control** to move it
+  from the controller.
 - **Command line and MCP.** `ghostnote` renders, exports and checks projects without the app, and
   `ghostnote mcp` lets an AI agent do the same, including writing a whole song from a description
   and rendering it. See [`docs/CLI.md`](docs/CLI.md).
+- **Agents.** Claude Code and others can work in the project you have open, with every change in the
+  undo history. See [`docs/AGENTS_IN_APP.md`](docs/AGENTS_IN_APP.md).
 
 **Sound**
 
-- **Built-in instruments.** Analog-style Kick, Snare, Hi-Hat and Clap, an 8-voice **SubSynth**
+- **Built-in instruments.** Analog-style Kick, Snare, Hi-Hat, Clap, Tom, Cymbal and
+  Percussion (rimshot, cowbell, wood block, shaker, tambourine, conga, triangle), an 8-voice **SubSynth**
   (saw, square, triangle, sine, resonant filter, ADSR), **Ghostnote Pluck** (a plucked-string guitar
   and bass with brightness, pick position and drive) and a sampler.
 - **Built-in effects.** A 7-band parametric equalizer with a live spectrum, a limiter and a
@@ -116,7 +127,7 @@ effects and the open **DSPF** format.
   ordering and bypass.
 - **Parameters.** Up to 256 parameters per plugin are exposed for automation-style control from the UI.
 - **Discovery.** Plugins are found in `plugins/vst3`, `plugins/vst2`, the folders you add under
-  **Plugins > Plugin folders…**, and the system plugin folders.
+  **Plugins > Plugin folders…**, and the system plugin folders, both shared and your own.
   Use the rescan button in the browser panel after installing one.
 - **Ready-made plugins.** The **Get free plugins** button in the Browser (or `npm run fetch-plugins`)
   downloads open-source ones, one at a time or all at once. The full list, with licenses and links to

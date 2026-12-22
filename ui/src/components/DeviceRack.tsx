@@ -39,6 +39,7 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
     if (name === "Wave") {
       return WAVE_NAMES[Math.round(val)] ?? `${Math.round(val)}`;
     }
+    if (unit.includes("|")) return unit.split("|")[Math.round(val)] ?? "";
     if (isVst) {
       // VST parameters are normalized 0–1; show them as a percentage.
       return `${Math.round(val * 100)}%`;
@@ -102,7 +103,7 @@ export const DeviceRack: React.FC<DeviceRackProps> = ({
                   label={p.name}
                   valueText={formatParam(p.name, val, p.unit)}
                   onChange={(next) => {
-                    const snapped = p.name === "Wave" ? Math.round(next) : next;
+                    const snapped = p.name === "Wave" || p.unit.includes("|") ? Math.round(next) : next;
                     onSetParam(channel.id, p.id, snapped);
                   }}
                   onHint={onSetHint}

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use engine::{
     ArrangementClip, AudioEngine, EffectSlot, EngineCommand, FX_SLOTS, InputConfig, InputSource, MIXER_INSERTS, Monitor,
-    Pattern, PianoNote, Project, RECORDING_PREFIX, RecordRequest, Take, place_passes, recording_insert, song_key,
+    BeatGrid, Pattern, PianoNote, Project, RECORDING_PREFIX, RecordRequest, Take, place_passes, recording_insert, song_key,
 };
 use plugins_builtin::{HARMONY_ID, SAMPLER_ID, TUNE_ID, VOCAL_CHAINS};
 use serde::{Deserialize, Serialize};
@@ -158,11 +158,15 @@ pub struct StartRecordingDto {
     stamp: String,
 }
 
-/// Where recordings are kept until the project is saved, which copies them into its file.
-fn recordings_dir(app: &AppHandle) -> Result<PathBuf, String> {
+/// Where the app keeps sounds it makes until the project is saved, which copies them into its file.
+pub fn sounds_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let path = app.path();
     let music = path.audio_dir().or_else(|_| path.document_dir()).or_else(|_| path.home_dir()).map_err(err)?;
-    Ok(music.join("Ghostnote").join("Recordings"))
+    Ok(music.join("Ghostnote"))
+}
+
+fn recordings_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(sounds_dir(app)?.join("Recordings"))
 }
 
 fn new_recording_path(dir: &Path, stamp: &str) -> PathBuf {
@@ -177,21 +181,26 @@ fn new_recording_path(dir: &Path, stamp: &str) -> PathBuf {
 #[tauri::command(async)]
 pub fn start_recording(app: AppHandle, state: State<AppState>, request: StartRecordingDto) -> Result<(), String> {
     let path = new_recording_path(&recordings_dir(&app)?, &request.stamp);
-    let (engine, bpm) = {
+    let playhead = state.telemetry.playhead_step() as f64;
+    let (engine, beat_secs, signature) = {
         let mut daw = state.daw.lock().map_err(err)?;
         let DawState { recording, project, .. } = &mut *daw;
         let insert = recording.insert_for(project, request.track);
         recording.target = Some((request.track, insert));
-        (daw.engine.handle(), daw.project.bpm as f64)
+        let from = request.from.unwrap_or(playhead);
+        let signature = BeatGrid::new(&daw.project).signature_at(from);
+        let beat_secs = signature.beat_steps() * 15.0 / daw.project.tempo_map().bpm_at(from) as f64;
+        (daw.engine.handle(), beat_secs, signature)
     };
     engine.call(move |e| {
         e.start_recording(RecordRequest {
             path,
             from: request.from,
-            count_in_beats: request.count_in_bars.min(4) * 4,
+            count_in_beats: request.count_in_bars.min(4) * signature.beats as u32,
             loop_steps: request.loop_bars.filter(|b| *b > 0.0).map(|b| b * 16.0),
             offset_ms: request.offset_ms.clamp(-500.0, 500.0),
-            bpm,
+            beat_secs,
+            beats_per_bar: signature.beats as u32,
         })
     })?
 }
@@ -213,8 +222,7 @@ pub fn stop_recording(state: State<AppState>) -> Result<RecordedDto, String> {
     let sample = plugins_builtin::decode_file(&take.path);
     let mut daw = state.daw.lock().map_err(err)?;
     let (track, insert) = daw.recording.target.take().unwrap_or((0, None));
-    let bpm = daw.project.bpm as f64;
-    if take.passes(bpm).is_empty() {
+    if take.passes(&daw.project.tempo_map()).is_empty() {
         return Ok(RecordedDto { project: daw.project.clone(), clips: Vec::new(), name: String::new() });
     }
     let key = take.path.to_string_lossy().into_owned();
@@ -239,7 +247,8 @@ fn add_take(
     insert: Option<u32>,
     param_values: Vec<(u32, f32)>,
 ) -> (u32, Vec<ArrangementClip>) {
-    let bpm = project.bpm as f64;
+    let tempo = project.tempo_map();
+    let passes = take.passes(&tempo);
     let name = (1..)
         .map(|n| format!("Take {n}"))
         .find(|n| !project.channels.iter().any(|c| &c.name == n))
@@ -260,19 +269,22 @@ fn add_take(
         sample_path: Some(take.path.to_string_lossy().into_owned()),
         stretch: None,
         slices: Vec::new(),
+        frozen: None,
         plugin_path: None,
     });
     for pat in &mut project.patterns {
         pat.ensure_track(id);
     }
     let ids: Vec<u32> = project.channels.iter().map(|c| c.id).collect();
-    let steps = (take.seconds * bpm / 15.0).max(2.0);
+    // Long enough for every pass to be heard to its end, whatever tempos it went through.
+    let whole = tempo.step(take.seconds);
+    let steps = passes.iter().map(|p| p.offset_steps + p.length_steps).fold(whole, f64::max).max(2.0);
     let mut pattern = Pattern::new(name, ((steps / 16.0).ceil() as usize * 16).clamp(16, 64), &ids);
     let note = PianoNote { id: project.alloc_note_id(), pitch: 60, start_step: 0.0, duration_steps: steps as f32, velocity: 0.9 };
     pattern.ensure_track(id).notes.push(note);
     project.patterns.push(pattern);
     let index = project.patterns.len() - 1;
-    (id, place_passes(project, track, index, &take.passes(bpm)))
+    (id, place_passes(project, track, index, &passes))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -335,7 +347,7 @@ pub fn measure_record_delay(app: AppHandle, state: State<AppState>) -> Result<f6
     let file = path.clone();
     engine.call(move |e| {
         e.send(EngineCommand::SetMonitor { mode: Monitor::Off, insert: None });
-        e.start_recording(RecordRequest { path: file, from: Some(0.0), count_in_beats: COUNT_IN, loop_steps: None, offset_ms: 0.0, bpm })
+        e.start_recording(RecordRequest { path: file, from: Some(0.0), count_in_beats: COUNT_IN, loop_steps: None, offset_ms: 0.0, beat_secs: 60.0 / bpm, beats_per_bar: 4 })
     })??;
     std::thread::sleep(Duration::from_secs_f64((CLICKS as f64 + 0.7) * 60.0 / bpm));
     let take = engine.call(AudioEngine::finish_recording)?;

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Piano } from "lucide-react";
+import { usePopup } from "../actions/popups";
 import { dawBridge } from "../bridge";
 
 const STORAGE_KEY = "ghostnote.midiInput";
@@ -28,7 +29,7 @@ interface Props {
 
 /** The status bar's MIDI input: pick a keyboard or controller, and its notes play the selected channel. */
 export const MidiInputMenu: React.FC<Props> = ({ selectedChannelId, onSetHint }) => {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = usePopup("midi-input");
   const [inputs, setInputs] = useState<string[] | null>(null);
   const [connected, setConnected] = useState<string | null>(null);
   const [flash, setFlash] = useState(false);

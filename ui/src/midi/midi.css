@@ -1,0 +1,78 @@
+.midi-learn {
+  display: flex;
+  gap: 8px;
+}
+
+.midi-learn select {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line-hi);
+  border-radius: var(--radius-sm);
+  background: var(--bg-3);
+  color: var(--text-hi);
+  font-size: 12px;
+}
+
+.midi-waiting,
+.midi-empty {
+  margin: 12px 0 0;
+  color: var(--text-sub);
+  font-size: 12px;
+}
+
+.midi-waiting {
+  color: var(--accent-hi);
+}
+
+.midi-list {
+  max-height: 300px;
+  margin: 12px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.midi-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+
+.midi-list li:hover,
+.midi-list li.learning {
+  background: var(--bg-3);
+}
+
+.midi-control {
+  flex: 0 0 130px;
+  color: var(--text-hi);
+}
+
+.midi-target {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.midi-forget {
+  display: inline-flex;
+  padding: 4px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-sub);
+}
+
+.midi-forget:hover {
+  background: var(--bg-4);
+  color: var(--text-hi);
+}

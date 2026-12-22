@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Activity, ChevronRight, X } from "lucide-react";
+import type { SongGrid } from "../tempo/songTime";
 import type { AutomationClip, AutomationPoint, AutomationShape, PluginDescriptor, Project } from "../types";
 import { curvePath, listTargets, targetLabel, targetRange, type TargetGroup, type TargetParts } from "../automation";
 
-const MIN_BARS = 1;
 
 const SHAPES: [AutomationShape, string, string][] = [
   ["linear", "Linear", "A straight line to the next point"],
@@ -27,6 +27,7 @@ interface ClipProps {
   parts: TargetParts;
   barPx: number;
   totalBars: number;
+  grid: SongGrid;
   selected: boolean;
   onSelect: () => void;
   onChange: (clip: AutomationClip) => void;
@@ -34,7 +35,7 @@ interface ClipProps {
 }
 
 /** One automation clip on a playlist lane: drag to move (also between tracks), drag the right edge to resize. */
-export const AutomationClipBox: React.FC<ClipProps> = ({ clip, label, parts, barPx, totalBars, selected, onSelect, onChange, onRemove }) => {
+export const AutomationClipBox: React.FC<ClipProps> = ({ clip, label, parts, barPx, totalBars, grid, selected, onSelect, onChange, onRemove }) => {
   const begin = (e: React.PointerEvent, mode: "move" | "resize") => {
     e.stopPropagation();
     if (e.button === 2) {
@@ -47,15 +48,17 @@ export const AutomationClipBox: React.FC<ClipProps> = ({ clip, label, parts, bar
     const startX = e.clientX;
     const origin = { bar: clip.bar, len: clip.length_bars, track: clip.track };
     const move = (ev: PointerEvent) => {
-      const dBar = Math.round((ev.clientX - startX) / barPx);
+      const by = (ev.clientX - startX) / barPx;
+      // Clips keep their place in the bar while all bars are alike, and go to bar lines if not.
+      const snap = (from: number) => (grid.plain ? from + Math.round(by) : grid.round(Math.max(0, from + by)));
       if (mode === "resize") {
-        const len = Math.max(MIN_BARS, Math.min(totalBars - origin.bar, origin.len + dBar));
+        const len = Math.max(grid.part(origin.bar).len, Math.min(totalBars - origin.bar, snap(origin.bar + origin.len) - origin.bar));
         if (len !== clip.length_bars) onChange({ ...clip, length_bars: len });
         return;
       }
       const lane = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("[data-track]") as HTMLElement | null;
       const track = lane ? Number(lane.dataset.track) : origin.track;
-      const bar = Math.max(0, Math.min(totalBars - origin.len, origin.bar + dBar));
+      const bar = Math.max(0, Math.min(totalBars - origin.len, snap(origin.bar)));
       if (bar !== clip.bar || track !== clip.track) onChange({ ...clip, bar, track });
     };
     const up = () => {

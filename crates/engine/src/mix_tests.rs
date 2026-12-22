@@ -119,6 +119,8 @@ fn project(starts: &[usize]) -> Project {
         length_bars: 1.0,
         muted: false,
         offset_bars: 0.0,
+        fade_in_bars: 0.0,
+        fade_out_bars: 0.0,
     });
     p
 }

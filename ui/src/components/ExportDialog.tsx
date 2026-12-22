@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { songGrid, songTime } from "../tempo/songTime";
 import { Download, X } from "lucide-react";
 import { dawBridge } from "../bridge";
 import type { ExportDone, ExportFormat, ExportOptions, Project } from "../types";
@@ -81,7 +82,9 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
         .reduce((m, c) => Math.max(m, c.bar + c.length_bars), 0),
     [project.arrangement, project.muted_tracks]
   );
-  const songSeconds = (songBars * 4 * 60) / project.bpm;
+  const songSeconds = songTime(project).secs(songBars);
+  const barCount = Math.round(songGrid(project).count(songBars) * 100) / 100;
+  const [slowest, fastest] = songTime(project).range(songBars).map(Math.round);
 
   // Estimated file size: WAV is exact, MP3 follows the bitrate.
   const stems = useMemo(() => (format === "stems" ? stemList(project) : []), [format, project]);
@@ -149,8 +152,8 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                 <>
                   <span className="export-name">{project.name}</span>
                   <span className="item-meta">
-                    {Number.isInteger(songBars) ? songBars : songBars.toFixed(2)} bars · {fmtTime(songSeconds)} at{" "}
-                    {Math.round(project.bpm)} BPM
+                    {barCount} bars · {fmtTime(songSeconds)} at{" "}
+                    {slowest === fastest ? slowest : `${slowest} to ${fastest}`} BPM
                   </span>
                 </>
               ) : (

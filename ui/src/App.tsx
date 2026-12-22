@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { dawBridge, isTauri } from "./bridge";
+import { DEMO_SONGS, dawBridge, isTauri, type DemoSongId } from "./bridge";
 import { AutomationMenuProvider } from "./automationMenu";
 import { placeAutomationClip, targetLabel, targetParts } from "./automation";
 import { ChannelRack } from "./components/ChannelRack";
@@ -28,6 +28,7 @@ import { settingsDialogs } from "./settings/SettingsDialog";
 import { getSetting, setSetting, useSetting } from "./settings/settings";
 import { useAppearance } from "./settings/useAppearance";
 import { editHistory } from "./history";
+import { AgentsStatus, agentDialogs, connectAgents } from "./agents";
 import { EditHistoryView } from "./history/EditHistoryView";
 import { useAutosave } from "./recovery/useAutosave";
 import { recoveryDialogs } from "./recovery";
@@ -49,6 +50,8 @@ import type {
   PianoNote,
   PluginDescriptor,
   Project,
+  SongMarker,
+  TimeChange,
   Telemetry,
   VocalChain,
   WorkspaceView,
@@ -58,7 +61,12 @@ import { EditorTabStrip, useEditorTabs } from "./components/EditorTabs";
 import { AudioOutputMenu, savedAudioOutput } from "./components/AudioOutputMenu";
 import { MidiInputMenu } from "./components/MidiInputMenu";
 import { RecordControls } from "./components/RecordControls";
+import { useNoteRecorder, type NoteRecorder } from "./noteRecorder";
 import { useRecorder, type Recorder } from "./recorder";
+import { frozenBehind, isFrozen, useFreeze } from "./useFreeze";
+import { midiDialogs, useMidiControls } from "./midi";
+import { tempoDialogs } from "./tempo";
+import { clampBpm, cleanChanges, patternSignature, songGrid, songTime, tempoChangeAt } from "./tempo/songTime";
 
 const QWERTY_KEY_MAP: Record<string, number> = {
   KeyZ: 0,
@@ -180,6 +188,7 @@ export const App: React.FC = () => {
   /** The recorder, for callbacks made before it (set below on every render). */
   const recorderRef = useRef<Recorder | null>(null);
   // Held computer-keyboard notes: midi note -> the channel it started on.
+  const noteRecorderRef = useRef<NoteRecorder | null>(null);
   const heldNotesRef = useRef<Map<number, number>>(new Map());
 
   useEffect(() => {
@@ -329,7 +338,7 @@ export const App: React.FC = () => {
       if (down) {
         if (!held.has(midi)) {
           held.set(midi, channelId);
-          void dawBridge.previewNoteOn(channelId, midi, 0.88);
+          noteRecorderRef.current?.noteOn(channelId, midi, 0.88, dawBridge.previewNoteOn(channelId, midi, 0.88));
         }
       } else {
         // Release on the channel the note started on, even if focus moved since.
@@ -337,6 +346,7 @@ export const App: React.FC = () => {
         if (startedOn !== undefined) {
           held.delete(midi);
           void dawBridge.previewNoteOff(startedOn, midi);
+          noteRecorderRef.current?.noteOff(midi);
         }
       }
     };
@@ -451,6 +461,20 @@ export const App: React.FC = () => {
     }, reportError);
   };
 
+  const undoAgent = () =>
+    void editHistory.undoAgent().then((proj) => {
+      if (!proj) return;
+      showProject(proj);
+      setHintText("Undid what the agent changed");
+    }, reportError);
+  const onAgentProjectRef = useRef<(proj: Project, label: string) => void>(() => {});
+  onAgentProjectRef.current = (proj, label) => {
+    editHistory.recordAgent(proj, label);
+    showProject(proj);
+    setHintText(label);
+  };
+  useEffect(() => connectAgents((proj, label) => onAgentProjectRef.current(proj, label)), []);
+
   useEffect(() => onDialogProblem(setHintText), []);
 
   // Double-clicking a .gnote file starts Ghostnote with that project (or, if it is already running,
@@ -489,6 +513,17 @@ export const App: React.FC = () => {
     return () => vcsActions.setReloadHandler(null);
   }, []);
 
+  const moveControlsRef = useRef<(values: { target: AutomationTarget; value: number }[]) => void>(() => {});
+  const midiControls = useMidiControls({
+    project,
+    plugins,
+    setProject,
+    setHint: setHintText,
+    move: (values) => moveControlsRef.current(values),
+  });
+
+  const freezing = useFreeze({ project, setProject, setHint: setHintText, select: setSelectedChannelId });
+
   const recorder = useRecorder({
     project,
     setProject,
@@ -504,6 +539,21 @@ export const App: React.FC = () => {
     onTake: setSelectedChannelId,
     onSetHint: setHintText,
   });
+  const recordedNotesRef = useRef<(list: { channelId: number; note: PianoNote }[]) => void>(() => {});
+  const noteRecorder = useNoteRecorder({
+    project,
+    songMode,
+    isPlaying,
+    recording: recorder.busy,
+    play: () => {
+      setIsPlaying(true);
+      void dawBridge.setPlaying(true);
+    },
+    setSongMode: handleSetSongMode,
+    onNotes: (list) => recordedNotesRef.current(list),
+    onSetHint: setHintText,
+  });
+  noteRecorderRef.current = noteRecorder;
   recorderRef.current = recorder;
 
   // The project file to come back to at the next start.
@@ -559,11 +609,42 @@ export const App: React.FC = () => {
   const addablePlugins = plugins.filter((p) => p.loadable && p.category.toLowerCase() !== "effect");
   const effectPlugins = plugins.filter((p) => p.category.toLowerCase() === "effect");
 
-  const handleBpmChange = (bpm: number) => {
+  const handleTempoChange = (bpm: number, changes: TimeChange[]) => {
     if (recorder.busy) return setHintText("The tempo can't change while recording");
-    const clamped = Math.max(40, Math.min(260, bpm));
-    setProject((p) => (p ? { ...p, bpm: clamped } : p));
-    void dawBridge.setBpm(clamped);
+    const tempo = { bpm: clampBpm(bpm), time_changes: cleanChanges(changes) };
+    setProject((p) => (p ? { ...p, ...tempo } : p));
+    dawBridge
+      .setTempo(tempo.bpm, tempo.time_changes)
+      .then((changed) => {
+        if (!changed) return;
+        // The tempo may have moved on meanwhile.
+        setProject((p) => (p ? { ...changed, bpm: p.bpm, time_changes: p.time_changes } : p));
+        setHintText("Instruments frozen at the old tempos play themselves again. Freeze them once the tempo is right");
+      })
+      .catch((err) => setHintText(String(err)));
+  };
+
+  /** Sets the tempo that is heard at a place in the song. */
+  const handleBpmChange = (bpm: number, at: number) => {
+    const changes = project.time_changes ?? [];
+    const change = tempoChangeAt(project, at);
+    if (change) handleTempoChange(project.bpm, changes.map((c) => (c === change ? { ...c, bpm } : c)));
+    else handleTempoChange(bpm, changes);
+  };
+
+  /** Adds a change at `bar`, at the playhead or after the last one, and opens the window to set it. */
+  const handleAddTimeChange = (bar?: number) => {
+    const changes = project.time_changes ?? [];
+    const grid = songGrid(project);
+    const taken = (at: number) => at <= 0 || changes.some((c) => c.bar === at);
+    const playhead = songMode ? grid.floor(telemetryRef.current.playhead_step / 16) : 0;
+    let at = bar ?? playhead;
+    if (bar === undefined && taken(at)) at = grid.floor(Math.max(0, ...changes.map((c) => c.bar)) + 8);
+    if (!taken(at)) {
+      const id = Math.max(0, ...changes.map((c) => c.id)) + 1;
+      handleTempoChange(project.bpm, [...changes, { id, bar: at, bpm: songTime(project).bpmAt(at) }]);
+    }
+    void openDialog("tempo", { field: "changes" });
   };
 
   const handleRenameProject = (name: string) => {
@@ -988,6 +1069,12 @@ export const App: React.FC = () => {
     void dawBridge.setAutomation(automation).catch((err) => setHintText(String(err)));
   };
 
+  const handleMarkersChange = (list: SongMarker[]) => {
+    const markers = [...list].sort((a, b) => a.bar - b.bar);
+    setProject((p) => (p ? { ...p, markers } : p));
+    void dawBridge.setMarkers(markers).catch((err) => setHintText(String(err)));
+  };
+
   const showPlaylistWindow = () => {
     setView("studio");
     editors.showPlaylist();
@@ -1018,6 +1105,56 @@ export const App: React.FC = () => {
     if (recorder.busy) return setHintText("Stop recording to move in the song");
     if (!songMode) handleSetSongMode(true);
     void dawBridge.setPosition(step);
+  };
+
+  /** Values from a MIDI controller. Several at once may belong to one channel or mixer track. */
+  moveControlsRef.current = (values) => {
+    if (!project) return;
+    const channels = new Map(project.channels.map((c) => [c.id, c]));
+    const mixer = [...project.mixer];
+    for (const { target, value } of values) {
+      switch (target.kind) {
+        case "master_volume":
+          handleMasterVolumeChange(value);
+          break;
+        case "channel_volume":
+        case "channel_pan": {
+          const now = channels.get(target.channel);
+          if (!now) break;
+          const ch = { ...now, [target.kind === "channel_volume" ? "volume" : "pan"]: value };
+          channels.set(ch.id, ch);
+          handleSetChannelMix(ch.id, ch.volume, ch.pan, ch.muted, ch.solo);
+          break;
+        }
+        case "channel_param":
+          if (channels.has(target.channel)) handleSetChannelParam(target.channel, target.param, value);
+          break;
+        case "insert_volume":
+        case "insert_pan": {
+          const at = target.insert - 1;
+          if (!mixer[at]) break;
+          mixer[at] = { ...mixer[at], [target.kind === "insert_volume" ? "volume" : "pan"]: value };
+          handleSetInsertMix(target.insert, mixer[at]);
+          break;
+        }
+        case "fx_param": {
+          const effects = target.bus === 0 ? project.master_effects : mixer[target.bus - 1]?.effects;
+          if (effects?.[target.slot]) handleSetFxParam(target.bus, target.slot, target.param, value);
+          break;
+        }
+      }
+    }
+  };
+
+  const stepMarker = (by: 1 | -1) => {
+    const markers = project?.markers ?? [];
+    if (markers.length === 0) return setHintText("No song markers yet. Add one with the flag above the playlist");
+    const now = songMode ? telemetryRef.current.playhead_step / 16 : -1;
+    // Going back shortly after a part began means the one before it.
+    const to = by > 0 ? markers.find((m) => m.bar > now + 0.01) : markers.filter((m) => m.bar < now - 0.5).pop();
+    if (!to) return setHintText(by > 0 ? "This is the last part of the song" : "This is the first part of the song");
+    handleSeek(to.bar * 16);
+    setHintText(`Song position: ${to.name}`);
   };
 
   /** Selecting a channel; a piano-roll preview tab follows the selection. */
@@ -1056,6 +1193,11 @@ export const App: React.FC = () => {
   };
 
   const handleAuditionChannel = (channelId: number) => {
+    const ch = project?.channels.find((c) => c.id === channelId);
+    if (project && ch && isFrozen(project.channels, ch)) {
+      setHintText(`${ch.name} is frozen: unfreeze it to play it`);
+      return;
+    }
     void dawBridge.previewNoteOn(channelId, 60, 0.85);
     window.setTimeout(() => void dawBridge.previewNoteOff(channelId, 60), 220);
   };
@@ -1084,11 +1226,24 @@ export const App: React.FC = () => {
     pattern: activePattern,
     patternIndex: project.active_pattern,
     patternCount: project.patterns.length,
+    signature: patternSignature(project, project.active_pattern),
     swing: project.swing,
     onSelectPattern: handleSelectPattern,
     onClonePattern: handleClonePattern,
     onSwingChange: handleSwingChange,
   };
+
+  const handleRecordedNotes = (list: { channelId: number; note: PianoNote }[]) => {
+    const tracks = project?.patterns[project.active_pattern]?.tracks ?? [];
+    for (const id of new Set(list.map((n) => n.channelId))) {
+      if (!project?.channels.some((c) => c.id === id)) continue;
+      const fresh = list.filter((n) => n.channelId === id).map((n) => n.note);
+      const same = (a: PianoNote, b: PianoNote) => a.pitch === b.pitch && Math.abs(a.start_step - b.start_step) < 1e-3;
+      const old = tracks.find((t) => t.channel_id === id)?.notes ?? [];
+      handleUpdateNotes(id, [...old.filter((o) => !fresh.some((n) => same(n, o))), ...fresh]);
+    }
+  };
+  recordedNotesRef.current = handleRecordedNotes;
 
   const statusHint = hintText || (qwertyEnabled ? "Type Z–M / Q–I to play notes · [ ] change octave" : "");
 
@@ -1141,6 +1296,7 @@ export const App: React.FC = () => {
       onRemoveChannel={handleRemoveChannel}
       onRemoveChannels={handleRemoveChannels}
       onDuplicateChannels={handleDuplicateChannels}
+              freezing={freezing}
       onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
       onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
       onSetPatternSteps={handleSetPatternSteps}
@@ -1182,6 +1338,9 @@ export const App: React.FC = () => {
           automation={project.automation}
           plugins={plugins}
           onAutomationChange={handleAutomationChange}
+          onMarkersChange={handleMarkersChange}
+          onTimeChangesChange={(changes) => handleTempoChange(project.bpm, changes)}
+          onAddTimeChange={handleAddTimeChange}
           editingAutomationId={automationEditId}
           onEditAutomation={setAutomationEditId}
           onCreateAutomation={handleCreateAutomation}
@@ -1192,7 +1351,11 @@ export const App: React.FC = () => {
           key={editors.active}
           channel={project.channels.find((c) => c.id === editors.active)}
           pattern={activePattern}
+          signature={patternSignature(project, project.active_pattern)}
           nextNoteId={project.next_note_id}
+          recordingNotes={noteRecorder.on}
+          minLoop={noteRecorder.minLoop}
+          onToggleRecordNotes={noteRecorder.toggle}
           telemetryRef={telemetryRef}
           isPlayingPattern={isPlaying && !songMode}
           onTogglePlayPattern={handleTogglePlayPattern}
@@ -1251,6 +1414,14 @@ export const App: React.FC = () => {
     onSetHint={setHintText}
     />
   );
+
+  const loadDemo = (id: DemoSongId) =>
+    void dawBridge.loadDemoSong(id).then((proj) => {
+      editHistory.restart();
+      setProject(proj);
+      setSelectedChannelId(proj.channels[0]?.id ?? 1);
+      setHintText(`Loaded demo: ${proj.name}`);
+    });
 
   const handleNewUnsaved = () =>
     void dawBridge.newProject().then((proj) => {
@@ -1350,6 +1521,42 @@ export const App: React.FC = () => {
       clearPattern: handleClearPattern,
       addChannel: handleAddChannel,
       rescanPlugins: handleRescanPlugins,
+      stepPattern: (by) => {
+        const to = project.active_pattern + by;
+        if (project.patterns[to]) handleSelectPattern(to);
+      },
+      patternSteps: project.patterns[project.active_pattern]?.num_steps ?? 16,
+      setPatternSteps: handleSetPatternSteps,
+      deletePattern: () => handleDeletePattern(project.active_pattern),
+      channel: ((ch) =>
+        ch && {
+          muted: ch.muted,
+          solo: ch.solo,
+          toggleMute: () => handleSetChannelMix(ch.id, ch.volume, ch.pan, !ch.muted, ch.solo),
+          toggleSolo: () => handleSetChannelMix(ch.id, ch.volume, ch.pan, ch.muted, !ch.solo),
+          duplicate: () => void handleDuplicateChannels([ch.id]),
+          remove: () => handleRemoveChannel(ch.id),
+          openPlugin: () => handleOpenPluginEditor(ch.id),
+          openRoll: () => handleSetEditorMode("roll"),
+          frozen: isFrozen(project.channels, ch) || !!frozenBehind(project.channels, ch.id),
+          freeze: () => void freezing.freeze(frozenBehind(project.channels, ch.id)?.id ?? ch.id),
+          unfreeze: () => void freezing.unfreeze(ch.id),
+        })(project.channels.find((c) => c.id === selectedChannelId)),
+      cancelFreeze: freezing.busy != null ? freezing.cancel : undefined,
+      editorExpanded,
+      toggleEditorExpanded: () => setEditorExpanded((v) => !v),
+      addSampleFolder: handleAddSampleFolder,
+      recordSettings: () => recorder.setPanelOpen(true),
+      stepMarker,
+      addTimeChange: () => {
+        handleSetEditorMode("playlist");
+        handleAddTimeChange();
+      },
+      recordingNotes: noteRecorder.on,
+      recordNotes: noteRecorder.toggle,
+      resetLoudness: () => void dawBridge.resetLoudness(),
+      undoAgent,
+      demos: isTauri ? [] : DEMO_SONGS.map((s) => ({ title: s.title, load: () => loadDemo(s.id) })),
       files: isTauri
         ? {
             create: handleNewProjectFile,
@@ -1375,6 +1582,8 @@ export const App: React.FC = () => {
     ...shortcutDialogs,
     ...settingsDialogs,
     ...guideDialogs,
+    ...tempoDialogs({ project, onChange: handleTempoChange, onAdd: () => handleAddTimeChange() }),
+    ...midiDialogs({ project, plugins, controls: midiControls }),
     ...sampleDialogs({
       project,
       selectedChannelId,
@@ -1385,6 +1594,7 @@ export const App: React.FC = () => {
       setHint: setHintText,
     }),
     ...accountDialogs,
+    ...agentDialogs(undoAgent),
     ...recoveryDialogs(({ project: proj, file, warnings }) => {
       editHistory.restart("Recovered");
       showProject(proj);
@@ -1411,6 +1621,7 @@ export const App: React.FC = () => {
       parts={(t) => targetParts(t, project, plugins)}
       onCreate={handleCreateAutomation}
       onEdit={handleEditAutomation}
+      midi={midiControls}
     >
     <div className="daw-root">
       <VersionNotice />
@@ -1452,13 +1663,7 @@ export const App: React.FC = () => {
         onLoadDemo={
           isTauri
             ? undefined
-            : (id) =>
-                void dawBridge.loadDemoSong(id).then((proj) => {
-                  editHistory.restart();
-                  setProject(proj);
-                  setSelectedChannelId(proj.channels[0]?.id ?? 1);
-                  setHintText(`Loaded demo: ${proj.name}`);
-                })
+            : loadDemo
         }
         onImportMidi={handleImportMidi}
         onExportMidi={handleExportMidi}
@@ -1548,6 +1753,7 @@ export const App: React.FC = () => {
               onRemoveChannel={handleRemoveChannel}
               onRemoveChannels={handleRemoveChannels}
               onDuplicateChannels={handleDuplicateChannels}
+              freezing={freezing}
               onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
               onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
               onSetPatternSteps={handleSetPatternSteps}
@@ -1560,7 +1766,11 @@ export const App: React.FC = () => {
             <PianoRoll
               channel={selectedChannel}
               pattern={activePattern}
+              signature={patternSignature(project, project.active_pattern)}
               nextNoteId={project.next_note_id}
+              recordingNotes={noteRecorder.on}
+              minLoop={noteRecorder.minLoop}
+              onToggleRecordNotes={noteRecorder.toggle}
               telemetryRef={telemetryRef}
               isPlayingPattern={isPlaying && !songMode}
               onTogglePlayPattern={handleTogglePlayPattern}
@@ -1611,12 +1821,18 @@ export const App: React.FC = () => {
               DEMO
             </a>
           )}
+          {noteRecorder.on && (
+            <button className="status-item rec-notes-status" onClick={noteRecorder.toggle} title="Stop recording notes (Shift+N)">
+              <span aria-hidden="true">●</span> {isPlaying ? "RECORDING NOTES" : "WAITING FOR A NOTE"}
+            </button>
+          )}
           {qwertyEnabled && <span className="status-item">OCT {qwertyOctave}</span>}
           {lastCopy !== null && (
             <button className="status-item status-copy" title="Unsaved changes are copied for recovery. Click for the settings." onClick={() => void openDialog("settings", { field: "autosave.enabled" })}>
               COPY {new Date(lastCopy).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
             </button>
           )}
+          <AgentsStatus />
           <span className="status-item">{project.channels.length} CH</span>
           <MidiInputMenu selectedChannelId={selectedChannelId} onSetHint={setHintText} />
           <AudioOutputMenu

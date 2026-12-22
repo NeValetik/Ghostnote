@@ -6,6 +6,8 @@ export interface HistoryEntry {
   label: string;
   time: number;
   project: Project;
+  /** Made by an agent, not by the user. */
+  agent?: boolean;
 }
 
 export interface HistorySnapshot {
@@ -89,7 +91,18 @@ export class EditHistory {
     this.pending = null;
     const current = this.state.entries[this.state.index];
     if (!project || !current) return;
-    const label = describeChange(current.project, project);
+    this.add(project, describeChange(current.project, project));
+  }
+
+  /** A change made by an agent, which is one step and brings its own name. */
+  recordAgent(project: Project, label: string) {
+    this.flush();
+    if (this.startLabel !== null) return this.observe(project);
+    this.add(project, label, true);
+  }
+
+  private add(project: Project, label: string | null, agent = false) {
+    const current = this.state.entries[this.state.index];
     if (label === null) {
       // Not an edit (another pattern on screen, say): the step just looks like this now.
       const entries = [...this.state.entries];
@@ -97,7 +110,7 @@ export class EditHistory {
       this.set(entries, this.state.index);
       return;
     }
-    const entries = [...this.state.entries.slice(0, this.state.index + 1), { id: this.nextId++, label, time: Date.now(), project }];
+    const entries = [...this.state.entries.slice(0, this.state.index + 1), { id: this.nextId++, label, time: Date.now(), project, agent }];
     const extra = Math.max(0, entries.length - this.limit() - 1);
     this.set(entries.slice(extra), entries.length - extra - 1);
   }
@@ -134,5 +147,13 @@ export class EditHistory {
   redo() {
     this.flush();
     return this.goTo(this.state.index + 1);
+  }
+
+  /** Undoes what agents did since the user's own last edit. */
+  undoAgent() {
+    this.flush();
+    let index = this.state.index;
+    while (this.state.entries[index]?.agent) index--;
+    return this.goTo(index);
   }
 }

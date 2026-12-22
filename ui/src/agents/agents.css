@@ -1,0 +1,122 @@
+/* The Agents window. */
+.agents-lead {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.dlg-body section[data-field],
+.agents-lead ~ section {
+  margin-top: 20px;
+}
+
+.agents-lead ~ section h3 {
+  margin: 0 0 8px;
+  color: var(--text-hi);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.agents-lead ~ section p {
+  margin: 8px 0 0;
+  color: var(--text-sub);
+}
+
+.agents-lead ~ section ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agents-list li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.agents-client,
+.agents-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.agents-client strong {
+  color: var(--text-hi);
+  font-weight: 500;
+}
+
+.agents-note {
+  flex: 1;
+  color: var(--text-sub);
+}
+
+.agents-head {
+  justify-content: space-between;
+}
+
+.agents-head .gitreq-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agents-change > .gitreq-btn {
+  margin: 10px 0 4px;
+}
+
+.agents-code {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 8px 8px 12px;
+  background: var(--bg-0);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.agents-code pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.agents-examples li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text);
+}
+
+.agents-lead ~ section .agents-problem,
+.agents-calls em {
+  color: var(--rec);
+}
+
+.agents-calls {
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.agents-calls li {
+  display: flex;
+  gap: 10px;
+  padding: 3px 0;
+}
+
+.agents-calls em {
+  display: block;
+  font-style: normal;
+}
+
+.agents-time {
+  color: var(--text-sub);
+  font-family: var(--mono);
+  font-size: 11px;
+}

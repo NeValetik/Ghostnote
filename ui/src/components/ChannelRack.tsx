@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Plus, Music, ChevronLeft, ChevronRight, Copy, Download } from "lucide-react";
+import { Plus, Music, ChevronLeft, ChevronRight, Copy, Download, Snowflake } from "lucide-react";
 import { MIXER_INSERTS, patternLoopSteps, SAMPLER_ID } from "../types";
-import type { Channel, MixerInsert, Pattern, PluginDescriptor, Telemetry } from "../types";
+import type { Channel, MixerInsert, Pattern, PluginDescriptor, Signature, Telemetry } from "../types";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
 import { useDropTarget, type DragPayload } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
@@ -11,12 +11,16 @@ import { isInstrumentPlugin } from "../pluginKind";
 import { freeTrack } from "../routing";
 import { formatShortcut } from "../actions/keybindings";
 import { openDialog } from "../dialogs/dialogStore";
+import { barSteps, beatGroup } from "../tempo/songTime";
+import { frozenBehind, isFrozen, type useFreeze } from "../useFreeze";
 
 interface ChannelRackProps {
   channels: Channel[];
   pattern: Pattern;
   patternIndex: number;
   patternCount: number;
+  /** What the pattern is played in: its length is one or two bars of it. */
+  signature: Signature;
   swing: number;
   plugins: PluginDescriptor[];
   /** Installed VST plugins, for their names and icons on VST channels. */
@@ -47,6 +51,7 @@ interface ChannelRackProps {
   onReplaceChannelPlugin?: (channelId: number, pluginId: string, name?: string) => void;
   onRemoveChannel: (channelId: number) => void;
   onRemoveChannels: (channelIds: number[]) => void;
+  freezing: ReturnType<typeof useFreeze>;
   /** Duplicates channels; resolves to the new channels' ids. */
   onDuplicateChannels: (channelIds: number[]) => Promise<number[]>;
   onFillSteps: (channelId: number, everyN: number) => void;
@@ -199,6 +204,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   patternIndex,
   patternCount,
   swing,
+  signature,
   plugins,
   vstPlugins,
   selectedChannelId,
@@ -218,6 +224,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onGetPlugins,
   onRemoveChannel,
   onRemoveChannels,
+  freezing,
   onDuplicateChannels,
   onFillSteps,
   onClearChannelSteps,
@@ -229,6 +236,9 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onSetHint,
 }) => {
   const [addOpen, setAddOpen] = useState(false);
+  // One bar or two, and the length it has if that is another.
+  const bar = barSteps(signature);
+  const lengths = [...new Set([bar, bar * 2, pattern.num_steps])].filter((n) => n >= 4 && n <= 64).sort((a, b) => a - b);
   // Channels marked with Ctrl+A or Ctrl+click, for deleting several at once.
   const [marked, setMarked] = useState<Set<number>>(new Set());
   const pane = usePaneFocus("rack");
@@ -481,7 +491,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
             onHint={(h) => onSetHint(h || `Swing ${Math.round((swing / 0.45) * 100)}%`)}
           />
           <div className="seg">
-            {[16, 32].map((n) => (
+            {lengths.map((n) => (
               <button
                 key={n}
                 className={pattern.num_steps === n ? "active" : ""}
@@ -511,12 +521,13 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
             const showMiniPiano = notes.length > 0 && !hasActiveSteps;
             const isSelected = ch.id === selectedChannelId;
             const audible = anySolo ? ch.solo : !ch.muted;
+            const frozen = isFrozen(channels, ch);
 
             return (
               <div
                 key={ch.id}
                 data-channel-id={ch.id}
-                className={`rack-row ${isSelected ? "selected" : ""} ${marked.has(ch.id) ? "marked" : ""} ${!audible ? "muted-row" : ""} ${dropTargetChannelId === ch.id ? "drop-replace" : ""}`}
+                className={`rack-row ${isSelected ? "selected" : ""} ${marked.has(ch.id) ? "marked" : ""} ${!audible ? "muted-row" : ""} ${frozen ? "frozen-row" : ""} ${dropTargetChannelId === ch.id ? "drop-replace" : ""}`}
                 style={{ animationDelay: `${Math.min(idx, 12) * 25}ms` }}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -583,12 +594,13 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                     }
                   }}
                   onDoubleClick={() => onOpenPianoRoll(ch.id)}
-                  title={`${ch.name} → mixer track ${idx + 1}`}
+                  title={frozen ? `${ch.name} is frozen: its recording plays in the song. Right-click to unfreeze` : `${ch.name} → mixer track ${idx + 1}`}
                 >
                   {(() => {
                     const vst = vstPlugins.find((p) => p.id === ch.plugin_id);
                     return vst ? <PluginIcon name={vst.name} size={15} /> : null;
                   })()}
+                  {(frozen || freezing.busy === ch.id) && <Snowflake className={`channel-frozen ${freezing.busy === ch.id ? "busy" : ""}`} size={11} />}
                   <span className="channel-pill-name">{ch.name}</span>
                   <div className="channel-meter-track">
                     <div
@@ -637,7 +649,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                   <div className="steps-grid">
                     {Array.from({ length: pattern.num_steps }, (_, stepIdx) => {
                       const active = steps[stepIdx]?.active ?? false;
-                      const groupB = Math.floor(stepIdx / 4) % 2 === 1;
+                      const groupB = Math.floor(stepIdx / beatGroup(signature)) % 2 === 1;
                       return (
                         <button
                           key={stepIdx}
@@ -775,6 +787,20 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                     </div>
                   </div>
                 )}
+                {ch && (() => {
+                  const source = frozenBehind(channels, id) ?? (isFrozen(channels, ch) ? ch : null);
+                  return (
+                    <>
+                      <div className="menu-sep" />
+                      {freezing.busy != null ? (
+                        <button onClick={ctxRun(freezing.cancel)}>Cancel freezing</button>
+                      ) : (
+                        <button onClick={ctxRun(() => void freezing.freeze(source?.id ?? id))}>{source ? "Freeze again" : "Freeze"}</button>
+                      )}
+                      {source && <button onClick={ctxRun(() => void freezing.unfreeze(source.id))}>Unfreeze</button>}
+                    </>
+                  );
+                })()}
                 <div className="menu-sep" />
                 <button onClick={ctxRun(() => copyChannels(group))}>
                   <span>{many ? `Copy ${plural(group.length)}` : "Copy"}</span>

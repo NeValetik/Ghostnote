@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 /**
  * Everything the app can do, by id. Menus, shortcuts, the command search, guides and (later) an
  * assistant all run the same commands.
@@ -15,6 +17,8 @@ export interface AppCommand {
   checked?: boolean;
   /** Can be run by id but isn't listed in the search. */
   hidden?: boolean;
+  /** Agents can't run it: it uses the microphone, or drops work that undo can't bring back. */
+  userOnly?: boolean;
   /** Its keys also work while a text field has the focus. */
   whileTyping?: boolean;
   /** Holding the keys runs it again and again. */
@@ -27,6 +31,17 @@ const sources = new Map<string, AppCommand[]>();
 /** Sets the commands one part of the app offers, replacing what it offered before. */
 export function provideCommands(source: string, list: AppCommand[]) {
   sources.set(source, list);
+}
+
+/** Commands of a component that is only sometimes on screen. */
+export function useCommands(source: string, list: AppCommand[]) {
+  useEffect(() => {
+    provideCommands(source, list);
+    return () => {
+      // Another one with the same source may have taken over already.
+      if (sources.get(source) === list) sources.delete(source);
+    };
+  });
 }
 
 export const allCommands = (): AppCommand[] => [...sources.values()].flat();

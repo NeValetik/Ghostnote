@@ -56,6 +56,10 @@ struct Voice {
     follower: f32,
     age: u64,
     started: u64,
+    /// The last two samples of the string, and how far between them a bent one is.
+    last: f32,
+    before: f32,
+    between: f32,
 }
 
 impl Voice {
@@ -80,7 +84,28 @@ impl Voice {
             follower: 0.0,
             age: 0,
             started: 0,
+            last: 0.0,
+            before: 0.0,
+            between: 0.0,
         }
+    }
+
+    /// The string's next sample.
+    #[inline]
+    fn turn(&mut self) -> f32 {
+        let next = if self.idx + 1 >= self.len { 0 } else { self.idx + 1 };
+        // Output tap is the string itself.
+        let cur = self.buf[self.idx];
+        // Loop: two-tap lowpass, loss, then the tuning allpass.
+        let lp = (1.0 - 2.0 * self.damp) * cur + self.damp * (self.prev_out + self.buf[next]);
+        self.prev_out = cur;
+        let damped = lp * self.loop_gain;
+        let ap = self.ap_c * damped + self.ap_x1 - self.ap_c * self.ap_y1;
+        self.ap_x1 = damped;
+        self.ap_y1 = ap;
+        self.buf[self.idx] = ap;
+        self.idx = next;
+        cur
     }
 }
 
@@ -95,6 +120,8 @@ pub struct PluckSynth {
     voices: Vec<Voice>,
     counter: u64,
     rng: u32,
+    /// What the pitch wheel multiplies frequencies by.
+    bend: f32,
 }
 
 impl PluckSynth {
@@ -193,6 +220,7 @@ impl PluckSynth {
         v.release_env = 1.0;
         v.follower = 1.0;
         v.age = 0;
+        (v.last, v.before, v.between) = (0.0, 0.0, 0.0);
         v.started = self.counter;
     }
 
@@ -237,6 +265,7 @@ impl DspfPlugin for PluckSynth {
             voices: (0..MAX_VOICES).map(|_| Voice::new(Self::capacity(sr))).collect(),
             counter: 0,
             rng: 0x9E37_79B9,
+            bend: 1.0,
         }
     }
 
@@ -274,6 +303,10 @@ impl DspfPlugin for PluckSynth {
         }
     }
 
+    fn pitch_bend(&mut self, semitones: f32) {
+        self.bend = 2f32.powf(semitones / 12.0);
+    }
+
     fn process(&mut self, left: &mut [f32], right: &mut [f32], events: &[DspfEvent], _host: &DspfHostInfo) {
         let frames = left.len().min(right.len());
         let sr = self.sample_rate;
@@ -301,19 +334,19 @@ impl DspfPlugin for PluckSynth {
                 if !v.active {
                     continue;
                 }
-                let next = if v.idx + 1 >= v.len { 0 } else { v.idx + 1 };
-                let cur = v.buf[v.idx];
-                // Output tap is the string itself.
-                let out = cur;
-                // Loop: two-tap lowpass, loss, then the tuning allpass.
-                let lp = (1.0 - 2.0 * v.damp) * cur + v.damp * (v.prev_out + v.buf[next]);
-                v.prev_out = cur;
-                let damped = lp * v.loop_gain;
-                let ap = v.ap_c * damped + v.ap_x1 - v.ap_c * v.ap_y1;
-                v.ap_x1 = damped;
-                v.ap_y1 = ap;
-                v.buf[v.idx] = ap;
-                v.idx = next;
+                // A bent string is the same one, run faster or slower.
+                let out = if self.bend == 1.0 && v.between == 0.0 {
+                    v.last = v.turn();
+                    v.last
+                } else {
+                    v.between += self.bend;
+                    while v.between >= 1.0 {
+                        v.between -= 1.0;
+                        v.before = v.last;
+                        v.last = v.turn();
+                    }
+                    v.before + (v.last - v.before) * v.between
+                };
 
                 if v.releasing {
                     v.release_env -= release_step;
@@ -354,6 +387,19 @@ mod tests {
         let mut r = vec![0.0; frames];
         synth.process(&mut l, &mut r, &[DspfEvent::note_on(0, note, 0.9)], &host);
         l
+    }
+
+    #[test]
+    fn the_pitch_wheel_bends_the_string() {
+        let pitch = |bend: f32| {
+            let mut s = PluckSynth::create(44100.0);
+            s.pitch_bend(bend);
+            period_near(&render(&mut s, 57, 22050)[4410..], 44100.0 / 220.0 / 2f32.powf(bend / 12.0))
+        };
+        for bend in [-2.0, 0.0, 1.0, 2.0] {
+            let cents = 1200.0 * (44100.0f32 / pitch(bend) / 220.0).log2() - bend * 100.0;
+            assert!(cents.abs() < 6.0, "bent by {bend}: off by {cents} cents");
+        }
     }
 
     /// Period of the strongest repeat in `x`, in samples. The lag is searched around eight

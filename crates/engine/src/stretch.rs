@@ -160,6 +160,7 @@ impl Project {
         let bpm = self.bpm;
         let ch = self.channels.iter_mut().find(|c| c.id == id)?;
         ch.slices = slices;
+        ch.frozen = None;
         let notes = slice_notes(&ch.slices, ch.stretch_ratio(bpm), seconds, bpm);
         let notes = notes
             .into_iter()
@@ -184,7 +185,7 @@ mod tests {
         let mut pat = Pattern::new("Loop", 32, &[1]);
         pat.ensure_track(1).notes.push(PianoNote { id: 900, pitch: 60, start_step: 0.0, duration_steps: 32.0, velocity: 1.0 });
         p.patterns.push(pat);
-        let clip = |id, offset_bars, length_bars| ArrangementClip { id, track: 0, bar: 0.0, pattern: p.patterns.len() - 1, length_bars, muted: false, offset_bars };
+        let clip = |id, offset_bars, length_bars| ArrangementClip { id, track: 0, bar: 0.0, pattern: p.patterns.len() - 1, length_bars, muted: false, offset_bars, fade_in_bars: 0.0, fade_out_bars: 0.0 };
         p.arrangement = vec![clip(1, 0.0, 2.0), clip(2, 0.0, 0.5), clip(3, 1.0, 1.0)];
         p
     }

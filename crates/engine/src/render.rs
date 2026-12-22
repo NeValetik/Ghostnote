@@ -15,6 +15,8 @@ use crate::bus::{Block, Buses, Effect, Strip, chain_latency, inserts_latency};
 use crate::delay::DelayLine;
 use crate::model::{AutomationClip, AutomationShape, AutomationTarget, MIXER_INSERTS, Project};
 use crate::routing::Routing;
+use crate::stretch::StretchMode;
+use crate::tempo::{BeatGrid, TempoMap, nearest};
 
 /// Steps (16th notes) per bar on the playlist.
 pub const STEPS_PER_BAR: u32 = 16;
@@ -105,10 +107,13 @@ pub struct RenderedAudio {
     pub sample_rate: u32,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NoteEvent {
     /// For a sound on the playlist: the part of the file this note plays.
     pub region: Option<Region>,
+    /// For a sample that follows the tempo in a song where it changes: the tempo it is stretched
+    /// to here.
+    pub tempo: Option<f32>,
     /// Song position in steps.
     pub step: f64,
     pub on: bool,
@@ -121,19 +126,58 @@ pub struct NoteEvent {
 pub struct Region {
     pub from: f64,
     pub len: f64,
+    pub fade: Option<ClipFade>,
 }
 
+/// The fades of the clip a region belongs to, in steps, and where in the clip the region is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClipFade {
+    pub fade_in: f64,
+    pub fade_out: f64,
+    pub before: f64,
+    pub after: f64,
+}
+
+
 impl NoteEvent {
+    /// The part of the file this note plays: where it starts and how long it is, in seconds.
+    pub(crate) fn region_secs(&self, map: &TempoMap) -> Option<(f64, f64)> {
+        let r = self.region?;
+        let from = match self.tempo {
+            Some(bpm) => r.from * 15.0 / bpm as f64,
+            // It sounds as it was recorded: at whatever tempos the song had since its start.
+            None => map.between(self.step - r.from, self.step),
+        };
+        Some((from, map.between(self.step, self.step + r.len)))
+    }
+
+    /// What a sampler is told just before the note, besides its region.
+    pub(crate) fn note_params(&self, map: &TempoMap) -> impl Iterator<Item = (u32, f32)> + use<> {
+        let fades = self.region.and_then(|r| r.fade.map(|f| (f, r.len))).map(|(f, len)| {
+            let (start, stop) = (self.step - f.before, self.step + len + f.after);
+            [
+                (dspf_host::PARAM_FADE_IN, map.between(start, start + f.fade_in)),
+                (dspf_host::PARAM_FADE_OUT, map.between(stop - f.fade_out, stop)),
+                (dspf_host::PARAM_CLIP_BEFORE, map.between(start, self.step)),
+                (dspf_host::PARAM_CLIP_AFTER, map.between(self.step + len, stop)),
+            ]
+            .map(|(id, secs)| (id, secs as f32))
+        });
+        fades.into_iter().flatten().chain(self.tempo.map(|bpm| (dspf_host::PARAM_SOUND_TEMPO, bpm)))
+    }
+
     /// Queues this event for a plugin. A cropped note-on is preceded by its region.
-    pub(crate) fn push_to(&self, out: &mut Vec<DspfEvent>, offset: u32, bpm: f64) {
+    pub(crate) fn push_to(&self, out: &mut Vec<DspfEvent>, offset: u32, map: &TempoMap) {
         if !self.on {
             out.push(DspfEvent::note_off(offset, self.note));
             return;
         }
-        if let Some(r) = self.region {
-            let secs_per_step = 15.0 / bpm;
-            out.push(DspfEvent::param_change(offset, dspf_host::PARAM_REGION_START, (r.from * secs_per_step) as f32));
-            out.push(DspfEvent::param_change(offset, dspf_host::PARAM_REGION_LEN, (r.len * secs_per_step) as f32));
+        if let Some((from, len)) = self.region_secs(map) {
+            out.push(DspfEvent::param_change(offset, dspf_host::PARAM_REGION_START, from as f32));
+            out.push(DspfEvent::param_change(offset, dspf_host::PARAM_REGION_LEN, len as f32));
+        }
+        for (id, value) in self.note_params(map) {
+            out.push(DspfEvent::param_change(offset, id, value));
         }
         out.push(DspfEvent::note_on(offset, self.note, self.velocity));
     }
@@ -163,6 +207,8 @@ pub struct SongSchedule {
     pub length_steps: f64,
     /// Automation curves, one lane per target.
     pub lanes: Vec<AutoLane>,
+    pub tempo: TempoMap,
+    pub beats: BeatGrid,
 }
 
 /// All automation clips that drive one target, in song order.
@@ -249,6 +295,8 @@ impl SongSchedule {
             events: schedule(project),
             length_steps: song_length_steps(project),
             lanes: build_lanes(&project.automation),
+            tempo: project.tempo_map(),
+            beats: BeatGrid::new(project),
         }
     }
 
@@ -279,6 +327,19 @@ fn audible_clips(project: &Project) -> impl Iterator<Item = &crate::model::Arran
 fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
     let mut out: HashMap<u32, Vec<NoteEvent>> = HashMap::new();
     let swing = project.swing.clamp(0.0, 0.45) as f64;
+    // When each channel's sounds play, to tell where two of them overlap.
+    let mut sounding: HashMap<u32, Vec<(f64, f64)>> = HashMap::new();
+
+    // Their recordings play instead.
+    let map = project.tempo_map();
+    let tempos = map.tempos();
+    // The tempo a sample that follows the song is stretched to at a step.
+    let follow = |channel: u32, step: f64| -> Option<f32> {
+        let ch = project.channels.iter().find(|c| c.id == channel).filter(|_| !map.is_constant())?;
+        ch.stretch.filter(|s| s.mode == StretchMode::FollowTempo)?;
+        nearest(&tempos, map.bpm_at(step))
+    };
+    let frozen: Vec<u32> = project.channels.iter().filter(|c| project.is_frozen(c)).map(|c| c.id).collect();
 
     for clip in audible_clips(project) {
         let pattern = &project.patterns[clip.pattern];
@@ -287,16 +348,29 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
         let end = start + clip.length_bars * STEPS_PER_BAR as f64;
 
         if let Some(track) = audio_track(project, pattern) {
+            if frozen.contains(&track.channel_id) {
+                continue;
+            }
             let events = out.entry(track.channel_id).or_default();
             let (note, velocity) = (track.notes[0].pitch, track.notes[0].velocity);
+            let spans = sounding.entry(track.channel_id).or_default();
+            let steps = |bars: f64| bars.clamp(0.0, clip.length_bars) * STEPS_PER_BAR as f64;
+            let (fade_in, fade_out) = (steps(clip.fade_in_bars), steps(clip.fade_out_bars));
             let mut base = start - clip.offset_bars.max(0.0) * STEPS_PER_BAR as f64;
             while base < end {
                 let on = base.max(start);
                 let off = (base + len).min(end);
                 if off - on > 1e-6 {
-                    let region = Some(Region { from: on - base, len: off - on });
-                    events.push(NoteEvent { step: on, on: true, note, velocity, region });
-                    events.push(NoteEvent { step: off, on: false, note, velocity: 0.0, region: None });
+                    let fade = (fade_in > 0.0 || fade_out > 0.0).then(|| ClipFade { fade_in, fade_out, before: on - start, after: end - off });
+                    spans.push((on, off));
+                    // What is stretched to the song has another length at every tempo.
+                    let parts = if follow(track.channel_id, on).is_some() { map.split(on, off) } else { vec![(on, off)] };
+                    for (from, to) in parts {
+                        let fade = fade.map(|f| ClipFade { before: from - start, after: end - to, ..f });
+                        let region = Some(Region { from: from - base, len: to - from, fade });
+                        events.push(NoteEvent { step: from, on: true, note, velocity, region, tempo: follow(track.channel_id, from) });
+                    }
+                    events.push(NoteEvent { step: off, on: false, note, velocity: 0.0, region: None, tempo: None });
                 }
                 base += len;
             }
@@ -305,14 +379,14 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
 
         let mut base = start;
         while base < end {
-            for track in &pattern.tracks {
+            for track in pattern.tracks.iter().filter(|t| !frozen.contains(&t.channel_id)) {
                 let events = out.entry(track.channel_id).or_default();
                 let mut add = |on: f64, off: f64, note: u8, velocity: f32| {
                     if on >= end {
                         return;
                     }
-                    events.push(NoteEvent { step: on, on: true, note, velocity, region: None });
-                    events.push(NoteEvent { step: off.min(end), on: false, note, velocity: 0.0, region: None });
+                    events.push(NoteEvent { step: on, on: true, note, velocity, region: None, tempo: follow(track.channel_id, on) });
+                    events.push(NoteEvent { step: off.min(end), on: false, note, velocity: 0.0, region: None, tempo: None });
                 };
 
                 for (idx, cell) in track.steps.iter().enumerate() {
@@ -329,6 +403,14 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
                 }
             }
             base += len;
+        }
+    }
+
+    // A note-off stops every note of its pitch, so it would cut the other half of a crossfade
+    // between two parts of one recording. Sounds end by themselves, at the end of their region.
+    for (channel, spans) in &sounding {
+        if let Some(events) = out.get_mut(channel) {
+            events.retain(|e| e.on || !spans.iter().any(|&(on, off)| on + 1e-6 < e.step && e.step < off - 1e-6));
         }
     }
 
@@ -365,9 +447,9 @@ pub fn render_song_with_fx(
         return Err("The arrangement is empty: place some patterns on the playlist first".into());
     }
 
-    let bpm = project.bpm.clamp(40.0, 260.0) as f64;
-    let steps_per_sample = (bpm / 60.0) * 4.0 / sample_rate as f64;
-    let song_samples = (song_steps / steps_per_sample).ceil() as usize;
+    let map = song.tempo;
+    let rate = sample_rate as f64;
+    let song_samples = (map.secs(song_steps) * rate - 1e-6).ceil() as usize;
     let max_samples = song_samples + (MAX_TAIL_SECONDS * sample_rate) as usize;
     let routing = Routing::new(project);
     let mut buses = Buses::new(BLOCK, false);
@@ -391,11 +473,6 @@ pub fn render_song_with_fx(
         fx.plugin.reset(sample_rate);
     }
 
-    let host = DspfHostInfo {
-        sample_rate,
-        bpm: bpm as f32,
-        is_playing: true,
-    };
 
     // Effects that look ahead make everything come out late. The file starts when the song does.
     let skip = inserts_latency(&routing, insert_fx) + chain_latency(master_fx);
@@ -420,8 +497,9 @@ pub fn render_song_with_fx(
 
     while pos < max_samples + skip {
         let frames = BLOCK.min(max_samples + skip - pos);
-        let block_start = pos as f64 * steps_per_sample;
-        let block_end = (pos + frames) as f64 * steps_per_sample;
+        let block_start = map.step(pos as f64 / rate);
+        let block_end = map.step((pos + frames) as f64 / rate);
+        let host = DspfHostInfo { sample_rate, bpm: map.bpm_at(block_start), is_playing: true };
 
         for lane in &lanes {
             let Some(v) = lane.value_at(block_start) else { continue };
@@ -471,9 +549,10 @@ pub fn render_song_with_fx(
                 let cursor = cursors.entry(ch.channel_id).or_insert(0);
                 while *cursor < list.len() && list[*cursor].step < block_end {
                     let ev = list[*cursor];
-                    let offset = ((ev.step - block_start).max(0.0) / steps_per_sample).floor() as usize;
+                    // A hair more, so that rounding doesn't put it a sample early.
+                    let offset = (map.secs(ev.step) * rate + 1e-6 - pos as f64).max(0.0) as usize;
                     let offset = offset.min(frames - 1) as u32;
-                    ev.push_to(&mut events, offset, bpm);
+                    ev.push_to(&mut events, offset, &map);
                     *cursor += 1;
                 }
             }
@@ -697,6 +776,8 @@ mod tests {
             pattern: 0,
             length_bars: 1.0,
             muted: false, offset_bars: 0.0,
+            fade_in_bars: 0.0,
+            fade_out_bars: 0.0,
         }];
         assert_eq!(song_length_steps(&project), 32.0);
 
@@ -767,7 +848,7 @@ mod tests {
     fn stems_render_one_track_each_and_line_up() {
         use crate::stems::{conform_length, stem_groups, stem_length_samples, stem_project};
         let mut project = Project::starter();
-        project.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false, offset_bars: 0.0 }];
+        project.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 2.0, muted: false, offset_bars: 0.0, fade_in_bars: 0.0, fade_out_bars: 0.0 }];
         project.master_volume = 0.5;
         project.channels[0].mixer_track = Some(1);
         project.channels[1].mixer_track = Some(2);
@@ -816,7 +897,7 @@ mod tests {
     #[test]
     fn export_follows_volume_automation() {
         let mut project = Project::starter();
-        project.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 4.0, muted: false, offset_bars: 0.0 }];
+        project.arrangement = vec![ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 4.0, muted: false, offset_bars: 0.0, fade_in_bars: 0.0, fade_out_bars: 0.0 }];
         let kick = project.channels[0].id;
         project.channels[0].volume = 1.0;
         project.master_volume = 1.0;
@@ -890,8 +971,8 @@ mod crop_tests {
     use super::*;
     use crate::model::{ArrangementClip, PianoNote, Project};
 
-    /// One four-bar sound, placed at bar `bar` with the given crop.
-    fn notes(bar: f64, offset_bars: f64, length_bars: f64) -> Vec<(f64, bool, Option<Region>)> {
+    /// One four-bar sound, not placed yet, and its channel.
+    fn sound_project() -> (Project, u32) {
         let mut p = Project::starter();
         let id = p.channels[0].id;
         p.channels[0].plugin_id = "org.depeche.sampler".into();
@@ -903,12 +984,18 @@ mod crop_tests {
         }
         pat.ensure_track(id).notes.push(PianoNote { id: 1, pitch: 60, start_step: 0.0, duration_steps: 64.0, velocity: 0.9 });
         p.patterns = vec![pat];
-        p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar, pattern: 0, length_bars, muted: false, offset_bars }];
+        (p, id)
+    }
+
+    /// The sound placed at bar `bar` with the given crop.
+    fn notes(bar: f64, offset_bars: f64, length_bars: f64) -> Vec<(f64, bool, Option<Region>)> {
+        let (mut p, id) = sound_project();
+        p.arrangement = vec![ArrangementClip { id: 1, track: 0, bar, pattern: 0, length_bars, muted: false, offset_bars, fade_in_bars: 0.0, fade_out_bars: 0.0 }];
         schedule(&p).remove(&id).unwrap().iter().map(|e| (e.step, e.on, e.region)).collect()
     }
 
     fn region(from: f64, len: f64) -> Option<Region> {
-        Some(Region { from, len })
+        Some(Region { from, len, fade: None })
     }
 
     #[test]
@@ -929,6 +1016,66 @@ mod crop_tests {
     #[test]
     fn cropped_from_both_ends() {
         assert_eq!(notes(0.5, 0.5, 2.0), vec![(8.0, true, region(8.0, 32.0)), (40.0, false, None)]);
+    }
+
+    /// Two parts of one recording, the second starting a bar before the first ends.
+    #[test]
+    fn a_crossfade_keeps_both_parts_sounding() {
+        let (mut p, id) = sound_project();
+        let clip = |id, bar, offset_bars, fade_in_bars, fade_out_bars| ArrangementClip {
+            id, track: 0, bar, pattern: 0, length_bars: 2.0, muted: false, offset_bars, fade_in_bars, fade_out_bars,
+        };
+        p.arrangement = vec![clip(1, 0.0, 0.0, 0.0, 1.0), clip(2, 1.0, 2.0, 1.0, 0.0)];
+        let events: Vec<_> = schedule(&p).remove(&id).unwrap().iter().map(|e| (e.step, e.on)).collect();
+        assert_eq!(events, vec![(0.0, true), (16.0, true), (48.0, false)]);
+    }
+
+    /// Exported with the real sampler: noise crossfaded into other noise stays as loud, a faded
+    /// clip starts from nothing, and a clip without fades is what it always was.
+    #[test]
+    fn a_crossfade_is_even_in_an_export() {
+        use plugins_builtin::sampler::{SampleData, SamplerInstance};
+        let (mut p, id) = sound_project();
+        p.bpm = 240.0; // a bar a second
+        let sr = 48_000usize;
+        let mut seed = 1u32;
+        let noise: Vec<f32> = (0..sr * 4)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 16) as f32 / 65_536.0 - 0.5
+            })
+            .collect();
+        let sample = SampleData { left: std::sync::Arc::new(noise.clone()), right: std::sync::Arc::new(noise), sample_rate: sr as f32 };
+        let mut render = |arrangement: Vec<ArrangementClip>| {
+            p.arrangement = arrangement;
+            let mut channels = vec![RenderChannel { channel_id: id, plugin: Box::new(SamplerInstance::new(sample.clone(), sr as f32)) }];
+            render_song(&p, &mut channels, sr as f32, |_| true).expect("render").left
+        };
+        let clip = |id, bar, length_bars, offset_bars, fade_in_bars, fade_out_bars| ArrangementClip {
+            id, track: 0, bar, pattern: 0, length_bars, muted: false, offset_bars, fade_in_bars, fade_out_bars,
+        };
+        let rms = |x: &[f32]| (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt();
+        let crossed = render(vec![clip(1, 0.0, 1.5, 0.0, 0.0, 0.5), clip(2, 1.0, 1.5, 2.0, 0.5, 0.0)]);
+        let level = rms(&crossed[sr / 2..sr]);
+        for tenth in 10..15 {
+            let part = rms(&crossed[sr / 10 * tenth..sr / 10 * (tenth + 1)]);
+            assert!((part / level - 1.0).abs() < 0.06, "{tenth}: {part} against {level}");
+        }
+        let plain = render(vec![clip(1, 0.0, 2.0, 0.0, 0.0, 0.0)]);
+        let faded = render(vec![clip(1, 0.0, 2.0, 0.0, 1.0, 0.0)]);
+        assert!(rms(&faded[..sr / 50]) < 0.05 * rms(&plain[..sr / 50]));
+        assert_eq!(faded[sr + 100..sr + 200], plain[sr + 100..sr + 200]);
+    }
+
+    #[test]
+    fn fades_count_from_the_clip_even_when_the_sound_repeats() {
+        let (mut p, id) = sound_project();
+        p.arrangement = vec![ArrangementClip {
+            id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 5.0, muted: false, offset_bars: 0.0, fade_in_bars: 1.0, fade_out_bars: 9.0,
+        }];
+        let fades: Vec<_> = schedule(&p).remove(&id).unwrap().iter().filter_map(|e| e.region?.fade).collect();
+        let fade = |before, after| ClipFade { fade_in: 16.0, fade_out: 80.0, before, after };
+        assert_eq!(fades, vec![fade(0.0, 16.0), fade(64.0, 0.0)]);
     }
 
     #[test]
