@@ -1392,7 +1392,7 @@ dependencies = [
 
 [[package]]
 name = "depeche-studio"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dspf-api",
  "dspf-host",
@@ -1409,7 +1409,7 @@ dependencies = [
 
 [[package]]
 name = "depeche-tauri"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dspf-api",
  "dspf-host",
@@ -1613,18 +1613,18 @@ dependencies = [
 
 [[package]]
 name = "dspf-api"
-version = "1.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "dspf-fm-bell"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dspf-api",
 ]
 
 [[package]]
 name = "dspf-host"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dspf-api",
  "libloading 0.8.9",
@@ -1835,7 +1835,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "cpal",
  "dspf-api",
@@ -2331,7 +2331,7 @@ dependencies = [
 
 [[package]]
 name = "ghostnote-cli"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "clap",
  "dspf-api",
@@ -2347,7 +2347,7 @@ dependencies = [
 
 [[package]]
 name = "ghostnote-guitar"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "ab_glyph",
  "tiny-skia",
@@ -2357,7 +2357,7 @@ dependencies = [
 
 [[package]]
 name = "ghostnote-project"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "engine",
  "rusqlite",
@@ -4337,7 +4337,7 @@ dependencies = [
 
 [[package]]
 name = "plugins-builtin"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dspf-api",
  "dspf-host",
@@ -6405,7 +6405,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vst-host"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dspf-api",
  "dspf-host",

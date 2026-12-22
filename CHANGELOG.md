@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.2.0]
+
 ### Added
 
 - Exports run in the background: keep working, playing and editing while the song or its stems render. The status bar shows how far it is, a notice says when the file is ready and opens its folder, and a short sound tells you too (Settings > Export). The file gets the song as it was when the export started. If you quit meanwhile, Ghostnote asks first.
