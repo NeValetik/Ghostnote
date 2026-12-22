@@ -42,7 +42,8 @@ says what is missing), `[ ]` is not started.
 
 ## 5. Next
 
-- [ ] VST plugin windows on macOS and Linux
+- [~] VST plugin windows on macOS and Linux. Tested with real plugins on both; plugins that draw with OpenGL
+      still to be seen on a real Mac, because the test machines have no graphics hardware
 - [ ] Free plugin catalogue for macOS and Linux (Windows builds only today)
 - [x] Toms, cymbals and percussion, also on MIDI import
 - [x] Freeze or bounce a track

@@ -118,8 +118,8 @@ effects and the open **DSPF** format.
 
 | Format | As an instrument | As a mixer effect | The plugin's own window |
 | --- | :---: | :---: | :---: |
-| VST3 | yes | yes | Windows |
-| VST2 | yes | yes | Windows |
+| VST3 | yes | yes | yes |
+| VST2 | yes | yes | yes |
 | DSPF | yes | yes | parameter panel |
 
 - **Instruments** take MIDI notes from the step sequencer, the piano roll and your computer keyboard,
@@ -137,8 +137,8 @@ effects and the open **DSPF** format.
 - **Missing plugins.** Opening a project that uses plugins you do not have shows a list: open-source
   ones download with one click (checked against a pinned SHA-256 before anything is unpacked), the
   rest say what to install yourself. Channels stay in place until the plugin is found.
-- **Platforms.** The plugin's own editor window is only implemented on Windows so far. The VST
-  hosting code also covers macOS and Linux, but there you work through the plugin's parameters.
+- **Platforms.** A plugin's own window opens on Windows, macOS and Linux. On Linux it is an X11
+  window; on Wayland it goes through XWayland, which most desktops have running already.
 - **Not supported yet:** AU, CLAP and AAX. The [browser demo](https://ghostnotedaw.com/preview/)
   has no plugin hosting.
 

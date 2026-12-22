@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- VST2 and VST3 plugins open their own window on macOS and Linux, as they do on Windows. The windows stay above Ghostnote, and the note keys of the computer keyboard play through them. On Linux they need X11, or XWayland on Wayland.
+
+### Fixed
+
+- VST2 plugins are found on macOS.
+- On macOS and Linux, VST3 plugins are started the way the format asks for. Some couldn't find their pictures and fonts without it.
+- VST3 plugins with a dot in their name ("Synth 1.5") are found on Windows and Linux, and renamed ones on macOS.
+
 ## [1.2.0]
 
 ### Added
