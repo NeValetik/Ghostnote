@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useOsFileDrop, fileName } from "../osDrop";
 import { AutomationClipBox, AutomationEditor, AutomationPicker } from "./AutomationLayer";
 import { targetLabel, targetParts } from "../automation";
@@ -35,6 +35,7 @@ import { LiveClip, RecordBar } from "./RecordLane";
 import { Splitter } from "../dock/Splitter";
 import { getSetting } from "../settings/settings";
 import { SongMarkers } from "../playlist/SongMarkers";
+import { SongOverview } from "../playlist/SongOverview";
 import { TempoLane } from "../tempo/TempoLane";
 import { songGrid, songTime, type SongGrid } from "../tempo/songTime";
 import { openDialog } from "../dialogs/dialogStore";
@@ -261,7 +262,10 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const lastTrack = Math.max(recorder.armed ?? -1, recording ? recorder.track : -1, ...clips.map((c) => c.track), ...automation.map((c) => c.track));
   const sizeRef = useRef({ bars: 0, tracks: 0 });
   const least = dragRef.current ? sizeRef.current : { bars: 0, tracks: 0 };
-  const totalBars = Math.max(least.bars, playlistBars(Math.max(songEnd, ...markers.map((m) => m.bar + 1), ...timeChanges.map((c) => c.bar + 1))));
+  const neededBars = playlistBars(Math.max(songEnd, ...markers.map((m) => m.bar + 1), ...timeChanges.map((c) => c.bar + 1)));
+  // Empty bars past those, while the user looks at them.
+  const [roomBars, setRoomBars] = useState(0);
+  const totalBars = Math.max(least.bars, roomBars, neededBars);
   const totalTracks = Math.max(least.tracks, playlistTracks(lastTrack));
   sizeRef.current = { bars: totalBars, tracks: totalTracks };
 
@@ -805,7 +809,15 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     const el = scrollRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return;
+      if (!e.ctrlKey) {
+        // Sideways past the end: the grid goes on.
+        const by = e.shiftKey ? e.deltaY || e.deltaX : e.deltaX;
+        if (by <= 0 || el.scrollLeft + el.clientWidth < el.scrollWidth - 1) return;
+        e.preventDefault();
+        const px = parseFloat(el.style.getPropertyValue("--bar"));
+        goToBarRef.current((el.scrollLeft + by) / px, true);
+        return;
+      }
       e.preventDefault();
       setBarPx((px) =>
         Math.round(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, px * (e.deltaY < 0 ? 1.15 : 1 / 1.15))))
@@ -814,6 +826,87 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
+
+  // The bar to scroll to once the grid has its new width, after a zoom or when it grew.
+  const nextLeftRef = useRef<number | null>(null);
+  /** Scrolls to a bar. With `grow` the grid gets longer when that is past its end. */
+  const goToBar = (leftBar: number, grow: boolean) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const end = leftBar + (el.clientWidth - HEADER_W) / barPx;
+    if (grow && end > totalBars) {
+      nextLeftRef.current = leftBar;
+      setRoomBars(Math.ceil(end / 16) * 16);
+    } else {
+      el.scrollLeft = leftBar * barPx;
+    }
+  };
+  const goToBarRef = useRef(goToBar);
+  goToBarRef.current = goToBar;
+  // Bars that were added and are out of view again go, but not under the pointer.
+  const heldRef = useRef(false);
+  const dropRoom = () => {
+    const el = scrollRef.current;
+    if (!el || heldRef.current || dragRef.current) return;
+    const end = (el.scrollLeft + el.clientWidth - HEADER_W) / barPx;
+    const room = end > neededBars ? Math.ceil(end / 16 - 0.01) * 16 : 0;
+    if (room < roomBars) setRoomBars(room);
+  };
+  const dropRoomRef = useRef(dropRoom);
+  dropRoomRef.current = dropRoom;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let timer = 0;
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => dropRoomRef.current(), 400);
+    };
+    el.addEventListener("scroll", onScroll);
+    return () => {
+      window.clearTimeout(timer);
+      el.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+
+  const zoomTo = (px: number, leftBar: number) => {
+    nextLeftRef.current = leftBar;
+    if (px === barPx && scrollRef.current) scrollRef.current.scrollLeft = leftBar * px;
+    setBarPx(px);
+  };
+  useLayoutEffect(() => {
+    if (nextLeftRef.current !== null && scrollRef.current) scrollRef.current.scrollLeft = nextLeftRef.current * barPx;
+    nextLeftRef.current = null;
+  }, [barPx, totalBars]);
+
+  /** The bar under the pointer on the ruler; negative over the track names. */
+  const rulerBar = (e: React.PointerEvent) => {
+    const el = scrollRef.current;
+    if (!el) return -1;
+    const x = e.clientX - el.getBoundingClientRect().left - HEADER_W;
+    return x < 0 ? -1 : (x + el.scrollLeft) / barPx;
+  };
+  // Dragging along the ruler takes the playhead with it: once a frame, to what the pointer is at then.
+  const scrubRef = useRef<{ bar: number; frame: number } | null>(null);
+  const scrub = (e: React.PointerEvent) => {
+    const s = scrubRef.current;
+    const el = scrollRef.current;
+    if (!s || !el) return;
+    const last = (el.scrollLeft + el.clientWidth - HEADER_W) / barPx;
+    // Where the song ends, as the engine sees it. A position past that would start over.
+    const heard = clips.filter((c) => !c.muted && !mutedTracks.has(c.track)).map((c) => c.bar + c.lengthBars);
+    const end = heard.length > 0 ? Math.max(...heard) - FREE_GRID : totalBars;
+    const raw = Math.min(last, end, Math.max(el.scrollLeft / barPx, rulerBar(e)));
+    const bar = e.shiftKey ? grid.floor(raw) : raw;
+    if (bar === s.bar) return;
+    s.bar = bar;
+    if (s.frame) return;
+    s.frame = requestAnimationFrame(() => {
+      s.frame = 0;
+      onSeek(s.bar * 16);
+      onSetHint(`Song position: bar ${fmtBar(s.bar)}`);
+    });
+  };
 
   const toggleTrackMute = (idx: number) => {
     setMutedTracks((prev) => {
@@ -1014,7 +1107,28 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           />
         )}
 
-        {/* Timeline: scrolls both ways; ruler sticks to the top, track headers to the left */}
+        {/* Timeline: the whole song in small, then the grid. That scrolls both ways; ruler sticks to the top, track headers to the left */}
+        <div className="pl-main">
+        <SongOverview
+          clips={clips}
+          mutedTracks={mutedTracks}
+          patterns={project.patterns}
+          channels={project.channels}
+          activePattern={project.active_pattern}
+          totalBars={totalBars}
+          barPx={barPx}
+          minBarPx={ZOOM_MIN}
+          maxBarPx={ZOOM_MAX}
+          scrollRef={scrollRef}
+          headerWidth={HEADER_W}
+          telemetryRef={telemetryRef}
+          onGo={goToBar}
+          onHold={(held) => {
+            heldRef.current = held;
+            if (!held) dropRoom();
+          }}
+          onZoom={zoomTo}
+        />
         <div
           className={`pl-scroll tool-${tool}`}
           ref={(el) => {
@@ -1029,16 +1143,16 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           <div className="pl-content" style={{ width: HEADER_W + gridW }}>
             <div
               className="pl-ruler"
-              title="Click to play the song from here · Alt for an exact spot"
+              title="Click or drag to move the playhead · hold Shift to snap to bars"
               onPointerDown={(e) => {
-                const first = e.currentTarget.querySelector(".ruler-bar-num") as HTMLElement | null;
-                if (!first || e.button !== 0) return;
-                const raw = (e.clientX - first.getBoundingClientRect().left) / barPx;
-                if (raw < 0) return;
-                const bar = e.altKey ? freeRound(raw) : grid.floor(raw);
-                onSeek(bar * 16);
-                onSetHint(`Song position: bar ${fmtBar(bar)}`);
+                if (e.button !== 0 || rulerBar(e) < 0) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                scrubRef.current = { bar: -1, frame: 0 };
+                scrub(e);
               }}
+              onPointerMove={scrub}
+              onPointerUp={() => (scrubRef.current = null)}
+              onPointerCancel={() => (scrubRef.current = null)}
             >
               <div className="pl-corner" />
               {grid.bars(totalBars).map(({ at, width, index, major }) => (
@@ -1212,6 +1326,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
               </div>
             </div>
           </div>
+        </div>
         </div>
       </div>
 
