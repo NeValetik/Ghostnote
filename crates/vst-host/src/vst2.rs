@@ -469,6 +469,10 @@ impl PluginInstance for Vst2Plugin {
         self.dispatch(EFF_START_PROCESS, 0, 0, std::ptr::null_mut(), 0.0);
     }
 
+    fn latency(&self) -> u32 {
+        unsafe { (*self.effect).initial_delay }.max(0) as u32
+    }
+
     fn params(&self) -> &[ParamInfo] {
         &self.params
     }

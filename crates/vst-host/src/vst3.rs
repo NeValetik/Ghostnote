@@ -781,6 +781,8 @@ pub struct Vst3Plugin {
     context: ProcessContext,
     held: [bool; 128],
     processing: bool,
+    /// Samples its output comes late, as of the last time it was switched on.
+    latency: u32,
     gui_edits: EditQueue,
     _handler: ComWrapper<ComponentHandler>,
     _host: ComWrapper<HostApplication>,
@@ -991,10 +993,12 @@ impl Vst3Plugin {
             context,
             held: [false; 128],
             processing: false,
+            latency: 0,
             gui_edits,
             _handler: handler,
             _host: host,
         };
+        plugin.latency = unsafe { plugin.processor.getLatencySamples() };
         plugin.in_buffers = plugin.inputs.iter_mut().map(bus_buffers).collect();
         plugin.out_buffers = plugin.outputs.iter_mut().map(bus_buffers).collect();
         unsafe {
@@ -1175,8 +1179,13 @@ impl PluginInstance for Vst3Plugin {
             self.processor.setupProcessing(&mut setup);
             self.component.setActive(1);
             self.processing = self.processor.setProcessing(1) == kResultOk;
+            self.latency = self.processor.getLatencySamples();
         }
         self.context.sampleRate = sample_rate as f64;
+    }
+
+    fn latency(&self) -> u32 {
+        self.latency
     }
 
     fn params(&self) -> &[ParamInfo] {
