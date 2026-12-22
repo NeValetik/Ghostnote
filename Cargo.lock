@@ -6412,6 +6412,7 @@ dependencies = [
  "block2 0.6.2",
  "dspf-api",
  "dspf-host",
+ "image",
  "libloading 0.8.9",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
