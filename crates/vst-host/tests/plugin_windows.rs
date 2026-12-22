@@ -59,10 +59,9 @@ fn use_windows_of(path: &Path, pictures: Option<&Path>) {
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     let look = |id: isize, when: &str| {
         let file = pictures.map(|p| p.join(format!("{name} {when}.png")));
-        // An empty window has one color.
-        if let Some(colors) = system::picture(id, file.as_deref()) {
-            println!("    {colors} colors");
-            assert!(colors > 16, "nothing is drawn: {when}");
+        if let Some(plain) = system::picture(id, file.as_deref()) {
+            println!("    {:.0}% of it in one color", plain * 100.0);
+            assert!(plain < 0.9, "nothing is drawn: {when}");
         }
     };
     let (mut one, one_editor) = load(path);
@@ -162,7 +161,7 @@ mod system {
         }
     }
 
-    pub fn picture(_id: isize, _file: Option<&Path>) -> Option<usize> {
+    pub fn picture(_id: isize, _file: Option<&Path>) -> Option<f32> {
         None
     }
 
@@ -227,13 +226,14 @@ mod system {
         }
     }
 
-    pub fn picture(id: isize, file: Option<&Path>) -> Option<usize> {
+    /// How much of the window is in one color.
+    pub fn picture(id: isize, file: Option<&Path>) -> Option<f32> {
         let temporary = std::env::temp_dir().join("ghostnote-window.png");
         let file = file.unwrap_or(&temporary);
         let _ = std::fs::remove_file(file);
         let done = std::process::Command::new("screencapture").args(["-x", "-o", &format!("-l{id}")]).arg(file).status();
         assert!(done.is_ok_and(|s| s.success()), "screencapture failed");
-        Some(super::colors(&image::open(file).unwrap().to_rgb8()))
+        Some(super::plain(&image::open(file).unwrap().to_rgb8()))
     }
 
     pub fn key(id: isize, down: bool) {
@@ -294,7 +294,8 @@ mod system {
         }
     }
 
-    pub fn picture(id: isize, file: Option<&Path>) -> Option<usize> {
+    /// How much of the window is in one color.
+    pub fn picture(id: isize, file: Option<&Path>) -> Option<f32> {
         DISPLAY.with(|x| {
             let id = id as Window;
             let size = x.get_geometry(id).unwrap().reply().unwrap();
@@ -305,7 +306,7 @@ mod system {
             if let Some(file) = file {
                 image.save(file).unwrap();
             }
-            Some(super::colors(&image))
+            Some(super::plain(&image))
         })
     }
 
@@ -343,6 +344,8 @@ mod system {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn colors(image: &image::RgbImage) -> usize {
-    image.pixels().map(|p| p.0).collect::<std::collections::HashSet<_>>().len()
+fn plain(image: &image::RgbImage) -> f32 {
+    let mut counts = std::collections::HashMap::new();
+    image.pixels().for_each(|p| *counts.entry(p.0).or_insert(0) += 1);
+    *counts.values().max().unwrap() as f32 / (image.width() * image.height()) as f32
 }
