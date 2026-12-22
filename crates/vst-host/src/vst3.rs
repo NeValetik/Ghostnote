@@ -30,7 +30,9 @@ use crate::{MAX_BLOCK, MAX_EXPOSED_PARAMS, VstInfo, c_buf_to_string, utf16_to_st
 
 const AUDIO_MODULE_CLASS: &str = "Audio Module Class";
 const MAX_EVENTS: usize = 512;
-const MAX_PARAM_QUEUES: usize = 64;
+/// Loading a project sets every parameter within one block, and what doesn't fit is lost. A few more
+/// for those that aren't exposed, such as the one that picks a preset.
+const MAX_PARAM_QUEUES: usize = crate::MAX_EXPOSED_PARAMS + 8;
 
 // ParameterInfo flags.
 const PARAM_READ_ONLY: i32 = 1 << 1;
@@ -1360,6 +1362,16 @@ mod tests {
         };
         let (rest, up) = (period(0.5), period(1.0));
         assert!(rest / up > 1.05, "{rest} {up}");
+    }
+
+    #[test]
+    fn every_exposed_parameter_can_change_in_one_block() {
+        let changes = ParameterChanges::new();
+        for id in 0..crate::MAX_EXPOSED_PARAMS as u32 {
+            changes.push(id, 0.5);
+        }
+        changes.push(3, 0.25);
+        assert_eq!(unsafe { changes.getParameterCount() }, crate::MAX_EXPOSED_PARAMS as i32);
     }
 
     #[test]

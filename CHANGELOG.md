@@ -48,6 +48,7 @@
 - A note right at the border of two sound blocks could play a sample early, or twice when a pattern repeated.
 - The playlist is as long as the song, and has as many tracks as it needs. It stopped at 32 bars and 8 tracks: the playhead jumped back to the start while the song played on, and clips further along couldn't be edited. While the song plays, the view now follows the playhead.
 - Plugins that print messages while loading (Dexed, for one) no longer end up in the middle of `--json` output or the MCP protocol.
+- VST3 plugins with more than 64 parameters keep all their settings when a project is opened or exported. The rest used to be lost.
 
 ## [1.0.0]
 
