@@ -602,6 +602,9 @@ pub fn midi_import(l: &mut Loaded, h: &mut Headless, midi: &Path, save: bool) ->
             slices: Vec::new(),
             plugin_path: None,
         });
+        if let Some(ch) = l.project.channels.last_mut() {
+            planned.params.iter().for_each(|(p, v)| ch.set_param_value(*p, *v));
+        }
         for pat in &mut l.project.patterns {
             pat.ensure_track(id);
         }

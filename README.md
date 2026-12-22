@@ -83,7 +83,8 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
 
 **Sound**
 
-- **Built-in instruments.** Analog-style Kick, Snare, Hi-Hat and Clap, an 8-voice **SubSynth**
+- **Built-in instruments.** Analog-style Kick, Snare, Hi-Hat, Clap, Tom, Cymbal and
+  Percussion (rimshot, cowbell, wood block, shaker, tambourine, conga, triangle), an 8-voice **SubSynth**
   (saw, square, triangle, sine, resonant filter, ADSR), **Ghostnote Pluck** (a plucked-string guitar
   and bass with brightness, pick position and drive) and a sampler.
 - **Built-in effects.** A 7-band parametric equalizer with a live spectrum, a limiter and a

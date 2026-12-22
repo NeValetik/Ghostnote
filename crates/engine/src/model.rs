@@ -390,6 +390,9 @@ pub struct Project {
     pub markers: Vec<SongMarker>,
 }
 
+/// How many patterns a project can have.
+pub const MAX_PATTERNS: usize = 128;
+
 /// Where a part of the song starts. It lasts until the next marker, or to the end.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SongMarker {

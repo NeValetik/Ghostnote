@@ -59,6 +59,19 @@ export interface AppCommandContext {
   files?: { create: () => void; open: () => void; save: () => void; saveAs: () => void; importFolder: () => void };
 }
 
+/** What the built-in instruments are called by those who look for them. */
+const INSTRUMENT_WORDS: Record<string, string> = {
+  "org.depeche.kick": "drum bass бочка барабан кик",
+  "org.depeche.snare": "drum малый барабан снейр",
+  "org.depeche.hihat": "drum cymbal хэт хай-хэт тарелка",
+  "org.depeche.clap": "drum hands хлопок клэп",
+  "org.depeche.tom": "drum toms fill том томы барабан",
+  "org.depeche.cymbal": "drum crash ride splash china тарелка крэш райд",
+  "org.depeche.percussion": "drum rimshot cowbell wood block shaker tambourine conga triangle перкуссия римшот ковбелл шейкер бубен конга треугольник",
+  "org.depeche.sub-synth": "bass lead pad синтезатор бас",
+  "org.depeche.pluck": "guitar string гитара струна",
+};
+
 const PANELS: { id: DockPanelId; title: string; shortcut?: string; keywords: string }[] = [
   { id: "browser", title: "Browser", shortcut: "Mod+B Alt+F8", keywords: "samples sounds plugins браузер сэмплы звуки" },
   { id: "rack", title: "Channel rack", keywords: "steps sequencer drums каналы шаги" },
@@ -180,6 +193,6 @@ export function appCommands(c: AppCommandContext): AppCommand[] {
     { id: "app.news", title: "What's new", group: "App", keywords: "changelog version updates что нового изменения обновления", run: () => openAbout("news") },
     { id: "browser.addFolder", title: "Add sample folder…", group: "Add", keywords: "sounds pack import library добавить папку сэмплы звуки семплы", run: c.addSampleFolder },
     { id: "plugins.rescan", title: "Rescan plugins", group: "Plugins", keywords: "vst search найти плагины", run: c.rescanPlugins },
-    ...c.plugins.map((p) => ({ id: `add.${p.id}`, title: `Add ${p.name}`, group: "Add", keywords: "instrument channel добавить инструмент", run: () => c.addChannel(p.id) })),
+    ...c.plugins.map((p) => ({ id: `add.${p.id}`, title: `Add ${p.name}`, group: "Add", keywords: `instrument channel добавить инструмент ${INSTRUMENT_WORDS[p.id] ?? ""}`, run: () => c.addChannel(p.id) })),
   ];
 }

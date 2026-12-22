@@ -44,7 +44,7 @@ says what is missing), `[ ]` is not started.
 
 - [ ] VST plugin windows on macOS and Linux
 - [ ] Free plugin catalogue for macOS and Linux (Windows builds only today)
-- [ ] Toms, cymbals and percussion (dropped on MIDI import today)
+- [x] Toms, cymbals and percussion, also on MIDI import
 - [ ] Freeze or bounce a track
 - [x] Chords, arpeggiator, strum and humanize in the piano roll
 - [x] Sustain pedal

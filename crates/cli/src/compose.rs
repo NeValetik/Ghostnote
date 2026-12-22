@@ -23,7 +23,7 @@ use crate::ops::{self, Headless, LoadedVst, Result};
 
 const RATE: f32 = 44_100.0;
 pub(crate) const MAX_BARS_PER_PATTERN: u32 = 4;
-const MAX_PATTERNS: usize = 128;
+use engine::MAX_PATTERNS;
 const MAX_NOTES: usize = 40_000;
 pub(crate) const PALETTE: [[u8; 3]; 8] = [
     [198, 93, 71],

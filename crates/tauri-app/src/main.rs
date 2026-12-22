@@ -1070,8 +1070,8 @@ fn select_pattern(state: State<AppState>, index: usize) -> Result<Project, Strin
 #[tauri::command]
 fn clone_active_pattern(state: State<AppState>) -> Result<Project, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
-    if daw.project.patterns.len() >= 8 {
-        return Err("Maximum of 8 patterns reached".into());
+    if daw.project.patterns.len() >= engine::MAX_PATTERNS {
+        return Err(format!("A project can have {} patterns at most", engine::MAX_PATTERNS));
     }
     let mut cloned = daw.project.active_pattern().clone();
     let new_idx = daw.project.patterns.len();
@@ -2426,14 +2426,18 @@ fn import_midi(state: State<AppState>) -> Result<Option<MidiImportDto>, String> 
     }
     {
         let daw = state.daw.lock().map_err(|e| e.to_string())?;
-        if daw.project.patterns.len() >= 8 {
-            return Err("The project already has 8 patterns; delete one first".into());
+        if daw.project.patterns.len() >= engine::MAX_PATTERNS {
+            return Err(format!("The project already has {} patterns; delete one first", engine::MAX_PATTERNS));
         }
     }
     let mut ids = Vec::with_capacity(plan.channels.len());
     for planned in &plan.channels {
         let project = add_channel(state.clone(), planned.plugin_id.clone(), Some(planned.name.clone()))?;
-        ids.push(project.channels.last().map(|c| c.id).ok_or("The instrument could not be created")?);
+        let id = project.channels.last().map(|c| c.id).ok_or("The instrument could not be created")?;
+        for (param, value) in &planned.params {
+            set_channel_param(state.clone(), id, *param, *value)?;
+        }
+        ids.push(id);
     }
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
     let index = engine::midi::apply_import(&mut daw.project, &plan, &ids)?;
