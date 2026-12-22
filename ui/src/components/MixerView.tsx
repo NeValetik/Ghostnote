@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { GripVertical, X, Sliders, ExternalLink } from "lucide-react";
 import { DEPECHE_EQ_ID, FX_SLOTS, MIXER_INSERTS } from "../types";
 import { isInstrumentPlugin } from "../pluginKind";
-import type { AutomationTarget, Channel, EffectSlot, MixerInsert, PluginDescriptor, Telemetry } from "../types";
+import { byVocalOrder, isVocalFx } from "../vocal";
+import { dawBridge } from "../bridge";
+import type { AutomationTarget, Channel, EffectSlot, MixerInsert, PluginDescriptor, Telemetry, VocalChain } from "../types";
 import { useAutomationMenu } from "../automationMenu";
 import { Fader } from "./Fader";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
@@ -23,6 +25,8 @@ interface MixerViewProps {
   onSetChannelRoute: (channelId: number, mixerTrack: number | null) => void;
   onMasterVolumeChange: (vol: number) => void;
   onSetFxSlot: (bus: number, slot: number, pluginId: string | null, customName?: string) => void;
+  /** Puts a ready-made chain of vocal effects on a mixer track. */
+  onApplyVocalChain: (bus: number, chain: VocalChain) => void;
   onSetFxEnabled: (bus: number, slot: number, enabled: boolean) => void;
   onSetFxParam: (bus: number, slot: number, paramId: number, value: number) => void;
   onSetFxMix: (bus: number, slot: number, mix: number) => void;
@@ -222,6 +226,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
   onSetChannelRoute,
   onMasterVolumeChange,
   onSetFxSlot,
+  onApplyVocalChain,
   onSetFxEnabled,
   onSetFxParam,
   onSetFxMix,
@@ -321,9 +326,14 @@ export const MixerView: React.FC<MixerViewProps> = ({
     [effectPlugins]
   );
   const mixingBuiltins = useMemo(
-    () => effectPlugins.filter((p) => !isMasteringFx(p.id)),
+    () => effectPlugins.filter((p) => !isMasteringFx(p.id) && !isVocalFx(p.id)),
     [effectPlugins]
   );
+  const vocalBuiltins = useMemo(() => effectPlugins.filter((p) => isVocalFx(p.id)).sort(byVocalOrder), [effectPlugins]);
+  const [vocalChains, setVocalChains] = useState<VocalChain[]>([]);
+  useEffect(() => {
+    void dawBridge.vocalChains().then(setVocalChains, () => {});
+  }, []);
   // VST plugins for the effect picker: everything that is not an instrument.
   const vstEffects = useMemo(() => vstPlugins.filter((p) => !isInstrumentPlugin(p)), [vstPlugins]);
 
@@ -613,6 +623,41 @@ export const MixerView: React.FC<MixerViewProps> = ({
               <span className="menu-meta">{p.id === DEPECHE_EQ_ID ? "EQ" : "FX"}</span>
             </button>
           ))}
+
+          <div className="menu-sep" />
+          <div className="menu-group-lbl">Voice</div>
+          {vocalBuiltins.map((p) => (
+            <button
+              key={p.id}
+              onClick={() => {
+                onSetFxSlot(fxPicker.bus, fxPicker.slot, p.id, p.name);
+                onOpenFxWindow(fxPicker.bus, fxPicker.slot, p.id);
+                setFxPicker(null);
+              }}
+            >
+              <span>{p.name}</span>
+              <span className="menu-meta">FX</span>
+            </button>
+          ))}
+          {fxPicker.bus > 0 && vocalChains.length > 0 && (
+            <>
+              <div className="menu-sep" />
+              <div className="menu-group-lbl">Whole voice chains</div>
+              {vocalChains.map((c) => (
+                <button
+                  key={c.id}
+                  title={`${c.about}: ${c.effects.join(" → ")}`}
+                  onClick={() => {
+                    onApplyVocalChain(fxPicker.bus, c);
+                    setFxPicker(null);
+                  }}
+                >
+                  <span>{c.name}</span>
+                  <span className="menu-meta">{c.effects.length} FX</span>
+                </button>
+              ))}
+            </>
+          )}
 
           <div className="menu-sep" />
           <div className="menu-group-lbl">Mixing &amp; Creative FX</div>

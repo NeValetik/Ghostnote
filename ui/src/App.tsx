@@ -34,6 +34,7 @@ import type {
   PluginDescriptor,
   Project,
   Telemetry,
+  VocalChain,
   WorkspaceView,
 } from "./types";
 import { PaneFocusContext, type PaneId } from "./paneFocus";
@@ -786,6 +787,16 @@ export const App: React.FC = () => {
       .catch((err) => setHintText(String(err)));
   };
 
+  const handleApplyVocalChain = (bus: number, chain: VocalChain) => {
+    void dawBridge
+      .applyVocalChain(bus, chain.id)
+      .then((proj) => {
+        setProject(proj);
+        setHintText(`${chain.name}: ${chain.effects.join(" → ")}`);
+      })
+      .catch((err) => setHintText(String(err)));
+  };
+
   const handleSetFxParam = (bus: number, slot: number, paramId: number, value: number) => {
     setProject((p) => {
       if (!p) return p;
@@ -1164,6 +1175,7 @@ export const App: React.FC = () => {
     onSetChannelRoute={handleSetChannelRoute}
     onMasterVolumeChange={handleMasterVolumeChange}
     onSetFxSlot={handleSetFxSlot}
+    onApplyVocalChain={handleApplyVocalChain}
     onSetFxEnabled={handleSetFxEnabled}
     onSetFxParam={handleSetFxParam}
     onSetFxMix={handleSetFxMix}

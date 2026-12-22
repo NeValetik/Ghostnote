@@ -1,6 +1,10 @@
 import React, { useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { AutomationTarget, EffectSlot, ParamInfo, PluginDescriptor } from "../types";
+import { paramChoices, type AutomationTarget, type EffectSlot, type ParamInfo, type PluginDescriptor } from "../types";
+import { dawBridge } from "../bridge";
+import { HARMONY_ID, TUNE_ID } from "../vocal";
+import { FxLiveMeter, hasLiveMeter } from "./FxLiveMeter";
+import "./recording.css";
 import { Knob } from "./Knob";
 import { padReadout, readoutWidth } from "../readout";
 import { SOFT_CLIP_ID, SoftClipGraph } from "./SoftClipGraph";
@@ -21,11 +25,45 @@ export interface ParamWindowProps {
   bypass?: { enabled: boolean; onToggle: () => void };
   /** Drawn above the knobs (Soft Clip's curve). */
   graph?: React.ReactNode;
+  /** Buttons under the choices, such as "Key from the song". */
+  tools?: React.ReactNode;
   /** How much of the effect is heard, as a knob under the parameters. */
   amount?: { value: number; onChange: (v: number) => void };
   onClose: () => void;
   onSetHint: (text: string) => void;
 }
+
+/** A parameter with named values: buttons for two or three, a list for more. */
+const ChoiceParam: React.FC<{ param: ParamInfo; choices: string[]; value: number; onChange: (v: number) => void }> = ({
+  param,
+  choices,
+  value,
+  onChange,
+}) => {
+  const at = Math.max(0, Math.min(choices.length - 1, Math.round(value)));
+  return (
+    <label className="fxwin-choice">
+      <span className="fx-param-name">{param.name}</span>
+      {choices.length <= 2 ? (
+        <span className="seg">
+          {choices.map((c, i) => (
+            <button key={c} className={i === at ? "active" : ""} onClick={() => onChange(i)}>
+              {c}
+            </button>
+          ))}
+        </span>
+      ) : (
+        <select value={at} onChange={(e) => onChange(Number(e.target.value))}>
+          {choices.map((c, i) => (
+            <option key={c} value={i}>
+              {c}
+            </option>
+          ))}
+        </select>
+      )}
+    </label>
+  );
+};
 
 /** Windows share one counter so the one you touched last is on top. */
 let topZ = 300;
@@ -46,6 +84,7 @@ export const ParamWindow: React.FC<ParamWindowProps> = ({
   onSetParam,
   bypass,
   graph,
+  tools,
   amount,
   onClose,
   onSetHint,
@@ -60,7 +99,7 @@ export const ParamWindow: React.FC<ParamWindowProps> = ({
   const raise = () => setZ(++topZ);
 
   const startDrag = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest("button")) return;
+    if ((e.target as HTMLElement).closest("button, select")) return;
     e.preventDefault();
     raise();
     const sx = e.clientX;
@@ -83,6 +122,7 @@ export const ParamWindow: React.FC<ParamWindowProps> = ({
 
   const value = (id: number) =>
     values.find(([pid]) => pid === id)?.[1] ?? params.find((p) => p.id === id)?.default_value ?? 0;
+  const named = params.filter((p) => paramChoices(p));
 
   return (
     <div
@@ -112,8 +152,25 @@ export const ParamWindow: React.FC<ParamWindowProps> = ({
 
       <div className="fxwin-body">
         {graph}
+        {named.length > 0 && (
+          <div className="fxwin-choices">
+            {named.map((p) => (
+              <ChoiceParam
+                key={p.id}
+                param={p}
+                choices={paramChoices(p) ?? []}
+                value={value(p.id)}
+                onChange={(v) => {
+                  onSetParam(p.id, v);
+                  onSetHint(`${title} · ${p.name}: ${paramChoices(p)?.[v] ?? v}`);
+                }}
+              />
+            ))}
+          </div>
+        )}
+        {tools && <div className="fxwin-tools">{tools}</div>}
         <div className="fxwin-grid">
-          {params.map((p) => {
+          {params.filter((p) => !paramChoices(p)).map((p) => {
             const cur = value(p.id);
             return (
               <div className="fx-param-cell" key={p.id}>
@@ -190,6 +247,15 @@ export const EffectWindow: React.FC<EffectWindowProps> = ({
 }) => {
   const value = (id: number) =>
     fx.param_values.find(([pid]) => pid === id)?.[1] ?? desc.params.find((p) => p.id === id)?.default_value ?? 0;
+  /** The first two parameters of these effects are the key and the scale. */
+  const keyFromSong = async () => {
+    const found = await dawBridge.detectSongKey().catch(() => null);
+    if (!found) return onSetHint("The song has too few notes to tell its key. Pick it by hand.");
+    onSetParam(bus, slot, 0, found.key);
+    onSetParam(bus, slot, 1, found.scale);
+    const name = (id: number, v: number) => paramChoices(desc.params[id])?.[v] ?? "";
+    onSetHint(`${fx.name}: ${name(0, found.key)} ${name(1, found.scale).toLowerCase()}, from the song's notes`);
+  };
   return (
     <ParamWindow
       index={index}
@@ -210,6 +276,15 @@ export const EffectWindow: React.FC<EffectWindowProps> = ({
             onChange={(id, v) => onSetParam(bus, slot, id, v)}
             onHint={onSetHint}
           />
+        ) : hasLiveMeter(fx.plugin_id) ? (
+          <FxLiveMeter bus={bus} slot={slot} pluginId={fx.plugin_id} />
+        ) : undefined
+      }
+      tools={
+        fx.plugin_id === TUNE_ID || fx.plugin_id === HARMONY_ID ? (
+          <button className="rec-btn" onClick={() => void keyFromSong()} title="Works the key out from the song's notes">
+            Key from the song
+          </button>
         ) : undefined
       }
       onClose={onClose}
