@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.1.0]
+
 ### Added
 
 - Agents: let Claude Code, or another assistant that speaks MCP, work in the open project. Each change is a named step you can undo. Off until you allow it, in Help > Agents. See `docs/AGENTS_IN_APP.md`.

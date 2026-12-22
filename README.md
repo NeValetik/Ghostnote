@@ -7,7 +7,7 @@
 
 **Ghostnote :: Your free, open-source studio for beats, melodies and mixes.**
 
-[![version](https://img.shields.io/badge/version-1.0.0-9b78fc?style=flat-square)](#status)
+[![version](https://img.shields.io/badge/version-1.1.0-9b78fc?style=flat-square)](#status)
 [![platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-2d2d2d?style=flat-square)](#getting-started)
 [![plugins](https://img.shields.io/badge/plugins-VST3%20%C2%B7%20VST2%20%C2%B7%20DSPF-9b78fc?style=flat-square)](#plugin-compatibility)
 [![built with](https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Tauri%20%C2%B7%20React-2d2d2d?style=flat-square)](#architecture)
@@ -28,7 +28,7 @@ Sketch beats in the step sequencer, write melodies in the piano roll, arrange pa
 and mix everything through a 14-insert mixer with an effect chain. Bring your own sounds with
 VST2/VST3 plugins or the open **DSPF** plugin format.
 
-> **Status: `1.0.0`.** The core workflow works end to end: sequence, arrange, mix, export. The installers are not
+> **Status: `1.1.0`.** The core workflow works end to end: sequence, arrange, mix, export. The installers are not
 > code-signed yet, so Windows SmartScreen and macOS Gatekeeper warn the first time you open them.
 
 ## Why Ghostnote
