@@ -31,6 +31,8 @@ import type { Recorder } from "../recorder";
 import { LiveClip, RecordBar } from "./RecordLane";
 import { Splitter } from "../dock/Splitter";
 import { getSetting } from "../settings/settings";
+import { ClipFades } from "../playlist/ClipFades";
+import { MIN_CLIP, clampFades, crossfade, setFade, type EdgeStart, type FadeSide } from "../playlist/fades";
 
 interface PlaylistClip {
   id: number;
@@ -40,6 +42,9 @@ interface PlaylistClip {
   lengthBars: number;
   /** How far into the sound the clip starts, in bars (cropped from the left). */
   offsetBars: number;
+  /** Fades at its ends, in bars. Only sounds have them. */
+  fadeIn: number;
+  fadeOut: number;
   muted?: boolean;
 }
 
@@ -81,6 +86,8 @@ const toUi = (c: ArrangementClip): PlaylistClip => ({
   patternIndex: c.pattern,
   lengthBars: c.length_bars,
   offsetBars: c.offset_bars ?? 0,
+  fadeIn: c.fade_in_bars ?? 0,
+  fadeOut: c.fade_out_bars ?? 0,
   muted: c.muted,
 });
 const toModel = (c: PlaylistClip): ArrangementClip => ({
@@ -90,6 +97,8 @@ const toModel = (c: PlaylistClip): ArrangementClip => ({
   pattern: c.patternIndex,
   length_bars: c.lengthBars,
   offset_bars: c.offsetBars,
+  fade_in_bars: c.fadeIn,
+  fade_out_bars: c.fadeOut,
   muted: !!c.muted,
 });
 
@@ -120,8 +129,9 @@ const ZOOM_MAX = 128;
 
 type Drag =
   | { type: "move"; startX: number; startY: number; origin: Map<number, { bar: number; track: number }> }
-  | { type: "resize"; clipId: number; startX: number; startLen: number; audio: boolean; maxLen: number }
-  | { type: "trim"; clipId: number; startX: number; bar: number; len: number; offset: number; minBar: number }
+  | { type: "resize"; clipId: number; startX: number; startLen: number; audio: boolean; maxLen: number; edge: EdgeStart<PlaylistClip> }
+  | { type: "trim"; clipId: number; startX: number; bar: number; len: number; offset: number; minBar: number; edge: EdgeStart<PlaylistClip> }
+  | { type: "fade"; clipId: number; side: FadeSide; startX: number; from: number }
   | { type: "paint"; track: number }
   | { type: "erase" };
 
@@ -479,6 +489,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       bar,
       patternIndex,
       offsetBars: 0,
+      fadeIn: 0,
+      fadeOut: 0,
       lengthBars: Math.max(1, Math.min(lenFor(patternIndex), nextStart - bar)),
     };
     clipsRef.current = [...clipsRef.current, clip];
@@ -578,10 +590,11 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           lengthBars: clip.lengthBars - cut,
           // The second half of a sound carries on from the cut instead of starting over.
           offsetBars: audio ? clip.offsetBars + cut : 0,
+          fadeIn: 0,
         };
         setClips((prev) => [
-          ...prev.map((c) => (c.id === clip.id ? { ...c, lengthBars: cut } : c)),
-          right,
+          ...prev.map((c) => (c.id === clip.id ? clampFades({ ...c, lengthBars: cut, fadeOut: 0 }) : c)),
+          clampFades(right),
         ]);
         onSetHint(`Sliced at bar ${fmtBar(clip.bar + cut)}`);
       }
@@ -595,17 +608,26 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     const pat = project.patterns[clip.patternIndex];
     const audio = !!pat && audioClipPath(pat, project.channels) !== null;
     const others = clipsRef.current.filter((c) => c.track === clip.track && c.id !== clip.id);
+    // A sound may be pulled over the sound next to it, which crossfades the two.
+    const isSound = (c: PlaylistClip | undefined): c is PlaylistClip => {
+      const p = c && project.patterns[c.patternIndex];
+      return audio && !!p && audioClipPath(p, project.channels) !== null;
+    };
     if (e.clientX > rect.right - 7) {
-      const maxLen = others
-        .filter((c) => c.bar > clip.bar)
-        .reduce((m, c) => Math.min(m, c.bar - clip.bar), totalBars - clip.bar);
-      dragRef.current = { type: "resize", clipId: clip.id, startX: e.clientX, startLen: clip.lengthBars, audio, maxLen };
+      const after = others.filter((c) => c.bar > clip.bar).sort((a, b) => a.bar - b.bar);
+      const next = isSound(after[0]) ? after[0] : null;
+      const wall = next ? Math.min(next.bar + next.lengthBars - MIN_CLIP, after[1]?.bar ?? totalBars) : (after[0]?.bar ?? totalBars);
+      const maxLen = Math.max(next ? next.bar : 0, wall) - clip.bar;
+      const edge = { self: clip, neighbour: next };
+      dragRef.current = { type: "resize", clipId: clip.id, startX: e.clientX, startLen: clip.lengthBars, audio, maxLen, edge };
       return;
     }
     if (audio && e.clientX < rect.left + 7) {
-      const minBar = others
-        .filter((c) => c.bar < clip.bar)
-        .reduce((m, c) => Math.max(m, c.bar + c.lengthBars), 0);
+      const end = (c: PlaylistClip) => c.bar + c.lengthBars;
+      const earlier = others.filter((c) => c.bar < clip.bar).sort((a, b) => end(b) - end(a));
+      const last = isSound(earlier[0]) ? earlier[0] : null;
+      const wall = last ? Math.max(last.bar + MIN_CLIP, earlier[1] ? end(earlier[1]) : 0) : earlier[0] ? end(earlier[0]) : 0;
+      const minBar = last ? Math.min(end(last), wall) : wall;
       dragRef.current = {
         type: "trim",
         clipId: clip.id,
@@ -614,6 +636,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         len: clip.lengthBars,
         offset: clip.offsetBars,
         minBar,
+        edge: { self: clip, neighbour: last },
       };
       return;
     }
@@ -638,6 +661,13 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       if (moving.has(c.id)) origin.set(c.id, { bar: c.bar, track: c.track });
     }
     dragRef.current = { type: "move", startX: e.clientX, startY: e.clientY, origin };
+  };
+
+  const grabFade = (e: React.PointerEvent, clip: PlaylistClip, side: FadeSide) => {
+    // Other tools and the right button do to the handle what they do to the clip.
+    if (e.button !== 0 || !["draw", "paint", "select"].includes(tool)) return;
+    e.stopPropagation();
+    dragRef.current = { type: "fade", clipId: clip.id, side, startX: e.clientX, from: side === "in" ? clip.fadeIn : clip.fadeOut };
   };
 
   const onClipPointerEnter = (clip: PlaylistClip) => {
@@ -670,19 +700,28 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       const len = drag.audio
         ? Math.min(drag.maxLen, Math.max(1 / 16, cropSnap(raw, free)))
         : free ? Math.max(1 / 16, freeRound(raw)) : Math.max(1, Math.round(raw));
-      setClips((prev) =>
-        prev.map((c) => (c.id === drag.clipId ? { ...c, lengthBars: Math.min(totalBars - c.bar, len) } : c))
-      );
+      setClips((prev) => {
+        const next = prev.map((c) => (c.id === drag.clipId ? { ...c, lengthBars: Math.min(totalBars - c.bar, len) } : c));
+        return drag.audio ? crossfade(next, drag.edge, "out") : next;
+      });
     } else if (drag.type === "trim") {
       // The sound stays put on the timeline: the clip's start and its offset move together.
       const raw = cropSnap((e.clientX - drag.startX) / barPx, free);
       const least = Math.max(-drag.offset, drag.minBar - drag.bar);
       const d = Math.min(Math.max(raw, least), Math.max(least, drag.len - 1 / 16));
       setClips((prev) =>
-        prev.map((c) =>
-          c.id === drag.clipId ? { ...c, bar: drag.bar + d, lengthBars: drag.len - d, offsetBars: drag.offset + d } : c
+        crossfade(
+          prev.map((c) => (c.id === drag.clipId ? { ...c, bar: drag.bar + d, lengthBars: drag.len - d, offsetBars: drag.offset + d } : c)),
+          drag.edge,
+          "in",
         )
       );
+    } else if (drag.type === "fade") {
+      const moved = ((e.clientX - drag.startX) / barPx) * (drag.side === "in" ? 1 : -1);
+      const grid = free ? 256 : 64;
+      const bars = Math.round((drag.from + moved) * grid) / grid;
+      setClips((prev) => prev.map((c) => (c.id === drag.clipId ? setFade(c, drag.side, bars) : c)));
+      onSetHint(`Fade ${drag.side}: ${((Math.max(0, bars) * 240) / project.bpm).toFixed(2)} s`);
     }
   };
 
@@ -1033,6 +1072,16 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                               />
                             ) : (
                               shadow
+                            )}
+                            {clipSound && (
+                              <ClipFades
+                                fadeIn={clip.fadeIn}
+                                fadeOut={clip.fadeOut}
+                                width={clip.lengthBars * barPx}
+                                barPx={barPx}
+                                onGrab={(e, side) => grabFade(e, clip, side)}
+                                onReset={(side) => setClips((prev) => prev.map((c) => (c.id === clip.id ? setFade(c, side, 0) : c)))}
+                              />
                             )}
                             {clipSound && <span className="pl-clip-trim" />}
                             <span className="pl-clip-resize" />

@@ -242,6 +242,32 @@ struct Voice {
     looped: bool,
     filter: [f32; 4],
     age: u64,
+    fade: Option<ClipFade>,
+    /// Samples since the note began, unlike `pos` not turned back by a loop.
+    played: f64,
+}
+
+/// Fades of the playlist clip a note belongs to, in output samples.
+#[derive(Clone, Copy, Default)]
+struct ClipFade {
+    fade_in: f64,
+    fade_out: f64,
+    /// How much of the clip was over when the note began, and how much there was to go.
+    before: f64,
+    left: f64,
+}
+
+impl ClipFade {
+    /// Two of these over each other keep the loudness even (equal power).
+    #[inline]
+    fn gain(&self, played: f64) -> f32 {
+        let part = |done: f64, len: f64| if len > 0.0 { (done / len).clamp(0.0, 1.0) } else { 1.0 };
+        let (a, b) = (part(self.before + played, self.fade_in), part(self.left - played, self.fade_out));
+        if a >= 1.0 && b >= 1.0 {
+            return 1.0;
+        }
+        ((a * std::f64::consts::FRAC_PI_2).sin() * (b * std::f64::consts::FRAC_PI_2).sin()) as f32
+    }
 }
 
 impl Voice {
@@ -259,6 +285,8 @@ impl Voice {
         looped: false,
         filter: [0.0; 4],
         age: 0,
+        fade: None,
+        played: 0.0,
     };
 
     /// Moves `pos` back into a loop that is `width` long and overlaps itself by `fade`.
@@ -317,6 +345,8 @@ pub struct SamplerInstance {
     /// Region (start, length in seconds) for the next note-on.
     next_start: f64,
     next_len: Option<f64>,
+    /// Its clip's fades: in, out, and the clip before and after the region, in seconds.
+    next_fade: Option<[f64; 4]>,
 }
 
 impl SamplerInstance {
@@ -338,6 +368,7 @@ impl SamplerInstance {
             clock: 0,
             next_start: 0.0,
             next_len: None,
+            next_fade: None,
         }
     }
 
@@ -397,6 +428,10 @@ impl SamplerInstance {
 
     fn note_on(&mut self, note: u8, velocity: f32) {
         let (skip, length) = (std::mem::take(&mut self.next_start), self.next_len.take());
+        let fade = self.next_fade.take().zip(length).map(|([fade_in, fade_out, before, after], len)| {
+            let rate = self.sample_rate as f64;
+            ClipFade { fade_in: fade_in * rate, fade_out: fade_out * rate, before: before * rate, left: (len + after) * rate }
+        });
         let Some((from, width, semitones)) = self.part(note) else { return };
         let step = 2f64.powf(semitones / 12.0) * self.sound.data.sample_rate as f64 / self.sample_rate as f64;
         let slot = self
@@ -427,6 +462,8 @@ impl SamplerInstance {
             looped: false,
             filter: [0.0; 4],
             age: self.clock,
+            fade,
+            played: 0.0,
         };
     }
 
@@ -503,10 +540,14 @@ impl SamplerInstance {
                     let end = if looping { v.end } else { v.end.min(v.width) };
                     fade *= ((end - v.pos) / (fade_out * per_ms)).clamp(0.0, 1.0) as f32;
                 }
+                if let Some(f) = &v.fade {
+                    fade *= f.gain(v.played);
+                }
                 let amp = gain * v.velocity * v.env * fade;
                 *out_l += l * amp;
                 *out_r += r * amp;
                 v.pos += v.step;
+                v.played += 1.0;
             }
         }
     }
@@ -527,7 +568,8 @@ impl PluginInstance for SamplerInstance {
             return true; // no slice for this note
         }
         if let Some(v) = self.voices.iter_mut().find(|v| v.active && v.age == self.clock) {
-            v.pos += elapsed_secs.max(0.0) * self.sample_rate as f64 * v.step;
+            v.played = elapsed_secs.max(0.0) * self.sample_rate as f64;
+            v.pos += v.played * v.step;
             // Always fade in: the middle of a recording is rarely at a zero crossing.
             v.env = 0.0;
         }
@@ -555,6 +597,10 @@ impl PluginInstance for SamplerInstance {
             }
             dspf_host::PARAM_REGION_LEN => {
                 self.next_len = Some(value as f64);
+                return;
+            }
+            dspf_host::PARAM_FADE_IN..=dspf_host::PARAM_CLIP_AFTER => {
+                self.next_fade.get_or_insert_default()[(id - dspf_host::PARAM_FADE_IN) as usize] = value.max(0.0) as f64;
                 return;
             }
             _ => {}
@@ -705,6 +751,48 @@ mod tests {
             &host(),
         );
         assert!(s.voices[0].active && !s.voices[0].releasing);
+    }
+
+    #[test]
+    fn clip_fades_rise_and_fall_and_cross_at_even_power() {
+        let flat = SampleData { left: Arc::new(vec![1.0; 60_000]), right: Arc::new(vec![1.0; 60_000]), sample_rate: 44_100.0 };
+        let mut s = SamplerInstance::new(flat, 44_100.0);
+        s.set_param(P_ATTACK, 0.0);
+        // Half a second, with a tenth of a second in and two tenths out.
+        for (id, v) in [
+            (dspf_host::PARAM_REGION_START, 0.0),
+            (dspf_host::PARAM_REGION_LEN, 0.5),
+            (dspf_host::PARAM_FADE_IN, 0.1),
+            (dspf_host::PARAM_FADE_OUT, 0.2),
+            (dspf_host::PARAM_CLIP_BEFORE, 0.0),
+            (dspf_host::PARAM_CLIP_AFTER, 0.0),
+        ] {
+            s.set_param(id, v);
+        }
+        let mut play = |events: &[DspfEvent]| {
+            let (mut l, mut r) = (vec![0.0; 30_000], vec![0.0; 30_000]);
+            s.process(&mut l, &mut r, events, &host());
+            l
+        };
+        let out = play(&[DspfEvent::note_on(0, 60, 1.0)]);
+        assert!(out[0].abs() < 1e-3 && (out[2_205] - 0.7071).abs() < 1e-3 && out[8_000] == 1.0);
+        assert!((out[17_640] - 0.7071).abs() < 1e-3 && out[22_040] < 1e-2 && out[22_060] == 0.0);
+        assert!((out[2_205].powi(2) + out[17_640].powi(2) - 1.0).abs() < 1e-2);
+        // They belong to that one note.
+        assert_eq!(play(&[DspfEvent::note_on(0, 60, 1.0)])[100], 1.0);
+    }
+
+    /// Playback started in the middle of a clip's fade-out goes on from there.
+    #[test]
+    fn a_fade_goes_on_where_playback_starts() {
+        let flat = SampleData { left: Arc::new(vec![1.0; 60_000]), right: Arc::new(vec![1.0; 60_000]), sample_rate: 44_100.0 };
+        let mut s = SamplerInstance::new(flat, 44_100.0);
+        s.set_param(dspf_host::PARAM_FADE_OUT, 0.5);
+        assert!(s.resume_note(60, 1.0, 0.25, Some((0.0, 0.5))));
+        let (mut l, mut r) = (vec![0.0; 2_000], vec![0.0; 2_000]);
+        s.process(&mut l, &mut r, &[], &host());
+        let left = 1.0 - (0.25 * 44_100.0 + 1_000.0) / 22_050.0;
+        assert!((l[1_000] - (left * std::f32::consts::FRAC_PI_2).sin()).abs() < 1e-3);
     }
 
     /// The voice loop as it was before start, end, loop, filter and fades existed.

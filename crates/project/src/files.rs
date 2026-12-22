@@ -196,6 +196,10 @@ pub struct ClipFile {
     pub muted: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub offset_bars: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_in_bars: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_out_bars: f64,
 }
 
 fn is_zero(v: &f64) -> bool {

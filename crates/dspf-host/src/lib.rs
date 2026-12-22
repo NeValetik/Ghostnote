@@ -60,6 +60,12 @@ impl ParamInfo {
 pub const PARAM_REGION_START: u32 = 0xFFFF_0001;
 /// ...and stop it after this many seconds. Both apply to that one note.
 pub const PARAM_REGION_LEN: u32 = 0xFFFF_0002;
+/// With a region, for a playlist clip that fades: the lengths of its fades in seconds...
+pub const PARAM_FADE_IN: u32 = 0xFFFF_0003;
+pub const PARAM_FADE_OUT: u32 = 0xFFFF_0004;
+/// ...and how much of the clip comes before and after the region, when it repeats its sound.
+pub const PARAM_CLIP_BEFORE: u32 = 0xFFFF_0005;
+pub const PARAM_CLIP_AFTER: u32 = 0xFFFF_0006;
 
 /// Unified runtime interface over both built-in Rust plugins and external C-ABI plugins.
 pub trait PluginInstance: Send {

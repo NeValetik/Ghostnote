@@ -34,7 +34,7 @@ function strip(p: Project): Partial<Project> {
 }
 
 /** A clip by its values: the playlist fills in ones that were left out, which changes nothing. */
-const clipKey = (c: ArrangementClip) => [c.id, c.track, c.bar, c.pattern, c.length_bars, c.muted, c.offset_bars ?? 0];
+const clipKey = (c: ArrangementClip) => [c.id, c.track, c.bar, c.pattern, c.length_bars, c.muted, c.offset_bars ?? 0, c.fade_in_bars ?? 0, c.fade_out_bars ?? 0];
 
 const withoutPath = (c: Channel): Channel => ({ ...c, sample_path: null });
 

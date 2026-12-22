@@ -977,7 +977,7 @@ pub fn compose(args: &Value, plugins_dir: &Path) -> Result<Value> {
     // The pattern and length in bars of each file already used as an audio clip.
     let mut audio: BTreeMap<u32, (usize, f64)> = BTreeMap::new();
     let mut push_clip = |project: &mut Project, track: u32, bar: f64, pattern: usize, len: f64, offset_bars: f64| {
-        project.arrangement.push(ArrangementClip { id: next_id, track, bar, pattern, length_bars: len, muted: false, offset_bars });
+        project.arrangement.push(ArrangementClip { id: next_id, track, bar, pattern, length_bars: len, muted: false, offset_bars, fade_in_bars: 0.0, fade_out_bars: 0.0 });
         next_id += 1;
         end_bar = end_bar.max(bar + len);
     };

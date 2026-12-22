@@ -277,6 +277,11 @@ pub struct ArrangementClip {
     /// How far into the pattern the clip starts, in bars: a sound cropped from the left.
     #[serde(default)]
     pub offset_bars: f64,
+    /// Fades at the clip's ends, in bars. Only sounds have them, patterns play as they are.
+    #[serde(default)]
+    pub fade_in_bars: f64,
+    #[serde(default)]
+    pub fade_out_bars: f64,
 }
 
 /// What an automation clip moves. Mixer inserts are 1-based like `Channel::mixer_track`;
@@ -390,6 +395,8 @@ fn default_arrangement() -> Vec<ArrangementClip> {
         pattern,
         length_bars: 2.0,
         muted: false, offset_bars: 0.0,
+        fade_in_bars: 0.0,
+        fade_out_bars: 0.0,
     };
     vec![clip(1, 0, 0.0, 0), clip(2, 0, 2.0, 0), clip(3, 1, 4.0, 1)]
 }
@@ -795,6 +802,8 @@ mod delete_pattern_tests {
                 length_bars: 1.0,
                 muted: false,
                 offset_bars: 0.0,
+                fade_in_bars: 0.0,
+                fade_out_bars: 0.0,
             })
             .collect();
         p

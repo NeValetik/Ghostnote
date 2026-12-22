@@ -161,6 +161,9 @@ export interface ArrangementClip {
   muted: boolean;
   /** How far into the sound the clip starts, in bars (cropped from the left). */
   offset_bars?: number;
+  /** Fades at the ends of a sound, in bars. */
+  fade_in_bars?: number;
+  fade_out_bars?: number;
 }
 
 /** What an automation clip moves. Inserts are 1-based; `bus` 0 is Master. Mirrors the engine's enum. */

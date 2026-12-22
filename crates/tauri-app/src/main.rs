@@ -1394,6 +1394,8 @@ fn drop_sample_to_arrangement(
         pattern: pat_idx,
         length_bars: clip_bars,
         muted: false, offset_bars: 0.0,
+        fade_in_bars: 0.0,
+        fade_out_bars: 0.0,
     });
 
     daw.sync_active_pattern();
@@ -1484,6 +1486,8 @@ fn drop_plugin_to_arrangement(
         pattern: pat_idx,
         length_bars: 1.0,
         muted: false, offset_bars: 0.0,
+        fade_in_bars: 0.0,
+        fade_out_bars: 0.0,
     });
 
     daw.sync_active_pattern();

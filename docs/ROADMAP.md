@@ -37,7 +37,7 @@ says what is missing), `[ ]` is not started.
 - [x] Slicing by hits into a pattern
 - [~] Time-stretch that follows the song's tempo. Renders and exports are tested; still to be judged by ear while
       playing, and timed on long files
-- [ ] Fades and crossfades on playlist clips
+- [x] Fades and crossfades on playlist clips
 - [ ] Automation of send levels
 
 ## 5. Next

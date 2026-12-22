@@ -65,6 +65,8 @@ pub fn place_passes(project: &mut Project, track: u32, pattern: usize, passes: &
         length_bars: bars(p.length_steps),
         muted: false,
         offset_bars: bars(p.offset_steps),
+        fade_in_bars: 0.0,
+        fade_out_bars: 0.0,
     };
     let mut keeper = clip(last);
     let mut others: Vec<ArrangementClip> = earlier.iter().map(&mut clip).collect();
@@ -89,6 +91,9 @@ pub fn place_passes(project: &mut Project, track: u32, pattern: usize, passes: &
                 bar: from,
                 length_bars: to - from,
                 offset_bars: c.offset_bars + (from - c.bar),
+                // Fades stay at the ends they were made for.
+                fade_in_bars: if from > c.bar { 0.0 } else { c.fade_in_bars.min(to - from) },
+                fade_out_bars: if to < end(&c) { 0.0 } else { c.fade_out_bars.min(to - from) },
                 ..c.clone()
             };
             let from = if start - c.bar > SLIVER { start } else { c.bar };
@@ -192,7 +197,7 @@ mod tests {
     #[test]
     fn other_clips_are_never_touched() {
         let mut p = project();
-        let beat = ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 8.0, muted: false, offset_bars: 0.0 };
+        let beat = ArrangementClip { id: 1, track: 0, bar: 0.0, pattern: 0, length_bars: 8.0, muted: false, offset_bars: 0.0, fade_in_bars: 0.0, fade_out_bars: 0.0 };
         p.arrangement.push(beat.clone());
         let placed = place_passes(&mut p, 0, 1, &[pass(2.0, 2.0, 1.0)]);
         assert_eq!(placed[0].track, 1);

@@ -941,6 +941,9 @@ impl AudioState {
             for (note, started) in held.iter().enumerate() {
                 let Some(ev) = *started else { continue };
                 let region = ev.region.map(|r| (r.from * secs_per_step, r.len * secs_per_step));
+                for (id, value) in ev.region.and_then(|r| r.fade).iter().flat_map(|f| f.params(secs_per_step)) {
+                    ch.plugin.set_param(id, value);
+                }
                 if ch.plugin.resume_note(note as u8, ev.velocity, (at - ev.step) * secs_per_step, region) {
                     // The plugin released its old voices itself; this would cut the new one.
                     ch.events.retain(|e| !(e.sample_offset == 0 && matches!(e.kind, DspfEventKind::AllNotesOff)));
@@ -2296,6 +2299,8 @@ mod record_tests {
             length_bars: 2.0,
             muted: false,
             offset_bars: 0.0,
+            fade_in_bars: 0.0,
+            fade_out_bars: 0.0,
         });
         let render = |fx: usize| {
             let mut channels = [RenderChannel { channel_id: id, plugin: Box::new(Blip) }];
