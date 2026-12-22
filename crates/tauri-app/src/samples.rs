@@ -241,6 +241,9 @@ pub fn slice_to_pattern(state: State<AppState>, channel_id: u32, slices: Vec<f32
     let length = seconds(&original(&state, channel_id)?);
     let slices = clean_slices(slices, length)?;
     let mut daw = state.daw.lock().map_err(err)?;
+    if daw.project.channels.iter().any(|c| c.id == channel_id && daw.project.is_frozen(c)) {
+        return Err("Unfreeze this channel first".into());
+    }
     let id = daw.project.write_slices(channel_id, slices, length).ok_or("That channel is gone")?;
     if id != channel_id {
         let ch = daw.project.channels.iter().find(|c| c.id == id).cloned().ok_or("That channel is gone")?;

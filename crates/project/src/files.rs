@@ -114,6 +114,9 @@ pub struct ChannelFile {
     /// Where the sample is cut, in seconds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slices: Vec<f32>,
+    /// The channel with the recording that plays instead. Absent unless it is frozen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<u32>,
     /// Plugin parameters, sorted by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<Param>,

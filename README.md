@@ -74,6 +74,11 @@ warping. The aim is a fast, pattern-first workflow whose projects you can trust,
   spectrum and a loudness history on the master bus.
 - **Export.** Render to WAV or MP3, or export **stems**: one WAV per mixer track, all the same
   length. Export the song or a pattern as a **MIDI** file, and import `.mid` files as new patterns.
+- **Freeze.** Right-click a channel and choose **Freeze**: a recording of the instrument plays in the
+  song and its plugin is closed, which saves processor time. Its fader, pan, mixer track, effects and
+  the tempo can still be changed. The recording ends where the song ends, and in pattern mode a frozen
+  instrument is silent. After changing its notes choose **Freeze again**, or **Unfreeze** to have the
+  instrument back.
 - **MIDI input.** Pick a hardware controller in the status bar and play the selected instrument.
 - **Command line and MCP.** `ghostnote` renders, exports and checks projects without the app, and
   `ghostnote mcp` lets an AI agent do the same, including writing a whole song from a description

@@ -37,7 +37,7 @@ fn end(c: &ArrangementClip) -> f64 {
 }
 
 /// The first track from `from` on with nothing between two bars.
-fn free_track(project: &Project, from: u32, start: f64, stop: f64) -> u32 {
+pub(crate) fn free_track(project: &Project, from: u32, start: f64, stop: f64) -> u32 {
     let taken = |track: u32| {
         project.arrangement.iter().any(|c| c.track == track && c.bar < stop - 1.0e-6 && end(c) > start + 1.0e-6)
             || project.automation.iter().any(|c| c.track == track && c.bar < stop && c.bar + c.length_bars > start)

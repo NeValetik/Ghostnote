@@ -158,11 +158,15 @@ pub struct StartRecordingDto {
     stamp: String,
 }
 
-/// Where recordings are kept until the project is saved, which copies them into its file.
-fn recordings_dir(app: &AppHandle) -> Result<PathBuf, String> {
+/// Where the app keeps sounds it makes until the project is saved, which copies them into its file.
+pub fn sounds_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let path = app.path();
     let music = path.audio_dir().or_else(|_| path.document_dir()).or_else(|_| path.home_dir()).map_err(err)?;
-    Ok(music.join("Ghostnote").join("Recordings"))
+    Ok(music.join("Ghostnote"))
+}
+
+fn recordings_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(sounds_dir(app)?.join("Recordings"))
 }
 
 fn new_recording_path(dir: &Path, stamp: &str) -> PathBuf {
@@ -260,6 +264,7 @@ fn add_take(
         sample_path: Some(take.path.to_string_lossy().into_owned()),
         stretch: None,
         slices: Vec::new(),
+        frozen: None,
         plugin_path: None,
     });
     for pat in &mut project.patterns {

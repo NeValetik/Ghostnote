@@ -105,7 +105,7 @@ pub struct RenderedAudio {
     pub sample_rate: u32,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NoteEvent {
     /// For a sound on the playlist: the part of the file this note plays.
     pub region: Option<Region>,
@@ -308,6 +308,9 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
     // When each channel's sounds play, to tell where two of them overlap.
     let mut sounding: HashMap<u32, Vec<(f64, f64)>> = HashMap::new();
 
+    // Their recordings play instead.
+    let frozen: Vec<u32> = project.channels.iter().filter(|c| project.is_frozen(c)).map(|c| c.id).collect();
+
     for clip in audible_clips(project) {
         let pattern = &project.patterns[clip.pattern];
         let len = pattern.effective_len_steps() as f64;
@@ -315,6 +318,9 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
         let end = start + clip.length_bars * STEPS_PER_BAR as f64;
 
         if let Some(track) = audio_track(project, pattern) {
+            if frozen.contains(&track.channel_id) {
+                continue;
+            }
             let events = out.entry(track.channel_id).or_default();
             let (note, velocity) = (track.notes[0].pitch, track.notes[0].velocity);
             let spans = sounding.entry(track.channel_id).or_default();
@@ -338,7 +344,7 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
 
         let mut base = start;
         while base < end {
-            for track in &pattern.tracks {
+            for track in pattern.tracks.iter().filter(|t| !frozen.contains(&t.channel_id)) {
                 let events = out.entry(track.channel_id).or_default();
                 let mut add = |on: f64, off: f64, note: u8, velocity: f32| {
                     if on >= end {

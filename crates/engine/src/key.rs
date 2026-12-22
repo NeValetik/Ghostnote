@@ -24,6 +24,7 @@ fn has_pitch(ch: &Channel) -> bool {
 
 /// The key the song is most likely in, or `None` if there are too few notes to tell.
 pub fn song_key(project: &Project) -> Option<Key> {
+    let project = &project.thawed();
     let song = SongSchedule::build(project);
     let mut weight = [0.0f64; 12];
     let mut add = |note: u8, steps: f64| weight[note as usize % 12] += steps.clamp(0.25, 16.0);

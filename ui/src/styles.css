@@ -1306,6 +1306,23 @@ button {
   opacity: 0.4;
 }
 
+/* A recording plays instead of this instrument. */
+.rack-row.frozen-row .steps-grid,
+.rack-row.frozen-row .mini-piano-strip,
+.rack-row.frozen-row .channel-pill-name {
+  opacity: 0.5;
+}
+
+.channel-frozen {
+  flex-shrink: 0;
+  margin-right: 5px;
+  opacity: 0.8;
+}
+
+.channel-frozen.busy {
+  animation: spin 2s linear infinite;
+}
+
 /* Soft LED */
 .mute-led {
   width: 7px;

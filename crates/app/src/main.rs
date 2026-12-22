@@ -211,6 +211,7 @@ impl DepecheApp {
             sample_path: None,
             stretch: None,
             slices: Vec::new(),
+            frozen: None,
             plugin_path: None,
         };
         if let Some(init) = self.instantiate_for_channel(&ch) {

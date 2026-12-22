@@ -43,6 +43,10 @@ function channelChange(a: Channel[], b: Channel[]): string | null {
   if (a === b) return null;
   const added = b.filter((c) => !a.some((o) => o.id === c.id));
   const removed = a.filter((c) => !b.some((o) => o.id === c.id));
+  const frozen = b.find((c) => c.frozen != null && c.frozen !== (a.find((o) => o.id === c.id)?.frozen ?? null));
+  if (frozen) return `Froze ${frozen.name}`;
+  const thawed = b.find((c) => c.frozen == null && a.find((o) => o.id === c.id)?.frozen != null);
+  if (thawed) return `Unfroze ${thawed.name}`;
   if (added.length > 0) return added.length === 1 ? `Added ${added[0].name}` : `Added ${added.length} channels`;
   if (removed.length > 0) return removed.length === 1 ? `Removed ${removed[0].name}` : `Removed ${removed.length} channels`;
   const changed = b

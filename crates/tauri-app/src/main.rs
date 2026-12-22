@@ -18,6 +18,7 @@ use engine::{
 mod agent_clients;
 mod agents;
 mod document;
+mod freeze;
 mod history;
 mod midi_in;
 mod recording;
@@ -275,6 +276,8 @@ struct DawState {
     vst_info: HashMap<String, VstInfo>,
     /// Main-thread handles of loaded VSTs, by channel id, for their editor windows.
     editors: HashMap<u32, EditorHandle>,
+    /// What VSTs were set to when their channel was frozen or undone.
+    resting: HashMap<u32, Resting>,
     /// Open plugin editor windows, by channel id.
     editor_windows: HashMap<u32, EditorWindow>,
     /// Main-thread handles of loaded VST effects, by `(bus, slot)` (`bus == 0` = Master).
@@ -292,6 +295,25 @@ struct DawState {
     document: Option<ghostnote_project::Document>,
     recording: recording::RecordState,
     recovery: recovery::Recovery,
+}
+
+/// A VST that isn't loaded at the moment.
+struct Resting {
+    plugin_id: String,
+    state: vst_host::PluginState,
+    /// The channel's parameters at the time. Ones that were changed since are newer than `state`.
+    params: Vec<(u32, f32)>,
+}
+
+impl Resting {
+    fn wake(&self, ch: &Channel, editor: &EditorHandle, plugin: &mut dyn PluginInstance) {
+        if self.plugin_id != ch.plugin_id || !editor.set_state(&self.state) {
+            return;
+        }
+        for param in ch.param_values.iter().filter(|p| !self.params.contains(p)) {
+            plugin.set_param(param.0, param.1);
+        }
+    }
 }
 
 struct AppState {
@@ -336,6 +358,7 @@ impl DawState {
             vst_files,
             vst_info: HashMap::new(),
             editors: HashMap::new(),
+            resting: HashMap::new(),
             editor_windows: HashMap::new(),
             fx_editors: HashMap::new(),
             fx_editor_windows: HashMap::new(),
@@ -469,6 +492,9 @@ impl DawState {
                 for &(pid, val) in &ch.param_values {
                     inst.set_param(pid, val);
                 }
+                if let (Some(resting), Some(editor)) = (self.resting.remove(&ch.id), self.editors.get(&ch.id)) {
+                    resting.wake(ch, editor, &mut *inst);
+                }
                 Some(AudioChannelInit {
                     channel_id: ch.id,
                     plugin: inst,
@@ -595,7 +621,7 @@ impl DawState {
     ) -> RenderGraph {
         let mut channels = Vec::new();
         for ch in &project.channels {
-            if only.is_some_and(|ids| !ids.contains(&ch.id)) {
+            if only.is_some_and(|ids| !ids.contains(&ch.id)) || project.is_frozen(ch) {
                 continue;
             }
             match self.render_instance(ch, project.bpm, sample_rate) {
@@ -645,8 +671,10 @@ impl DawState {
             }
         })));
         self.release_all_editors();
+        self.resting.clear();
         self.engine.send(EngineCommand::ClearAllFx);
-        let channels = self.project.channels.clone();
+        let mut channels = self.project.channels.clone();
+        channels.retain(|c| !self.project.is_frozen(c));
         let mut inits = Vec::with_capacity(channels.len());
         for ch in &channels {
             if let Some(init) = self.instantiate_for_channel(ch) {
@@ -726,6 +754,9 @@ impl DawState {
             if !restored {
                 for &(pid, val) in &ch.param_values {
                     inst.set_param(pid, val);
+                }
+                if let Some(resting) = self.resting.get(&ch.id) {
+                    resting.wake(ch, &copy, &mut *inst);
                 }
             }
             return Ok(inst);
@@ -1145,6 +1176,7 @@ fn add_channel(
         sample_path: None,
         stretch: None,
         slices: Vec::new(),
+        frozen: None,
         plugin_path: None,
     };
 
@@ -1183,6 +1215,7 @@ fn add_vst_channel(
         sample_path: None,
         stretch: None,
         slices: Vec::new(),
+        frozen: None,
         plugin_path: Some(file.path.to_string_lossy().into_owned()),
     };
     // Loaded here, on the main thread, before the audio thread ever sees it.
@@ -1270,6 +1303,7 @@ fn add_sample_channel(
         sample_path: Some(path),
         stretch: None,
         slices: Vec::new(),
+        frozen: None,
         plugin_path: None,
     };
     let init = daw
@@ -1340,6 +1374,7 @@ fn drop_sample_to_arrangement(
             sample_path: Some(path.clone()),
             stretch: None,
             slices: Vec::new(),
+            frozen: None,
             plugin_path: None,
         };
         let init = daw
@@ -1448,6 +1483,7 @@ fn drop_plugin_to_arrangement(
             sample_path: None,
             stretch: None,
             slices: Vec::new(),
+            frozen: None,
             plugin_path: None,
         };
         if let Some(init) = daw.instantiate_for_channel(&ch) {
@@ -1532,6 +1568,9 @@ fn replace_channel_sample(
         return Err(format!("Channel {channel_id} not found"));
     };
     daw.release_editor(channel_id);
+    if daw.project.is_frozen(&daw.project.channels[idx]) {
+        return Err(format!("Unfreeze {} first", daw.project.channels[idx].name));
+    }
     let mut updated = daw.project.channels[idx].clone();
     updated.name = clean_name;
     updated.plugin_id = SAMPLER_ID.into();
@@ -1567,6 +1606,9 @@ fn replace_channel_plugin(
         return Err(format!("Channel {channel_id} not found"));
     };
 
+    if daw.project.is_frozen(&daw.project.channels[idx]) {
+        return Err(format!("Unfreeze {} first", daw.project.channels[idx].name));
+    }
     let mut updated = daw.project.channels[idx].clone();
     updated.sample_path = None;
     updated.stretch = None;
@@ -1644,7 +1686,7 @@ fn duplicate_channels(state: State<AppState>, channel_ids: Vec<u32>) -> Result<P
         };
         let id = daw.project.alloc_channel_id();
         let name = unique_channel_name(&daw.project, &src.name);
-        let ch = Channel { id, name, ..src.clone() };
+        let ch = Channel { id, name, frozen: None, ..src.clone() };
 
         let Some(init) = daw.instantiate_for_channel(&ch) else {
             return Err(format!("Could not copy {}: its plugin failed to load", src.name));
@@ -1707,6 +1749,12 @@ fn remove_channel(state: State<AppState>, channel_id: u32) -> Result<Project, St
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
     if daw.project.channels.len() <= 1 {
         return Err("Cannot remove the last channel".into());
+    }
+    // Without its recording a frozen instrument plays itself again.
+    if daw.project.frozen_behind(channel_id).is_some() {
+        daw.unfreeze(channel_id)?;
+        update_channel_ids(&state, &daw.project);
+        return Ok(daw.project.clone());
     }
     daw.release_editor(channel_id);
     daw.project.channels.retain(|c| c.id != channel_id);
@@ -2505,6 +2553,9 @@ fn open_plugin_editor(
         .iter()
         .find(|c| c.id == channel_id)
         .ok_or("No such channel")?;
+    if daw.project.is_frozen(ch) {
+        return Err(format!("{} is frozen: unfreeze it to change its sound", ch.name));
+    }
     let plugin_name = daw
         .vst_info
         .get(&ch.plugin_id)
@@ -2906,6 +2957,7 @@ fn fresh_project(name: &str, sample_folders: &[PathBuf]) -> Project {
                 sample_path: Some(path.to_string_lossy().into_owned()),
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
             });
         }
@@ -3248,6 +3300,8 @@ fn main() {
             duplicate_channels,
             list_audio_outputs,
             set_audio_output,
+            freeze::freeze_channel,
+            freeze::unfreeze_channel,
             recording::list_audio_inputs,
             recording::open_audio_input,
             recording::close_audio_input,

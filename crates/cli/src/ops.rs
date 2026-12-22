@@ -600,6 +600,7 @@ pub fn midi_import(l: &mut Loaded, h: &mut Headless, midi: &Path, save: bool) ->
             sample_path: None,
             stretch: None,
             slices: Vec::new(),
+            frozen: None,
             plugin_path: None,
         });
         if let Some(ch) = l.project.channels.last_mut() {

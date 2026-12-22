@@ -68,6 +68,7 @@ pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
             sample: samples.get(&ch.id).cloned(),
             stretch: ch.stretch,
             slices: ch.slices.clone(),
+            frozen: ch.frozen,
             params: params_of(&ch.param_values),
         };
         out.insert(channel_file_name(ch.id, &ch.name), to_json(&file));
@@ -482,6 +483,7 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
                 sample_path,
                 stretch: f.stretch,
                 slices: f.slices,
+                frozen: f.frozen,
                 plugin_path: None, // resolved from the plugin id by the app
             }
         })

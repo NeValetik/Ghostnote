@@ -160,6 +160,7 @@ impl Project {
         let bpm = self.bpm;
         let ch = self.channels.iter_mut().find(|c| c.id == id)?;
         ch.slices = slices;
+        ch.frozen = None;
         let notes = slice_notes(&ch.slices, ch.stretch_ratio(bpm), seconds, bpm);
         let notes = notes
             .into_iter()

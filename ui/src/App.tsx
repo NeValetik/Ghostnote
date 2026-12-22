@@ -62,6 +62,7 @@ import { MidiInputMenu } from "./components/MidiInputMenu";
 import { RecordControls } from "./components/RecordControls";
 import { useNoteRecorder, type NoteRecorder } from "./noteRecorder";
 import { useRecorder, type Recorder } from "./recorder";
+import { frozenBehind, isFrozen, useFreeze } from "./useFreeze";
 
 const QWERTY_KEY_MAP: Record<string, number> = {
   KeyZ: 0,
@@ -507,6 +508,8 @@ export const App: React.FC = () => {
     });
     return () => vcsActions.setReloadHandler(null);
   }, []);
+
+  const freezing = useFreeze({ project, setProject, setHint: setHintText, select: setSelectedChannelId });
 
   const recorder = useRecorder({
     project,
@@ -1107,6 +1110,11 @@ export const App: React.FC = () => {
   };
 
   const handleAuditionChannel = (channelId: number) => {
+    const ch = project?.channels.find((c) => c.id === channelId);
+    if (project && ch && isFrozen(project.channels, ch)) {
+      setHintText(`${ch.name} is frozen: unfreeze it to play it`);
+      return;
+    }
     void dawBridge.previewNoteOn(channelId, 60, 0.85);
     window.setTimeout(() => void dawBridge.previewNoteOff(channelId, 60), 220);
   };
@@ -1204,6 +1212,7 @@ export const App: React.FC = () => {
       onRemoveChannel={handleRemoveChannel}
       onRemoveChannels={handleRemoveChannels}
       onDuplicateChannels={handleDuplicateChannels}
+              freezing={freezing}
       onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
       onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
       onSetPatternSteps={handleSetPatternSteps}
@@ -1442,7 +1451,11 @@ export const App: React.FC = () => {
           remove: () => handleRemoveChannel(ch.id),
           openPlugin: () => handleOpenPluginEditor(ch.id),
           openRoll: () => handleSetEditorMode("roll"),
+          frozen: isFrozen(project.channels, ch) || !!frozenBehind(project.channels, ch.id),
+          freeze: () => void freezing.freeze(frozenBehind(project.channels, ch.id)?.id ?? ch.id),
+          unfreeze: () => void freezing.unfreeze(ch.id),
         })(project.channels.find((c) => c.id === selectedChannelId)),
+      cancelFreeze: freezing.busy != null ? freezing.cancel : undefined,
       editorExpanded,
       toggleEditorExpanded: () => setEditorExpanded((v) => !v),
       addSampleFolder: handleAddSampleFolder,
@@ -1646,6 +1659,7 @@ export const App: React.FC = () => {
               onRemoveChannel={handleRemoveChannel}
               onRemoveChannels={handleRemoveChannels}
               onDuplicateChannels={handleDuplicateChannels}
+              freezing={freezing}
               onFillSteps={(id, n) => void dawBridge.fillSteps(id, n).then(setProject)}
               onClearChannelSteps={(id) => void dawBridge.clearChannelSteps(id).then(setProject)}
               onSetPatternSteps={handleSetPatternSteps}

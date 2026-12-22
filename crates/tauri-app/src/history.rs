@@ -5,11 +5,16 @@
 use engine::{Channel, EffectSlot, EngineCommand, FX_SLOTS, Project, RecordPhase};
 use tauri::State;
 
-use super::{AppState, DawState, ParamInfoDto, update_channel_ids};
+use super::{AppState, DawState, ParamInfoDto, Resting, update_channel_ids};
 
 /// What a channel plays: when this differs, its instrument has to be loaded again.
 fn same_source(a: &Channel, b: &Channel) -> bool {
     a.plugin_id == b.plugin_id && a.sample_path == b.sample_path && a.plugin_path == b.plugin_path
+}
+
+/// Whether the channel has an instrument running: a frozen one doesn't.
+fn runs(channels: &[Channel], ch: &Channel) -> bool {
+    !ch.frozen.is_some_and(|by| channels.iter().any(|c| c.id == by))
 }
 
 /// The parameter changes that lead from `now` to `then`. One that `then` doesn't mention goes back
@@ -30,13 +35,24 @@ fn param_changes(now: &[(u32, f32)], then: &[(u32, f32)], defaults: &[ParamInfoD
 impl DawState {
     fn apply_channels(&mut self, now: &[Channel], then: &[Channel]) {
         for old in now {
-            if !then.iter().any(|c| c.id == old.id && same_source(c, old)) {
+            if !runs(now, old) {
+                continue;
+            }
+            if !then.iter().any(|c| c.id == old.id && same_source(c, old) && runs(then, c)) {
+                // It comes back as it was, with what only its own window can set.
+                if let Some(state) = self.editors.get(&old.id).and_then(|e| e.get_state()).filter(|_| old.frozen.is_none()) {
+                    let resting = Resting { plugin_id: old.plugin_id.clone(), state, params: old.param_values.clone() };
+                    self.resting.insert(old.id, resting);
+                }
                 self.release_editor(old.id);
                 self.engine.send(EngineCommand::RemoveChannel(old.id));
             }
         }
         for ch in then {
-            let Some(old) = now.iter().find(|c| c.id == ch.id && same_source(c, ch)) else {
+            if !runs(then, ch) {
+                continue;
+            }
+            let Some(old) = now.iter().find(|c| c.id == ch.id && same_source(c, ch) && runs(now, c)) else {
                 if let Some(init) = self.instantiate_for_channel(ch) {
                     self.engine.send(EngineCommand::AddChannel(init));
                 }

@@ -256,6 +256,7 @@ fn looks_like_drums(ch: &Channel) -> bool {
 /// The whole arrangement as a format-1 file: a tempo track and one track per instrument that
 /// plays. Notes follow the playlist exactly, swing included.
 pub fn write_song(project: &Project) -> Result<Vec<u8>, String> {
+    let project = &project.thawed();
     let song = SongSchedule::build(project);
     if song.length_steps <= 0.0 {
         return Err("The arrangement is empty: place some patterns on the playlist first".into());
@@ -831,6 +832,7 @@ mod tests {
             sample_path: None,
             stretch: None,
             slices: Vec::new(),
+            frozen: None,
             plugin_path: None,
         });
         let idx = apply_import(&mut p, &plan, &[id]).unwrap();
@@ -871,6 +873,7 @@ mod tests {
             sample_path: None,
             stretch: None,
             slices: Vec::new(),
+            frozen: None,
             plugin_path: None,
         });
         apply_import(&mut p, &plan, &[id]).unwrap();

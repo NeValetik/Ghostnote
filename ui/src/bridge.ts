@@ -1794,6 +1794,23 @@ export const dawBridge = {
     if (isTauri) return invoke<void>("cancel_export");
   },
 
+  /** Replaces an instrument by a recording of it. Null if it was cancelled (`cancelExport`). */
+  async freezeChannel(channelId: number): Promise<Project | null> {
+    if (isTauri) return invoke<Project | null>("freeze_channel", { channelId });
+    throw "Freezing needs the desktop app";
+  },
+
+  async unfreezeChannel(channelId: number): Promise<Project> {
+    if (isTauri) return invoke<Project>("unfreeze_channel", { channelId });
+    throw "Freezing needs the desktop app";
+  },
+
+  onFreezeProgress(cb: (p: number) => void): () => void {
+    if (!isTauri) return () => {};
+    const stop = listen<number>("freeze-progress", (ev) => cb(ev.payload));
+    return () => void stop.then((fn) => fn());
+  },
+
   /** Export progress (0..1), then done or failed. */
   onExportEvents(handlers: {
     progress: (p: number) => void;
@@ -2146,7 +2163,7 @@ export const dawBridge = {
       const base = src.name.replace(/ \d+$/, "");
       let n = 2;
       while (mockProject.channels.some((c) => c.name === `${base} ${n}`)) n++;
-      mockProject.channels.splice(idx + 1, 0, { ...structuredClone(src), id, name: `${base} ${n}` });
+      mockProject.channels.splice(idx + 1, 0, { ...structuredClone(src), id, name: `${base} ${n}`, frozen: null });
       for (const pat of mockProject.patterns) {
         const tr = pat.tracks.find((t) => t.channel_id === srcId);
         const copy = tr

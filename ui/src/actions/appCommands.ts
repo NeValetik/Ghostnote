@@ -42,7 +42,9 @@ export interface AppCommandContext {
   setPatternSteps: (steps: number) => void;
   deletePattern: () => void;
   /** The selected channel. */
-  channel?: { muted: boolean; solo: boolean; toggleMute: () => void; toggleSolo: () => void; duplicate: () => void; remove: () => void; openPlugin: () => void; openRoll: () => void };
+  channel?: { muted: boolean; solo: boolean; toggleMute: () => void; toggleSolo: () => void; duplicate: () => void; remove: () => void; openPlugin: () => void; openRoll: () => void; frozen: boolean; freeze: () => void; unfreeze: () => void };
+  /** Stops the freeze that is running, if there is one. */
+  cancelFreeze?: () => void;
   editorExpanded: boolean;
   toggleEditorExpanded: () => void;
   addSampleFolder: () => void;
@@ -126,6 +128,9 @@ export function appCommands(c: AppCommandContext): AppCommand[] {
         { id: "channel.mute", title: "Mute selected channel", group: "Channel", keywords: "silence выключить канал заглушить мьют", checked: ch.muted, run: ch.toggleMute },
         { id: "channel.solo", title: "Solo selected channel", group: "Channel", keywords: "only соло только канал", checked: ch.solo, run: ch.toggleSolo },
         { id: "channel.duplicate", title: "Duplicate selected channel", group: "Channel", keywords: "copy clone дублировать копировать канал", run: ch.duplicate },
+        { id: "channel.freeze", title: ch.frozen ? "Freeze the selected channel again" : "Freeze the selected channel", group: "Channel", keywords: "bounce render audio cpu performance flatten заморозить заморозка канал дорожку в аудио процессор нагрузка", run: ch.freeze },
+        ...(ch.frozen ? [{ id: "channel.unfreeze", title: "Unfreeze the selected channel", group: "Channel", keywords: "thaw live instrument разморозить канал дорожку вернуть инструмент", run: ch.unfreeze }] : []),
+        ...(c.cancelFreeze ? [{ id: "channel.cancelFreeze", title: "Cancel freezing", group: "Channel", keywords: "stop отменить остановить заморозку", run: c.cancelFreeze }] : []),
         { id: "channel.remove", title: "Remove selected channel", group: "Channel", keywords: "delete удалить убрать канал", run: ch.remove },
         { id: "channel.plugin", title: "Open the selected channel's plugin", group: "Channel", keywords: "vst synth window editor открыть плагин инструмент окно", run: ch.openPlugin },
         { id: "channel.roll", title: "Open the selected channel in the piano roll", group: "Channel", keywords: "notes edit открыть ноты канала канал пианоролл", run: ch.openRoll },

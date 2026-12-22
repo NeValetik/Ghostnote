@@ -209,6 +209,7 @@ impl Ctx<'_> {
                     sample_path,
                     stretch: None,
                     slices: Vec::new(),
+                    frozen: None,
                     plugin_path: found.path.map(|f| f.to_string_lossy().into_owned()),
                 });
                 for pat in &mut p.patterns {
@@ -435,6 +436,7 @@ pub fn describe(p: &Project, only: Option<&str>) -> Result<Value> {
         channels.push(json!({
             "name": c.name, "plugin": c.plugin_id, "sample": c.sample_path, "volume": round(c.volume), "pan": round(c.pan),
             "muted": c.muted, "solo": c.solo, "mixer_track": c.mixer_track, "effects": fx,
+            "frozen": p.is_frozen(c),
         }));
     }
     let clips: Vec<Value> = p

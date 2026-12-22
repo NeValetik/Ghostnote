@@ -239,6 +239,9 @@ pub struct Channel {
     /// the first slice, the next key the second, and so on. Empty: the whole sample, pitched by note.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slices: Vec<f32>,
+    /// The channel with the recording that plays in this one's place while it is frozen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<u32>,
     /// File of an external VST2/VST3 plugin, so projects reopen it even if scanning changes.
     #[serde(default)]
     pub plugin_path: Option<String>,
@@ -459,6 +462,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![(0, 48.0), (1, 175.0), (2, 260.0), (3, 28.0)],
             },
@@ -475,6 +479,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![(0, 185.0), (1, 75.0), (2, 165.0), (3, 22.0)],
             },
@@ -491,6 +496,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![(0, 48.0), (1, 72.0), (2, 48.0)],
             },
@@ -507,6 +513,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![(0, 175.0), (1, 10.0), (2, 58.0)],
             },
@@ -523,6 +530,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![
                     (0, 0.0),    // Saw
@@ -548,6 +556,7 @@ impl Project {
                 sample_path: None,
                 stretch: None,
                 slices: Vec::new(),
+                frozen: None,
                 plugin_path: None,
                 param_values: vec![
                     (0, 1.0),    // Square
@@ -677,6 +686,10 @@ impl Project {
             ins.effects.resize(FX_SLOTS, None);
         }
         self.master_effects.resize(FX_SLOTS, None);
+        let ids: Vec<u32> = self.channels.iter().map(|c| c.id).collect();
+        for ch in &mut self.channels {
+            ch.frozen = ch.frozen.filter(|by| *by != ch.id && ids.contains(by));
+        }
         self.markers.retain(|m| m.bar.is_finite() && m.bar >= 0.0);
         self.markers.sort_by(|a, b| a.bar.total_cmp(&b.bar));
         crate::routing::sanitize(&mut self.mixer, &mut self.master_effects);

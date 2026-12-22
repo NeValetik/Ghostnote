@@ -60,6 +60,8 @@ export interface Channel {
   stretch?: SampleStretch | null;
   /** Where the sample is cut, in seconds of the file; note 60 plays the first slice. */
   slices?: number[];
+  /** The channel with the recording that plays in this one's place while it is frozen. */
+  frozen?: number | null;
 }
 
 export interface SampleStretch {

@@ -905,6 +905,7 @@ pub(crate) fn build(req: &Request, name: &str, plugins_dir: &Path) -> Result<Bui
             sample_path,
             stretch: None,
             slices: Vec::new(),
+            frozen: None,
             plugin_path: found.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
         });
         by_name.insert(key(&spec.name), id);

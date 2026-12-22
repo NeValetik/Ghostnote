@@ -593,10 +593,12 @@ fn a_stretched_and_sliced_sample_survives_saving() {
     let stretch = engine::SampleStretch { mode: engine::StretchMode::FollowTempo, source_bpm: 92.5, ratio: 1.0 };
     p.channels[0].stretch = Some(stretch);
     p.channels[0].slices = vec![0.0, 0.25, 1.125];
+    p.channels[0].frozen = Some(p.channels[1].id);
     save(&mut p, dir.path()).unwrap();
     let (back, _) = load(dir.path()).unwrap();
     assert_eq!((back.channels[0].stretch, &back.channels[0].slices), (Some(stretch), &p.channels[0].slices));
     assert!(back.channels[1].stretch.is_none() && back.channels[1].slices.is_empty());
+    assert_eq!((back.channels[0].frozen, back.channels[1].frozen), (Some(p.channels[1].id), None));
 }
 
 #[test]

@@ -17,6 +17,7 @@
 - MIDI files keep their toms, cymbals, open hats and percussion when imported, and exported drums use the General MIDI notes, so other programs play the right ones.
 - A project can have 128 patterns instead of 8.
 - Record notes into the pattern with Shift+N, from a MIDI keyboard or the computer keyboard. Recording starts with the first note and goes round after round; notes snap to the grid you choose, and the pattern can loop over 2, 4 or 8 bars meanwhile (Settings > Keyboard). The sustain pedal works.
+- Freeze an instrument from its right-click menu, or by searching for "freeze": a recording of it plays in the song, and the plugin is closed, so heavy projects run lighter. Fader, pan, mixer track and effects stay adjustable, and the tempo too. Unfreeze it to change its notes or sound.
 - Note tools in the piano roll: turn notes into chords (also in the chosen scale), arpeggios and strums, or humanize their timing and velocity. You see the result before you apply it.
 - Song markers: name the parts of a song above the playlist, click one to play from it, drag to move it. They are saved in the project, and agents can set them.
 - Fades on the sounds of the playlist: drag the dots in the corners of a clip. Pull the edge of a sound over the one next to it to crossfade them. Exports and stems have them too.
