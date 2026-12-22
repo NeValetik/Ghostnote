@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 
 import { openAbout } from "./AboutDialog";
+import { runCommand } from "../actions/commandStore";
+import { formatShortcut, shortcutFor } from "../actions/keybindings";
+import { openDialog } from "../dialogs/dialogStore";
+import { AccountButton } from "../account";
 import {
+  Search,
   Play,
   Pause,
   Square,
@@ -18,6 +23,14 @@ import type { ExportFormat, PluginDescriptor, Project, Telemetry, WorkspaceView 
 import { DEMO_SONGS, type DemoSongId } from "../bridge";
 import { Knob } from "./Knob";
 import { WindowControls } from "./WindowControls";
+
+const keysOf = (id: string) => {
+  const keys = shortcutFor(id);
+  return keys ? formatShortcut(keys) : "";
+};
+/** The keys of a command, as the user has them set. */
+const Keys: React.FC<{ of: string }> = ({ of }) => <span className="menu-meta">{keysOf(of)}</span>;
+const tip = (label: string, id: string) => (keysOf(id) ? `${label} (${keysOf(id)})` : label);
 
 /** Project title: looks like a text field at rest, edits in place on click. Enter saves, Esc cancels. */
 const ProjectNameField: React.FC<{ name: string; onRename: (name: string) => void }> = ({ name, onRename }) => {
@@ -320,7 +333,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
                 </button>
                 <button onClick={run(onSaveProjectFile ?? (() => {}))}>
                   <span>Save</span>
-                  <span className="menu-meta">Ctrl+S</span>
+                  <Keys of="file.save" />
                 </button>
                 <button onClick={run(onSaveVersion ?? (() => {}))}>
                   <span>Save version…</span>
@@ -390,8 +403,23 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
       case "edit":
         return (
           <>
+            <button onClick={run(() => runCommand("edit.undo"))}>
+              <span>Undo</span>
+              <Keys of="edit.undo" />
+            </button>
+            <button onClick={run(() => runCommand("edit.redo"))}>
+              <span>Redo</span>
+              <Keys of="edit.redo" />
+            </button>
+            <button onClick={run(() => runCommand("view.edits"))}>Edit history</button>
+            <div className="menu-sep" />
             <button onClick={run(onClonePattern)}>Clone pattern</button>
             <button onClick={run(onClearPattern)}>Clear pattern</button>
+            <div className="menu-sep" />
+            <button onClick={run(() => void openDialog("settings"))}>
+              <span>Settings…</span>
+              <Keys of="app.settings" />
+            </button>
           </>
         );
       case "add":
@@ -432,23 +460,25 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           <>
             <button className={view === "studio" ? "active" : ""} onClick={run(() => onSetView("studio"))}>
               <span>Studio</span>
-              <span className="menu-meta">F5</span>
+              <Keys of="view.playlist" />
             </button>
             <button className={view === "rack" ? "active" : ""} onClick={run(() => onSetView("rack"))}>
               <span>Channel rack</span>
-              <span className="menu-meta">F6</span>
+              <Keys of="view.rackOnly" />
             </button>
             <button className={view === "roll" ? "active" : ""} onClick={run(() => onSetView("roll"))}>
               <span>Piano roll</span>
-              <span className="menu-meta">F7</span>
+              <Keys of="view.switchEditor" />
             </button>
             <div className="menu-sep" />
             <button onClick={run(onToggleMixer)}>
               <span>Mixer</span>
+              <Keys of="view.mixer" />
               <span className={`menu-check ${showMixer ? "on" : ""}`} />
             </button>
             <button onClick={run(onToggleBrowser)}>
               <span>Browser</span>
+              <Keys of="view.browser" />
               <span className={`menu-check ${showBrowser ? "on" : ""}`} />
             </button>
             <button onClick={run(onToggleRack)}>
@@ -464,8 +494,8 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
               <span className={`menu-check ${showDeviceRack ? "on" : ""}`} />
             </button>
             <button onClick={run(onToggleGit)}>
-              <span>Source control</span>
-              <span className="menu-meta">Ctrl+Shift+G</span>
+              <span>Versions</span>
+              <Keys of="view.git" />
               <span className={`menu-check ${showGit ? "on" : ""}`} />
             </button>
             <button onClick={run(onToggleMeters)}>
@@ -489,12 +519,14 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
       case "help":
         return (
           <>
-            <button
-              onClick={run(() =>
-                onSetHint("Space play · Shift+R record · F5 studio · F6 rack · F7 piano roll · F9 mixer · Alt+F8 browser · [ ] octave")
-              )}
-            >
-              Keyboard shortcuts
+            <button onClick={run(() => void openDialog("search"))}>
+              <span>Search commands…</span>
+              <Keys of="app.search" />
+            </button>
+            <button onClick={run(() => void openDialog("guides"))}>Guides</button>
+            <button onClick={run(() => void openDialog("shortcuts"))}>
+              <span>Keyboard shortcuts…</span>
+              <Keys of="app.shortcuts" />
             </button>
             <button onClick={run(() => openAbout("news"))}>What's new</button>
             <button onClick={run(() => openAbout("about"))}>About Ghostnote</button>
@@ -589,7 +621,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           <button
             className={editorMode === "playlist" ? "active" : ""}
             onClick={() => onSetEditorMode("playlist")}
-            title="Composition (F5)"
+            title={tip("Composition", "view.playlist")}
           >
             <ListMusic size={13} />
             <span className="view-switch-label">Compose</span>
@@ -597,12 +629,16 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           <button
             className={editorMode === "roll" ? "active" : ""}
             onClick={() => onSetEditorMode("roll")}
-            title="Piano roll (F7)"
+            title={tip("Piano roll", "view.switchEditor")}
           >
             <Music size={13} />
             <span className="view-switch-label">Piano roll</span>
           </button>
         </div>
+
+        <button className="icon-btn" onClick={() => void openDialog("search")} title={`Search commands, windows and settings (${keysOf("app.search")})`}>
+          <Search size={14} />
+        </button>
 
         <span className="tb-sep" />
 
@@ -626,21 +662,21 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
         <button
           className={`icon-btn ${showBrowser ? "active" : ""}`}
           onClick={onToggleBrowser}
-          title="Browser (Alt+F8)"
+          title={tip("Browser", "view.browser")}
         >
           <PanelLeft size={14} />
         </button>
         <button
           className={`icon-btn ${view === "rack" ? "active" : ""}`}
           onClick={() => onSetView(view === "rack" ? "studio" : "rack")}
-          title="Channel rack (F6)"
+          title={tip("Channel rack", "view.rackOnly")}
         >
           <Grid3X3 size={14} />
         </button>
         <button
           className={`icon-btn ${showMixer ? "active" : ""}`}
           onClick={onToggleMixer}
-          title="Mixer (F9)"
+          title={tip("Mixer", "view.mixer")}
         >
           <Sliders size={14} />
         </button>
@@ -666,6 +702,7 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
           />
         </div>
 
+        <AccountButton />
         <WindowControls />
       </div>
     </header>

@@ -13,21 +13,37 @@ import { TopMenuBar } from "./components/TopMenuBar";
 import { DockWorkspace } from "./components/DockWorkspace";
 import { SourceControlView } from "./components/SourceControlView";
 import { MetersView } from "./components/MetersView";
-import { MissingPluginsDialog } from "./components/MissingPluginsDialog";
-import { PluginFoldersDialog } from "./components/PluginFoldersDialog";
-import { vcsApi, type OpenedProject, type PluginNeed } from "./vcs/vcsApi";
+import { vcsApi, type OpenedProject } from "./vcs/vcsApi";
 import { vcsActions, useVcs } from "./vcs/vcsStore";
-import { SaveVersionDialog } from "./components/SaveVersionDialog";
-import { AboutDialog } from "./components/AboutDialog";
-import { GitBranch } from "lucide-react";
+import { VersionNotice } from "./components/AboutDialog";
+import { DialogHost } from "./dialogs/DialogHost";
+import { appDialogs } from "./dialogs/appDialogs";
+import { isDialogOpen, onDialogProblem, openDialog } from "./dialogs/dialogStore";
+import { provideCommands } from "./actions/commandStore";
+import { runShortcut } from "./actions/keybindings";
+import { appCommands } from "./actions/appCommands";
+import { searchDialogs } from "./actions/CommandSearch";
+import { shortcutDialogs } from "./actions/ShortcutsDialog";
+import { settingsDialogs } from "./settings/SettingsDialog";
+import { getSetting, setSetting, useSetting } from "./settings/settings";
+import { useAppearance } from "./settings/useAppearance";
+import { editHistory } from "./history";
+import { EditHistoryView } from "./history/EditHistoryView";
+import { useAutosave } from "./recovery/useAutosave";
+import { recoveryDialogs } from "./recovery";
+import { accountDialogs } from "./account";
+import { GuideOverlay, firstVisit, guideDialogs } from "./guides";
+import { sampleDialogs } from "./samples";
+import { GitBranch, Settings } from "lucide-react";
 import { DEPECHE_EQ_ID } from "./types";
 import { EffectWindow, ParamWindow } from "./components/EffectWindow";
+import { SidechainPicker } from "./components/InsertRouting";
+import { takesSidechain } from "./routing";
 import type {
   ArrangementClip,
   AutomationClip,
   AutomationTarget,
   Channel,
-  ExportFormat,
   BrowserNode,
   MixerInsert,
   PianoNote,
@@ -39,7 +55,6 @@ import type {
 } from "./types";
 import { PaneFocusContext, type PaneId } from "./paneFocus";
 import { EditorTabStrip, useEditorTabs } from "./components/EditorTabs";
-import { ExportDialog } from "./components/ExportDialog";
 import { AudioOutputMenu, savedAudioOutput } from "./components/AudioOutputMenu";
 import { MidiInputMenu } from "./components/MidiInputMenu";
 import { RecordControls } from "./components/RecordControls";
@@ -88,6 +103,8 @@ const EMPTY_TELEMETRY: Telemetry = {
   insert_peaks: [],
 };
 
+const LAST_FILE_KEY = "ghostnote.lastFile";
+
 export const App: React.FC = () => {
   const [project, setProject] = useState<Project | null>(null);
   const [plugins, setPlugins] = useState<PluginDescriptor[]>([]);
@@ -102,7 +119,6 @@ export const App: React.FC = () => {
   const [view, setView] = useState<WorkspaceView>("studio");
   const [automationEditId, setAutomationEditId] = useState<number | null>(null);
   const [songMode, setSongMode] = useState(false);
-  const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
   const [showEditor, setShowEditor] = useState(true);
   // The main pane's tabs: the playlist, and piano rolls (VS Code-style preview / pinned).
   // Opening one on purpose brings the editor window back if it was closed.
@@ -114,6 +130,7 @@ export const App: React.FC = () => {
   const [showMixer, setShowMixer] = useState(true);
   const [showDeviceRack, setShowDeviceRack] = useState(false);
   const [showGit, setShowGit] = useState(false);
+  const [showEdits, setShowEdits] = useState(false);
   const [showMeters, setShowMeters] = useState(false);
   const vcs = useVcs();
   const [editorExpanded, setEditorExpanded] = useState(false);
@@ -152,10 +169,12 @@ export const App: React.FC = () => {
     setFxWindows((cur) => cur.filter((w) => !gone.includes(w)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, fxWindows]);
-  const [qwertyEnabled, setQwertyEnabled] = useState(true);
+  const qwertyEnabled = useSetting("input.qwerty");
+  const showStatusBar = useSetting("layout.statusBar");
+  useAppearance();
   const [focusedPane, setFocusedPane] = useState<PaneId | null>("rack");
   const paneFocus = useMemo(() => ({ focused: focusedPane, setFocused: setFocusedPane }), [focusedPane]);
-  const [qwertyOctave, setQwertyOctave] = useState(3);
+  const [qwertyOctave, setQwertyOctave] = useState(() => getSetting("input.octave"));
 
   const telemetryRef = useRef<Telemetry>(EMPTY_TELEMETRY);
   /** The recorder, for callbacks made before it (set below on every render). */
@@ -266,84 +285,19 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // Ctrl+S saves from anywhere, even inside a text field.
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.code === "KeyS") {
-        e.preventDefault();
-        void saveProjectRef.current();
-        return;
-      }
+      if (isDialogOpen()) return;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+      if (runShortcut(e, typing) || typing) return;
 
       // Ctrl+A belongs to the focused panel; never select the whole page's text.
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyA") {
         e.preventDefault();
         return;
       }
-
-      if (e.code === "Escape" && editorExpanded && !exportFormat) {
+      if (e.code === "Escape" && editorExpanded) {
         e.preventDefault();
         setEditorExpanded(false);
-        return;
-      }
-
-      if (e.code === "Space") {
-        e.preventDefault();
-        handleTogglePlay();
-        return;
-      }
-      if (e.code === "KeyR" && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        if (!e.repeat) recorderRef.current?.toggle();
-        return;
-      }
-      if (e.code === "F5") {
-        e.preventDefault();
-        setView("studio");
-        editors.showPlaylist();
-        return;
-      }
-      if (e.code === "F6") {
-        e.preventDefault();
-        setEditorExpanded(false);
-        setView((v) => (v === "rack" ? "studio" : "rack"));
-        return;
-      }
-      if (e.code === "F7") {
-        e.preventDefault();
-        setView("studio");
-        if (editors.active === "playlist") {
-          editors.openRoll(selectedChannelId);
-          setFocusedPane("roll");
-        } else {
-          editors.showPlaylist();
-          setFocusedPane("playlist");
-        }
-        return;
-      }
-      if (e.code === "KeyL" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        handleSetSongMode(!songMode);
-        return;
-      }
-      if (e.code === "F9") {
-        e.preventDefault();
-        if (editorExpanded) {
-          setEditorExpanded(false);
-          setShowMixer(true);
-        } else {
-          setShowMixer((v) => !v);
-        }
-        return;
-      }
-      if (e.altKey && e.code === "F8") {
-        e.preventDefault();
-        setShowBrowser((v) => !v);
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "KeyG") {
-        e.preventDefault();
-        setShowGit((v) => !v);
         return;
       }
 
@@ -416,24 +370,11 @@ export const App: React.FC = () => {
     focusedPane,
     view,
     editorExpanded,
-    exportFormat,
   ]);
 
   /* ---- project files and version history (desktop app) ---- */
 
-  // Plugins the open project names that this computer lacks; the dialog offers to download them.
-  const [pluginNeeds, setPluginNeeds] = useState<PluginNeed[] | null>(null);
-  const checkProjectPlugins = (announceWhenNone: boolean) =>
-    void vcsApi.pluginNeeds().then((needs) => {
-      const missing = needs.filter((n) => n.status !== "installed");
-      if (missing.length > 0) setPluginNeeds(needs);
-      else if (announceWhenNone) setHintText("Every plugin this project uses is installed");
-    }, reportError);
-  // The "Get free plugins" window: every plugin Ghostnote can download.
-  const [pluginCatalog, setPluginCatalog] = useState<PluginNeed[] | null>(null);
-  // The "Plugin folders" window: where plugins are searched for.
-  const [showPluginFolders, setShowPluginFolders] = useState(false);
-  const openPluginCatalog = () => void vcsApi.pluginCatalog().then(setPluginCatalog, reportError);
+  const openPluginCatalog = () => void openDialog("plugin-catalog");
   const handlePluginsInstalled = async () => {
     const res = await dawBridge.rescanPlugins();
     setPlugins(res.plugins);
@@ -443,12 +384,16 @@ export const App: React.FC = () => {
   };
 
   const applyOpened = (opened: OpenedProject, verb: string) => {
+    editHistory.restart(verb === "Saved to" ? "Saved as a new file" : "Opened");
     setProject(opened.project);
     setSelectedChannelId(opened.project.channels[0]?.id ?? 1);
     vcsActions.adopt(opened);
     const warn = opened.warnings[0];
     setHintText(warn ? `${verb}: ${warn}` : `${verb} ${opened.file}`);
-    checkProjectPlugins(false);
+    // Offers to download plugins the project names that this computer lacks.
+    void vcsApi.pluginNeeds().then((needs) => {
+      if (needs.some((n) => n.status !== "installed")) void openDialog("project-plugins");
+    }, reportError);
   };
   const reportError = (e: unknown) => setHintText(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 
@@ -476,20 +421,37 @@ export const App: React.FC = () => {
       reportError(e);
     }
   };
-  // The `.gnote` file the Save version dialog is open for.
-  const [saveVersionFor, setSaveVersionFor] = useState<string | null>(null);
-  const closeSaveVersion = useCallback(() => setSaveVersionFor(null), []);
-  const handleSaveVersion = () => {
-    if (vcs.file) return setSaveVersionFor(vcs.file);
-    // History lives inside the file, so a project that has none yet is saved first.
-    void vcsApi.saveAs().then((o) => {
-      if (!o) return;
-      applyOpened(o, "Saved to");
-      setSaveVersionFor(o.file);
+  // Versions live inside the file, so a project that has none yet is saved first.
+  const ensureProjectFile = async () => {
+    if (vcs.file) return vcs.file;
+    const saved = await vcsApi.saveAs();
+    if (saved) applyOpened(saved, "Saved to");
+    return saved?.file ?? null;
+  };
+  const lastCopy = useAutosave(async () => {
+    if (vcs.file && !recorderRef.current?.busy) await vcsApi.save();
+  }, reportError);
+
+  // Undo and redo. Watching the project here covers every edit, wherever it was made.
+  useEffect(() => {
+    if (project) editHistory.observe(project);
+  }, [project]);
+  const showProject = (proj: Project) => {
+    setProject(proj);
+    setSelectedChannelId((id) => (proj.channels.some((c) => c.id === id) ? id : (proj.channels[0]?.id ?? 1)));
+  };
+  const stepHistory = (way: "undo" | "redo") => {
+    const { entries, index } = editHistory.snapshot();
+    void editHistory[way]().then((proj) => {
+      if (!proj) return setHintText(`Nothing to ${way}`);
+      showProject(proj);
+      const now = editHistory.snapshot();
+      const step = way === "undo" ? now.entries[now.index + 1] : (now.entries[now.index] ?? entries[index]);
+      setHintText(`${way === "undo" ? "Undid" : "Redid"}: ${step?.label ?? "last change"}`);
     }, reportError);
   };
-  const saveProjectRef = useRef(handleSaveProjectFile);
-  saveProjectRef.current = handleSaveProjectFile;
+
+  useEffect(() => onDialogProblem(setHintText), []);
 
   // Double-clicking a .gnote file starts Ghostnote with that project (or, if it is already running,
   // asks it to open it).
@@ -519,6 +481,7 @@ export const App: React.FC = () => {
   // After Source Control loaded another version (discard, switch branch, restore), show it.
   useEffect(() => {
     vcsActions.setReloadHandler((proj) => {
+      editHistory.restart("Loaded another version");
       setProject(proj);
       setSelectedChannelId((id) => (proj.channels.some((c) => c.id === id) ? id : (proj.channels[0]?.id ?? 1)));
       setHintText("Loaded that version of the project");
@@ -542,6 +505,40 @@ export const App: React.FC = () => {
     onSetHint: setHintText,
   });
   recorderRef.current = recorder;
+
+  // The project file to come back to at the next start.
+  useEffect(() => {
+    if (vcs.file) localStorage.setItem(LAST_FILE_KEY, vcs.file);
+  }, [vcs.file]);
+  const reopenLast = async () => {
+    // Only at a real start: a reloaded page finds the app with its project still open.
+    if (!isTauri || sessionStorage.getItem(LAST_FILE_KEY)) return;
+    sessionStorage.setItem(LAST_FILE_KEY, "1");
+    const file = localStorage.getItem(LAST_FILE_KEY);
+    if (!file || vcsFileRef.current || !getSetting("startup.reopen")) return;
+    try {
+      applyOpened(await vcsApi.openPath(file), "Opened");
+    } catch {
+      localStorage.removeItem(LAST_FILE_KEY);
+      setHintText(`The last project is gone: ${file}`);
+    }
+  };
+  const vcsFileRef = useRef(vcs.file);
+  vcsFileRef.current = vcs.file;
+
+  // Once, when the first project is there: unsaved work from last time, otherwise the welcome window.
+  const greeted = useRef(false);
+  const ready = project !== null;
+  useEffect(() => {
+    if (!ready || greeted.current) return;
+    greeted.current = true;
+    void (async () => {
+      if (isTauri && (await openDialog("recovery", { args: { onlyIfAny: true } }))) return;
+      await reopenLast();
+      // Only the first time Ghostnote is opened; later it is in Settings > Guides.
+      if (firstVisit()) await openDialog("welcome");
+    })();
+  }, [ready]);
 
   if (!project) {
     return (
@@ -788,6 +785,15 @@ export const App: React.FC = () => {
         : p
     );
     void dawBridge.setInsertMix(track, insert);
+  };
+
+  const handleSetSendLevel = (track: number, target: number, level: number) => {
+    setProject((p) => {
+      if (!p) return p;
+      const turned = (ins: MixerInsert) => ({ ...ins, sends: ins.sends?.map((s) => (s.target === target ? { ...s, level } : s)) });
+      return { ...p, mixer: p.mixer.map((ins, i) => (i === track - 1 ? turned(ins) : ins)) };
+    });
+    dawBridge.setInsertSendLevel(track, target, level).catch((err) => setHintText(String(err)));
   };
 
   const handleSetFxSlot = (bus: number, slot: number, pluginId: string | null, customName?: string) => {
@@ -1108,6 +1114,7 @@ export const App: React.FC = () => {
   const rackElement = (
     <ChannelRack
       channels={project.channels}
+      mixer={project.mixer}
       {...rackPatternProps}
       plugins={addablePlugins}
       vstPlugins={discoveredVst}
@@ -1153,7 +1160,8 @@ export const App: React.FC = () => {
           setFocusedPane(ed === "playlist" ? "playlist" : "roll");
         }}
         onPin={editors.pin}
-        onClose={editors.close}
+        onMove={editors.move}
+          onClose={editors.close}
       />
       {editors.active === "playlist" ? (
         <PlaylistView
@@ -1215,6 +1223,8 @@ export const App: React.FC = () => {
     onSelectChannel={selectChannel}
     onSetInsertMix={handleSetInsertMix}
     onSetChannelRoute={handleSetChannelRoute}
+    onProject={setProject}
+    onSetSendLevel={handleSetSendLevel}
     onMasterVolumeChange={handleMasterVolumeChange}
     onSetFxSlot={handleSetFxSlot}
     onApplyVocalChain={handleApplyVocalChain}
@@ -1242,6 +1252,147 @@ export const App: React.FC = () => {
     />
   );
 
+  const handleNewUnsaved = () =>
+    void dawBridge.newProject().then((proj) => {
+      editHistory.restart("New project");
+      setProject(proj);
+      void vcsActions.refresh(false);
+    }, reportError);
+  const handleLoadStarter = () =>
+    void dawBridge.loadStarterProject().then((proj) => {
+      editHistory.restart("Starter beat");
+      setProject(proj);
+      void vcsActions.refresh(false);
+    }, reportError);
+  const handleToggleMixer = () => {
+    if (editorExpanded) {
+      setEditorExpanded(false);
+      setShowMixer(true);
+    } else {
+      setShowMixer((v) => !v);
+    }
+  };
+  const handleToggleEditor = () => {
+    if (editorExpanded) setEditorExpanded(false);
+    setShowEditor((v) => !v);
+  };
+  const handleSetEditorMode = (mode: "playlist" | "roll") => {
+    setView("studio");
+    if (mode === "playlist") {
+      editors.showPlaylist();
+      setFocusedPane("playlist");
+    } else {
+      editors.openRoll(selectedChannelId);
+      setFocusedPane("roll");
+    }
+  };
+  const handleImportMidi = () =>
+    void dawBridge
+      .importMidi()
+      .then((res) => {
+        if (!res) return;
+        setProject(res.project);
+        setHintText(
+          `Imported ${res.channels} instrument${res.channels === 1 ? "" : "s"} as a new pattern after the song` +
+            (res.warnings.length ? ` · ${res.warnings[0]}` : ""),
+        );
+      })
+      .catch((err) => setHintText(String(err)));
+  const handleExportMidi = (patternOnly: boolean) =>
+    void dawBridge
+      .exportMidi(patternOnly)
+      .then((path) => path && setHintText(`Exported MIDI to ${path}`))
+      .catch((err) => setHintText(String(err)));
+
+  provideCommands(
+    "app",
+    appCommands({
+      shown: { browser: showBrowser, rack: showRack, editor: showEditor, mixer: showMixer, device: showDeviceRack, git: showGit, edits: showEdits, meters: showMeters },
+      toggle: {
+        browser: () => setShowBrowser((v) => !v),
+        rack: () => setShowRack((v) => !v),
+        editor: handleToggleEditor,
+        mixer: handleToggleMixer,
+        device: () => setShowDeviceRack((v) => !v),
+        git: () => setShowGit((v) => !v),
+        edits: () => setShowEdits((v) => !v),
+        meters: () => setShowMeters((v) => !v),
+      },
+      show: (id) => {
+        setView("studio");
+        setEditorExpanded(false);
+        const set = { browser: setShowBrowser, rack: setShowRack, editor: setShowEditor, mixer: setShowMixer, device: setShowDeviceRack, git: setShowGit, edits: setShowEdits, meters: setShowMeters };
+        set[id](true);
+      },
+      songMode,
+      metronome: project.metronome,
+      qwerty: qwertyEnabled,
+      plugins: addablePlugins,
+      undo: () => stepHistory("undo"),
+      redo: () => stepHistory("redo"),
+      play: handleTogglePlay,
+      stop: handleStop,
+      record: recorder.toggle,
+      setSongMode: handleSetSongMode,
+      toggleMetronome: handleMetronomeToggle,
+      showEditor: handleSetEditorMode,
+      switchEditor: () => handleSetEditorMode(editors.active === "playlist" ? "roll" : "playlist"),
+      toggleRackView: () => {
+        setEditorExpanded(false);
+        setView((v) => (v === "rack" ? "studio" : "rack"));
+      },
+      resetLayout: () => setLayoutResetToken((n) => n + 1),
+      newProject: handleNewUnsaved,
+      loadStarter: handleLoadStarter,
+      importMidi: handleImportMidi,
+      exportMidi: handleExportMidi,
+      clonePattern: handleClonePattern,
+      clearPattern: handleClearPattern,
+      addChannel: handleAddChannel,
+      rescanPlugins: handleRescanPlugins,
+      files: isTauri
+        ? {
+            create: handleNewProjectFile,
+            open: handleOpenProjectFile,
+            save: () => void handleSaveProjectFile(),
+            saveAs: handleSaveProjectFileAs,
+            importFolder: handleImportProjectFolder,
+          }
+        : undefined,
+    }),
+  );
+
+  const dialogs = [
+    ...appDialogs({
+      project,
+      sampleRate,
+      setHint: setHintText,
+      onPluginsInstalled: handlePluginsInstalled,
+      onPluginFoldersScanned: handlePluginFoldersScanned,
+      ensureProjectFile,
+    }),
+    ...searchDialogs,
+    ...shortcutDialogs,
+    ...settingsDialogs,
+    ...guideDialogs,
+    ...sampleDialogs({
+      project,
+      selectedChannelId,
+      onChannelParam: handleSetChannelParam,
+      onProject: setProject,
+      onSelectChannel: setSelectedChannelId,
+      onAudition: handleAuditionChannel,
+      setHint: setHintText,
+    }),
+    ...accountDialogs,
+    ...recoveryDialogs(({ project: proj, file, warnings }) => {
+      editHistory.restart("Recovered");
+      showProject(proj);
+      void vcsActions.refresh(false);
+      setHintText(warnings[0] ?? (file ? `Recovered unsaved changes. Save to put them into ${file}` : "Recovered. Save to give the project a file"));
+    }),
+  ];
+
   const dockPanels = {
     browser: browserNode,
     rack: rackElement,
@@ -1249,6 +1400,7 @@ export const App: React.FC = () => {
     mixer: mixerElement,
     device: deviceElement,
     git: <SourceControlView onOpenProject={handleOpenProjectFile} onSaveAs={handleSaveProjectFileAs} />,
+    edits: <EditHistoryView onProject={showProject} onProblem={reportError} />,
     meters: <MetersView telemetryRef={telemetryRef} />,
   };
 
@@ -1261,25 +1413,9 @@ export const App: React.FC = () => {
       onEdit={handleEditAutomation}
     >
     <div className="daw-root">
-      <AboutDialog />
-      {saveVersionFor && <SaveVersionDialog file={saveVersionFor} onSaved={setHintText} onClose={closeSaveVersion} />}
-      {pluginNeeds && (
-        <MissingPluginsDialog needs={pluginNeeds} onInstalled={handlePluginsInstalled} onClose={() => setPluginNeeds(null)} />
-      )}
-      {showPluginFolders && (
-        <PluginFoldersDialog onScanned={handlePluginFoldersScanned} onClose={() => setShowPluginFolders(false)} />
-      )}
-      {pluginCatalog && (
-        <MissingPluginsDialog
-          catalog
-          needs={pluginCatalog}
-          onInstalled={async () => {
-            await handlePluginsInstalled();
-            setPluginCatalog(await vcsApi.pluginCatalog());
-          }}
-          onClose={() => setPluginCatalog(null)}
-        />
-      )}
+      <VersionNotice />
+      <DialogHost dialogs={dialogs} />
+      <GuideOverlay />
       <TopMenuBar
         project={project}
         plugins={addablePlugins}
@@ -1311,110 +1447,66 @@ export const App: React.FC = () => {
         onClearPattern={handleClearPattern}
         onAddChannel={handleAddChannel}
         onGetPlugins={isTauri ? openPluginCatalog : undefined}
-        onNewProject={() =>
-          void dawBridge.newProject().then((proj) => {
-            setProject(proj);
-            void vcsActions.refresh(false);
-          })
-        }
-        onLoadStarter={() =>
-          void dawBridge.loadStarterProject().then((proj) => {
-            setProject(proj);
-            void vcsActions.refresh(false);
-          })
-        }
+        onNewProject={handleNewUnsaved}
+        onLoadStarter={handleLoadStarter}
         onLoadDemo={
           isTauri
             ? undefined
             : (id) =>
                 void dawBridge.loadDemoSong(id).then((proj) => {
+                  editHistory.restart();
                   setProject(proj);
                   setSelectedChannelId(proj.channels[0]?.id ?? 1);
                   setHintText(`Loaded demo: ${proj.name}`);
                 })
         }
-        onImportMidi={() =>
-          void dawBridge
-            .importMidi()
-            .then((res) => {
-              if (!res) return;
-              setProject(res.project);
-              setHintText(
-                `Imported ${res.channels} instrument${res.channels === 1 ? "" : "s"} as a new pattern after the song` +
-                  (res.warnings.length ? ` · ${res.warnings[0]}` : ""),
-              );
-            })
-            .catch((err) => setHintText(String(err)))
-        }
-        onExportMidi={(patternOnly) =>
-          void dawBridge
-            .exportMidi(patternOnly)
-            .then((path) => path && setHintText(`Exported MIDI to ${path}`))
-            .catch((err) => setHintText(String(err)))
-        }
+        onImportMidi={handleImportMidi}
+        onExportMidi={handleExportMidi}
         onNewProjectFile={isTauri ? handleNewProjectFile : undefined}
         onOpenProjectFile={isTauri ? handleOpenProjectFile : undefined}
         onSaveProjectFile={isTauri ? () => void handleSaveProjectFile() : undefined}
         onSaveProjectFileAs={isTauri ? handleSaveProjectFileAs : undefined}
-        onSaveVersion={isTauri ? handleSaveVersion : undefined}
+        onSaveVersion={isTauri ? () => void openDialog("save-version") : undefined}
         onShowVersions={isTauri ? () => setShowGit(true) : undefined}
         onImportProjectFolder={isTauri ? handleImportProjectFolder : undefined}
-        onCheckProjectPlugins={isTauri ? () => checkProjectPlugins(true) : undefined}
+        onCheckProjectPlugins={isTauri ? () => void openDialog("project-plugins") : undefined}
         onRescanPlugins={handleRescanPlugins}
-        onPluginFolders={() => setShowPluginFolders(true)}
+        onPluginFolders={() => void openDialog("plugin-folders")}
         onSetView={(next) => {
           setView(next);
         }}
         editorMode={view === "rack" ? null : view === "roll" ? "roll" : rightPaneMode}
-        onSetEditorMode={(mode) => {
-          setView("studio");
-          if (mode === "playlist") {
-            editors.showPlaylist();
-            setFocusedPane("playlist");
-          } else {
-            editors.openRoll(selectedChannelId);
-            setFocusedPane("roll");
-          }
-        }}
-        onExport={setExportFormat}
+        onSetEditorMode={handleSetEditorMode}
+        onExport={(format) => void openDialog("export", { args: { format } })}
         songMode={songMode}
         onSetSongMode={handleSetSongMode}
         onToggleBrowser={() => setShowBrowser((v) => !v)}
         showRack={showRack}
         onToggleRack={() => setShowRack((v) => !v)}
         showEditor={showEditor}
-        onToggleEditor={() => {
-          if (editorExpanded) setEditorExpanded(false);
-          setShowEditor((v) => !v);
-        }}
-        onToggleMixer={() => {
-          if (editorExpanded) {
-            setEditorExpanded(false);
-            setShowMixer(true);
-          } else {
-            setShowMixer((v) => !v);
-          }
-        }}
+        onToggleEditor={handleToggleEditor}
+        onToggleMixer={handleToggleMixer}
         showGit={showGit}
         onToggleGit={() => setShowGit((v) => !v)}
         showMeters={showMeters}
         onToggleMeters={() => setShowMeters((v) => !v)}
         onToggleDeviceRack={() => setShowDeviceRack((v) => !v)}
         onResetLayout={() => setLayoutResetToken((n) => n + 1)}
-        onToggleQwerty={() => setQwertyEnabled((v) => !v)}
+        onToggleQwerty={() => setSetting("input.qwerty", !qwertyEnabled)}
       />
 
       <div className="daw-body">
         <div className="dock-host" style={{ display: view === "studio" ? "flex" : "none" }}>
           <DockWorkspace
             panels={dockPanels}
-            visible={{ rack: showRack, editor: showEditor, browser: showBrowser, mixer: showMixer, device: showDeviceRack, git: showGit, meters: showMeters }}
+            visible={{ rack: showRack, editor: showEditor, browser: showBrowser, mixer: showMixer, device: showDeviceRack, git: showGit, edits: showEdits, meters: showMeters }}
             onVisibleChange={(id, v) => {
               if (id === "rack") setShowRack(v);
               else if (id === "editor") setShowEditor(v);
               else if (id === "browser") setShowBrowser(v);
               else if (id === "mixer") setShowMixer(v);
               else if (id === "git") setShowGit(v);
+              else if (id === "edits") setShowEdits(v);
               else if (id === "meters") setShowMeters(v);
               else setShowDeviceRack(v);
             }}
@@ -1429,6 +1521,7 @@ export const App: React.FC = () => {
           {view === "rack" && (
             <ChannelRack
               channels={project.channels}
+              mixer={project.mixer}
               {...rackPatternProps}
               plugins={addablePlugins}
               vstPlugins={discoveredVst}
@@ -1485,6 +1578,7 @@ export const App: React.FC = () => {
         )}
       </div>
 
+      {showStatusBar && (
       <footer className="statusbar">
         <div className="status-left">
           <button
@@ -1497,6 +1591,9 @@ export const App: React.FC = () => {
               {vcs.mode === "real" && !vcs.file ? "Not saved" : vcs.viewing ? `${vcs.branch} @ ${vcs.viewing.slice(0, 7)}` : vcs.branch}
               {vcs.files.length > 0 ? ` · ${vcs.files.length}` : ""}
             </span>
+          </button>
+          <button className="status-gear" title="Settings" aria-label="Settings" onClick={() => void openDialog("settings")}>
+            <Settings size={12} />
           </button>
           <span className="status-hint" key={statusHint}>
             {statusHint}
@@ -1515,6 +1612,11 @@ export const App: React.FC = () => {
             </a>
           )}
           {qwertyEnabled && <span className="status-item">OCT {qwertyOctave}</span>}
+          {lastCopy !== null && (
+            <button className="status-item status-copy" title="Unsaved changes are copied for recovery. Click for the settings." onClick={() => void openDialog("settings", { field: "autosave.enabled" })}>
+              COPY {new Date(lastCopy).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            </button>
+          )}
           <span className="status-item">{project.channels.length} CH</span>
           <MidiInputMenu selectedChannelId={selectedChannelId} onSetHint={setHintText} />
           <AudioOutputMenu
@@ -1525,14 +1627,6 @@ export const App: React.FC = () => {
           />
         </div>
       </footer>
-      {exportFormat && (
-        <ExportDialog
-          project={project}
-          initialFormat={exportFormat}
-          sampleRate={sampleRate}
-          onClose={() => setExportFormat(null)}
-          onSetHint={setHintText}
-        />
       )}
       {openEq && (() => {
         const list =
@@ -1590,6 +1684,19 @@ export const App: React.FC = () => {
             busLabel={busLabel}
             fx={fx}
             desc={desc}
+            sidechain={
+              takesSidechain(fx.plugin_id) && (
+                <SidechainPicker
+                  bus={w.bus}
+                  slot={w.slot}
+                  source={fx.sidechain ?? null}
+                  channels={project.channels}
+                  mixer={project.mixer}
+                  onProject={setProject}
+                  onSetHint={setHintText}
+                />
+              )
+            }
             onSetParam={handleSetFxParam}
             onSetEnabled={handleSetFxEnabled}
             onSetMix={handleSetFxMix}

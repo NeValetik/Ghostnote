@@ -72,7 +72,7 @@ export const SaveVersionDialog: React.FC<Props> = ({ file, onSaved, onClose }) =
               Save this version of the song
             </h2>
             <p className="gitreq-text">It is added to the project's history, where you can see it and open it again later.</p>
-            <label className="savever-field">
+            <label className="savever-field" data-field="name">
               <span>Name</span>
               <input type="text" value={name} autoFocus placeholder="e.g. chorus with new bass" onChange={(e) => setName(e.target.value)} />
             </label>

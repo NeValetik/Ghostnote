@@ -3,8 +3,11 @@ import ReactDOM from "react-dom/client";
 import { App } from "./App";
 import "./styles.css";
 import "./native.css";
+import "./rounded.css";
+import "./shell.css";
 
 import { isTauri } from "./bridge";
+import { isMac } from "./components/WindowControls";
 
 /** Desktop app only: no browser context menu, zoom or reload shortcuts. Text fields keep theirs. */
 function nativeGuards() {
@@ -26,6 +29,8 @@ function nativeGuards() {
   });
 }
 if (isTauri) nativeGuards();
+// The Mac title bar needs room for the system's window buttons.
+if (isTauri && isMac) document.documentElement.dataset.platform = "mac";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

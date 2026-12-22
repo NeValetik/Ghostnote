@@ -1,0 +1,148 @@
+/*
+ * Ghostnote - rounded look (Settings > Appearance > Corners).
+ *
+ * Loaded after native.css and only changes shape: four radii, from the window inwards. An element
+ * inside a rounded one uses the next smaller radius, so the curves stay parallel.
+ */
+:root[data-corners="round"] {
+  --radius-window: 16px;
+  --radius: 14px;
+  --radius-md: 10px;
+  --radius-sm: 8px;
+  --radius-xs: 6px;
+
+  /* Windows inside the app. */
+  & .dock-host {
+    padding: 0 6px;
+  }
+
+  & .dockview-theme-ghostnote {
+    --dv-tabs-and-actions-container-height: 34px;
+  }
+
+  & .dockview-theme-ghostnote .dv-tab {
+    margin: 4px 0 4px 4px;
+    height: calc(100% - 8px);
+    border-radius: var(--radius-sm);
+  }
+
+  & .dock-tab {
+    padding: 0 12px;
+  }
+
+  & .deq-window,
+  & .gitreq,
+  & .modal {
+    border-radius: var(--radius-window);
+  }
+
+  & .deq-titlebar {
+    border-radius: var(--radius-window) var(--radius-window) 0 0;
+  }
+
+  & .deq-footer {
+    border-radius: 0 0 var(--radius-window) var(--radius-window);
+  }
+
+  /* Menus and popovers. */
+  & .dropdown,
+  & .context-menu,
+  & .audio-out-menu,
+  & .sc-menu {
+    padding: 5px;
+    border-radius: 12px;
+  }
+
+  & .dropdown button,
+  & .context-menu button,
+  & .audio-out-menu button,
+  & .sc-menu > button {
+    border-radius: 7px;
+  }
+
+  & .menu-sep {
+    margin: 5px 4px;
+  }
+
+  & .auto-context-title {
+    margin: 0 0 4px;
+  }
+
+  /* Groups of controls. */
+  & .tb-center {
+    border-radius: 14px;
+  }
+
+  & .tr-btn,
+  & .tr-readout,
+  & .tr-scope,
+  & .view-switch,
+  & .rack-row,
+  & .browser-wave,
+  & .mixer-strip,
+  & .mixer-fx-rack,
+  & .mixer-eq-box,
+  & .fx-param-panel,
+  & .deq-main-col,
+  & .deq-graph-wrap,
+  & .deq-band-col,
+  & .export-summary,
+  & .export-error,
+  & .export-choice,
+  & .edit-tools,
+  & .seg,
+  & .plugreq-list,
+  & .gitreq-cmds,
+  & .dnd-ghost,
+  & .rack-drop-row,
+  & .about-notice,
+  & .sc-error {
+    border-radius: var(--radius-md);
+  }
+
+  /* Single controls. */
+  & .tb-project,
+  & .tb-menu-btn,
+  & .icon-btn,
+  & .view-switch-pill,
+  & .view-switch button,
+  & .seg button,
+  & .btn-primary,
+  & .btn-secondary,
+  & .gitreq-btn,
+  & .browser-search input,
+  & .browser-section-head,
+  & .browser-folder,
+  & .browser-item,
+  & .channel-pill,
+  & .rack-track-num,
+  & .rack-plus-btn,
+  & .mini-piano-strip,
+  & .picker-item,
+  & .strip-name,
+  & .fx-slot-row,
+  & .tb-select,
+  & .pl-clip,
+  & .pl-ghost,
+  & .audio-out-btn,
+  & .device-param-search,
+  & .open-vst-ui-btn,
+  & .sc-menu-new input,
+  & .sc-menu-new button {
+    border-radius: var(--radius-sm);
+  }
+
+  & .item-add-btn,
+  & .dock-action,
+  & .deq-hdr-btn,
+  & .rack-roll-btn,
+  & .plugin-icon,
+  & .sc-icon,
+  & .tb-logo {
+    border-radius: var(--radius-xs);
+  }
+
+  & .editor-tab {
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  }
+}

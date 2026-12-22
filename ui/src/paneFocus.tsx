@@ -1,4 +1,5 @@
 import { createContext, useContext, useRef } from "react";
+import { isDialogOpen } from "./dialogs/dialogStore";
 
 /** The app's panels. The focused one gets an outline and receives Ctrl+A / Delete. */
 export type PaneId = "rack" | "playlist" | "roll" | "mixer" | "browser" | "device";
@@ -32,8 +33,9 @@ export function usePaneFocus(id: PaneId) {
   };
 }
 
-/** True when a key event is aimed at a text field, which should keep its own shortcuts. */
+/** True when a key event is not for the panels: it is aimed at a text field or an open dialog. */
 export function isTypingTarget(e: KeyboardEvent): boolean {
+  if (isDialogOpen()) return true;
   const t = e.target as HTMLElement | null;
   return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
 }

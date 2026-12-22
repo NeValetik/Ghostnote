@@ -158,7 +158,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               )}
             </div>
 
-            <div className="export-row">
+            <div className="export-row" data-field="format">
               <span className="export-label">Format</span>
               <div className="seg">
                 <button className={format === "wav" ? "active" : ""} onClick={() => setFormat("wav")}>
@@ -173,7 +173,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               </div>
             </div>
 
-            <div className="export-row">
+            <div className="export-row" data-field="quality">
               <span className="export-label">Quality</span>
               {format !== "mp3" ? (
                 <div className="export-choices">
@@ -206,7 +206,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               )}
             </div>
 
-            <div className="export-row">
+            <div className="export-row" data-field="sampleRate">
               <span className="export-label">Sample rate</span>
               <div className="seg">
                 {SAMPLE_RATES.map((sr) => (

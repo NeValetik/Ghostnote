@@ -23,12 +23,14 @@ import {
 } from "lucide-react";
 import { patternLoopSteps, type ArrangementClip, type AutomationClip, type AutomationTarget, type PluginDescriptor, type Project, type Telemetry } from "../types";
 import { PatternShadow } from "./PatternShadow";
-import { AudioThumb, ClipWaveform, audioClipPath } from "./ClipWaveform";
+import { AudioThumb, ClipWaveform, audioClipPath, audioClipSound } from "./ClipWaveform";
 import { ConfirmDelete, PatternMenu, RenameField } from "./PatternMenu";
 import { beginDrag, useDropTarget } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
 import type { Recorder } from "../recorder";
 import { LiveClip, RecordBar } from "./RecordLane";
+import { Splitter } from "../dock/Splitter";
+import { getSetting } from "../settings/settings";
 
 interface PlaylistClip {
   id: number;
@@ -261,7 +263,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         const view = scrollRef.current;
         if (view) {
           const visible = x >= view.scrollLeft && x < view.scrollLeft + view.clientWidth - HEADER_W;
-          if (t.is_playing && t.song_mode && wasVisible && !visible && view.scrollLeft === lastScroll && !dragRef.current) {
+          if (getSetting("playlist.follow") && t.is_playing && t.song_mode && wasVisible && !visible && view.scrollLeft === lastScroll && !dragRef.current) {
             view.scrollLeft = Math.max(0, x - barPx);
           }
           wasVisible = visible;
@@ -870,6 +872,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
             })}
           </div>
         </div>
+        <Splitter id="playlist.patterns" pane="before" size={112} min={84} max={320} label="Pattern list width" />
 
         {patternMenu && (
           <PatternMenu
@@ -991,7 +994,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
                       {rowClips.map((clip) => {
                         const pat = project.patterns[clip.patternIndex];
-                        const audioPath = pat ? audioClipPath(pat, project.channels) : null;
+                        const clipSound = pat ? audioClipSound(pat, project.channels, project.bpm) : null;
                         const shadow = pat && (
                           <PatternShadow
                             pattern={pat}
@@ -1003,7 +1006,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                         return (
                           <div
                             key={clip.id}
-                            className={`pl-clip ${audioPath ? "audio" : ""} ${clip.muted ? "clip-muted" : ""} ${
+                            className={`pl-clip ${clipSound ? "audio" : ""} ${clip.muted ? "clip-muted" : ""} ${
                               selected.has(clip.id) ? "clip-selected" : ""
                             }`}
                             style={{ left: clip.bar * barPx, width: clip.lengthBars * barPx }}
@@ -1012,16 +1015,16 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                             title={`${pat?.name ?? "Pattern"} · bar ${fmtBar(clip.bar)} · right-click (hold and drag) to delete · Alt+drag to place freely`}
                           >
                             <div className="pl-clip-head">{pat?.name ?? "Pattern"}</div>
-                            {pat && !audioPath && (
+                            {pat && !clipSound && (
                               <PatternEnds
                                 patternBars={pat.num_steps / 16}
                                 clipBars={clip.lengthBars}
                                 barPx={barPx}
                               />
                             )}
-                            {pat && audioPath ? (
+                            {pat && clipSound ? (
                               <ClipWaveform
-                                path={audioPath}
+                                sound={clipSound}
                                 bpm={project.bpm}
                                 loopBars={patternLoopSteps(pat) / 16}
                                 offsetBars={clip.offsetBars}
@@ -1031,7 +1034,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
                             ) : (
                               shadow
                             )}
-                            {audioPath && <span className="pl-clip-trim" />}
+                            {clipSound && <span className="pl-clip-trim" />}
                             <span className="pl-clip-resize" />
                           </div>
                         );

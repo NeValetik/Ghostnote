@@ -1,0 +1,115 @@
+/* Profiles. */
+.acc-avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  color: #161616;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.acc-note {
+  margin: 0 0 14px;
+  color: var(--text-sub);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.acc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acc-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.acc-list li.current {
+  background: var(--sel-bg);
+}
+
+.acc-list .gitreq-btn {
+  min-width: 0;
+}
+
+.acc-name {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  margin-left: 4px;
+  color: var(--text-sub);
+  font-size: 11px;
+}
+
+.acc-name strong {
+  overflow: hidden;
+  color: var(--text-hi);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.acc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.acc-field input {
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--line-hi);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--text-hi);
+  font-size: 12.5px;
+}
+
+.acc-field input:focus {
+  border-color: var(--sel-line);
+}
+
+.acc-colors {
+  display: flex;
+  gap: 8px;
+}
+
+.acc-colors button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid var(--bg-1);
+  border-radius: 50%;
+}
+
+.acc-colors button.on {
+  box-shadow: 0 0 0 2px var(--text-hi);
+}
+
+.acc-colors button:focus-visible {
+  outline: 2px solid var(--accent-hi);
+  outline-offset: 3px;
+}
+
+.acc-actions {
+  display: flex;
+  gap: 8px;
+}

@@ -1,0 +1,294 @@
+/* The Settings and Keyboard shortcuts windows. */
+.settings,
+.keys-dialog {
+  height: min(620px, calc(100vh - 64px));
+}
+
+.settings .dlg-body,
+.keys-dialog .dlg-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.set-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.set-top .icon-btn.on {
+  background: var(--bg-3);
+  color: var(--text-hi);
+}
+
+.set-search {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-hi);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--text-sub);
+}
+
+.set-search:focus-within {
+  border-color: var(--accent);
+}
+
+.set-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-hi);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.keys-dialog .set-search {
+  flex: none;
+  margin-bottom: 10px;
+}
+
+.set-found {
+  white-space: nowrap;
+}
+
+.set-main {
+  display: flex;
+  flex: 1;
+  gap: 20px;
+  min-height: 0;
+}
+
+.set-tree {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 1px;
+  width: 148px;
+  overflow-y: auto;
+}
+
+.set-tree button {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-sub);
+  font: inherit;
+  text-align: left;
+}
+
+.set-tree button:hover:not(:disabled) {
+  color: var(--text-hi);
+}
+
+.set-tree button.active {
+  background: var(--bg-3);
+  color: var(--text-hi);
+}
+
+.set-tree button:disabled {
+  opacity: 0.4;
+}
+
+.set-list {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px 24px 0;
+  overflow-y: auto;
+}
+
+.settings .set-row {
+  position: relative;
+  padding: 9px 4px 9px 14px;
+}
+
+.settings .set-section h3 {
+  padding-left: 14px;
+}
+
+/* A setting that isn't at its default. */
+.set-row.changed::before {
+  content: "";
+  position: absolute;
+  inset: 10px auto 10px 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.set-label {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+}
+
+.set-in {
+  margin-right: 4px;
+  color: var(--text-sub);
+}
+
+.set-reset {
+  width: 20px;
+  height: 20px;
+  margin-left: 6px;
+}
+
+.set-json {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding-bottom: 16px;
+}
+
+.set-json p {
+  margin: 0;
+}
+
+.set-json textarea {
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  border: 1px solid var(--line-hi);
+  border-radius: var(--radius-sm);
+  outline: none;
+  resize: none;
+  background: var(--bg-0);
+  color: var(--text-hi);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.set-json textarea:focus {
+  border-color: var(--accent);
+}
+
+.set-json textarea[aria-invalid="true"] {
+  border-color: var(--rec);
+}
+
+.set-json-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.set-json-foot span {
+  flex: 1;
+  color: var(--rec);
+}
+
+/* ---- keyboard shortcuts ---- */
+.keys-table {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 16px;
+  overflow-y: auto;
+}
+
+.keys-tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 210px 60px 84px;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+}
+
+.keys-tr:not(.keys-th):hover {
+  background: var(--bg-2);
+}
+
+.keys-th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-radius: 0;
+  background: var(--bg-1);
+  color: var(--text-sub);
+  font-size: 11px;
+}
+
+.keys-group {
+  display: inline-block;
+  width: 74px;
+  color: var(--text-sub);
+}
+
+.keys-list {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.keys-table kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--line-hi);
+  border-radius: 5px;
+  background: var(--bg-0);
+  color: var(--text-hi);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.keys-clash,
+.keys-source {
+  overflow: hidden;
+  color: var(--text-sub);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+
+.keys-tools {
+  display: flex;
+  justify-content: flex-end;
+  opacity: 0;
+}
+
+.keys-tr:hover .keys-tools,
+.keys-tr:focus-within .keys-tools {
+  opacity: 1;
+}
+
+.keys-tools .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.keys-record {
+  display: flex;
+  grid-column: 2 / -1;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.keys-record-note {
+  overflow: hidden;
+  color: var(--text-sub);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

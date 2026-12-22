@@ -1,6 +1,7 @@
+import { allTracks, canConnect, effectsOf, freeTrack, isFed } from "./routing";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { DEPECHE_EQ_ID, MIXER_INSERTS, SAMPLER_ID, patternLoopSteps } from "./types";
+import { DEPECHE_EQ_ID, MIXER_INSERTS, SAMPLER_ID, patternLoopSteps, stretchRatio } from "./types";
 import { SOFT_CLIP_ID } from "./softClip";
 import { MOCK_VOCAL_CHAINS, MOCK_VOCAL_FX } from "./vocal";
 
@@ -26,6 +27,7 @@ import type {
   RecordRequest,
   Recorded,
   RescanResult,
+  SampleStretch,
   Telemetry,
   VocalChain,
 } from "./types";
@@ -701,6 +703,14 @@ const MOCK_PLUGINS: PluginDescriptor[] = [
       { id: 2, name: "Attack", unit: "ms", min: 0, max: 200, default_value: 1 },
       { id: 3, name: "Release", unit: "ms", min: 5, max: 2000, default_value: 80 },
       { id: 4, name: "One-shot", unit: "", min: 0, max: 1, default_value: 1 },
+      { id: 5, name: "Start", unit: "%", min: 0, max: 100, default_value: 0 },
+      { id: 6, name: "End", unit: "%", min: 0, max: 100, default_value: 100 },
+      { id: 7, name: "Reverse", unit: "Off|On", min: 0, max: 1, default_value: 0 },
+      { id: 8, name: "Loop", unit: "Off|On", min: 0, max: 1, default_value: 0 },
+      { id: 9, name: "Cutoff", unit: "Hz", min: 40, max: 20000, default_value: 20000 },
+      { id: 10, name: "Resonance", unit: "%", min: 0, max: 100, default_value: 0 },
+      { id: 11, name: "Fade in", unit: "ms", min: 0, max: 10000, default_value: 0 },
+      { id: 12, name: "Fade out", unit: "ms", min: 0, max: 10000, default_value: 0 },
     ],
   },
   {
@@ -851,10 +861,14 @@ function normalizeMockProject(p: Project): Project {
 }
 
 function freeMixerTrack(p: Project): number | null {
-  for (let t = 1; t <= MIXER_INSERTS; t++) {
-    if (!p.channels.some((c) => c.mixer_track === t)) return t;
+  return freeTrack(p.channels, p.mixer);
+}
+
+/** Changes the demo project's connections, or refuses like the engine does. */
+function mockConnect(from: number, to: number) {
+  if (!canConnect(mockProject.mixer, from, to)) {
+    throw new Error(`Mixer track ${from} can't go to track ${to}: the signal would go round in a circle`);
   }
-  return null;
 }
 
 function makeStarterMockProject(): Project {
@@ -1897,6 +1911,55 @@ export const dawBridge = {
     return structuredClone(mockProject);
   },
 
+  /** Length of a sampler channel's file in seconds, and the tempo it seems to have. */
+  async sampleInfo(channelId: number): Promise<{ duration: number; tempo: number | null }> {
+    if (isTauri) return invoke("sample_info", { channelId });
+    const path = mockProject.channels.find((c) => c.id === channelId)?.sample_path;
+    if (!path) throw new Error("This channel doesn't play a sample");
+    return { duration: (await getSynthPeaks(path)).duration, tempo: null };
+  },
+
+  /** Where the hits in a sample are, in seconds. `sensitivity` is 0 to 1. */
+  async detectSlices(channelId: number, sensitivity: number): Promise<number[]> {
+    if (isTauri) return invoke("detect_slices", { channelId, sensitivity });
+    // The preview has no recordings to listen to: cut evenly.
+    const { duration } = await dawBridge.sampleInfo(channelId);
+    const parts = Math.round(2 + sensitivity * 14);
+    return Array.from({ length: parts }, (_, i) => (i * duration) / parts);
+  },
+
+  async setSampleStretch(channelId: number, stretch: SampleStretch | null): Promise<Project> {
+    if (isTauri) return invoke<Project>("set_sample_stretch", { channelId, stretch });
+    const ch = mockProject.channels.find((c) => c.id === channelId);
+    if (ch) ch.stretch = stretch;
+    return structuredClone(mockProject);
+  },
+
+  /** Cuts a sample and writes one note per slice to the active pattern. */
+  async sliceToPattern(channelId: number, slices: number[]): Promise<{ project: Project; channel_id: number }> {
+    if (isTauri) return invoke("slice_to_pattern", { channelId, slices });
+    const ch = mockProject.channels.find((c) => c.id === channelId);
+    if (!ch) throw new Error("That channel is gone");
+    const { duration } = await dawBridge.sampleInfo(channelId);
+    const steps = (seconds: number) => (seconds * stretchRatio(ch, mockProject.bpm) * mockProject.bpm * 4) / 60;
+    ch.slices = slices;
+    const pattern = mockProject.patterns[mockProject.active_pattern];
+    let track = pattern.tracks.find((t) => t.channel_id === channelId);
+    if (!track) {
+      track = { channel_id: channelId, steps: [], notes: [] };
+      pattern.tracks.push(track);
+    }
+    track.steps.forEach((s) => (s.active = false));
+    track.notes = slices.map((at, i) => ({
+      id: mockProject.next_note_id++,
+      pitch: 60 + i,
+      start_step: steps(at),
+      duration_steps: Math.max(0.125, steps((slices[i + 1] ?? duration) - at)),
+      velocity: 0.9,
+    }));
+    return { project: structuredClone(mockProject), channel_id: channelId };
+  },
+
   async dropSampleToArrangement(
     path: string,
     customName: string | undefined,
@@ -2151,6 +2214,64 @@ export const dawBridge = {
     mockProject.mixer[track - 1] = { ...prev, ...insert };
   },
 
+  /** Sends a mixer track into another one, or with null to the master. */
+  async setInsertOutput(track: number, output: number | null): Promise<Project> {
+    if (isTauri) return invoke<Project>("set_insert_output", { track, output });
+    if (output !== null) mockConnect(track, output);
+    mockProject.mixer[track - 1].output = output;
+    return structuredClone(mockProject);
+  },
+
+  /** Puts a mixer track into a new group. */
+  async createGroup(track: number): Promise<Project> {
+    if (isTauri) return invoke<Project>("create_group", { track });
+    const { channels, mixer } = mockProject;
+    const free = [...allTracks].reverse().find((t) => {
+      const ins = mixer[t - 1];
+      const bare = !ins.output && !ins.sends?.length && !ins.effects?.some(Boolean);
+      return t !== track && bare && !isFed(mixer, t) && !channels.some((c) => c.mixer_track === t);
+    });
+    if (!free) throw new Error("Every mixer track is in use");
+    let n = 1;
+    while (mixer.some((m) => m.name === `Group ${n}`)) n++;
+    mixer[free - 1].name = `Group ${n}`;
+    mixer[free - 1].output = mixer[track - 1].output;
+    mixer[track - 1].output = free;
+    return structuredClone(mockProject);
+  },
+
+  /** Adds a send or changes its level; null takes it away. */
+  async setInsertSend(track: number, target: number, level: number | null): Promise<Project> {
+    if (isTauri) return invoke<Project>("set_insert_send", { track, target, level });
+    const ins = mockProject.mixer[track - 1];
+    const others = (ins.sends ?? []).filter((s) => s.target !== target);
+    if (level !== null) mockConnect(track, target);
+    ins.sends = level === null ? others : [...others, { target, level }];
+    return structuredClone(mockProject);
+  },
+
+  /** For dragging a send's knob. */
+  async setInsertSendLevel(track: number, target: number, level: number): Promise<void> {
+    if (isTauri) return invoke<void>("set_insert_send_level", { track, target, level });
+    const send = mockProject.mixer[track - 1].sends?.find((s) => s.target === target);
+    if (send) send.level = level;
+  },
+
+  async setInsertName(track: number, name: string | null): Promise<Project> {
+    if (isTauri) return invoke<Project>("set_insert_name", { track, name });
+    mockProject.mixer[track - 1].name = name;
+    return structuredClone(mockProject);
+  },
+
+  /** Makes an effect listen to a mixer track, or with null to its own input. */
+  async setFxSidechain(bus: number, slot: number, source: number | null): Promise<Project> {
+    if (isTauri) return invoke<Project>("set_fx_sidechain", { bus, slot, source });
+    const fx = effectsOf(mockProject, bus)[slot];
+    if (source !== null && bus > 0) mockConnect(source, bus);
+    if (fx) fx.sidechain = source;
+    return structuredClone(mockProject);
+  },
+
   async setFxSlot(bus: number, slot: number, pluginId: string | null, customName?: string): Promise<Project> {
     if (isTauri) return invoke<Project>("set_fx_slot", { bus, slot, pluginId, customName });
     const list =
@@ -2342,6 +2463,13 @@ export const dawBridge = {
       active = false;
       stop?.();
     };
+  },
+
+  /** Puts the project back to an earlier state (undo and redo). Resolves to the project as it is now. */
+  async applyProject(project: Project): Promise<Project> {
+    if (isTauri) return invoke<Project>("history_apply", { project });
+    mockProject = structuredClone(project);
+    return structuredClone(mockProject);
   },
 
   async newProject(): Promise<Project> {

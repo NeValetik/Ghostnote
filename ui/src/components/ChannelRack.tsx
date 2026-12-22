@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Plus, Music, ChevronLeft, ChevronRight, Copy, Download } from "lucide-react";
-import { MIXER_INSERTS, patternLoopSteps } from "../types";
-import type { Channel, Pattern, PluginDescriptor, Telemetry } from "../types";
+import { MIXER_INSERTS, patternLoopSteps, SAMPLER_ID } from "../types";
+import type { Channel, MixerInsert, Pattern, PluginDescriptor, Telemetry } from "../types";
 import { Knob, KNOB_NEUTRAL } from "./Knob";
 import { useDropTarget, type DragPayload } from "../dnd";
 import { isTypingTarget, usePaneFocus } from "../paneFocus";
 import { PluginIcon } from "./PluginIcon";
 import { fileName, useOsFileDrop } from "../osDrop";
 import { isInstrumentPlugin } from "../pluginKind";
+import { freeTrack } from "../routing";
+import { formatShortcut } from "../actions/keybindings";
+import { openDialog } from "../dialogs/dialogStore";
 
 interface ChannelRackProps {
   channels: Channel[];
@@ -35,6 +38,7 @@ interface ChannelRackProps {
     muted: boolean,
     solo: boolean
   ) => void;
+  mixer: MixerInsert[];
   onSetChannelRoute: (channelId: number, mixerTrack: number | null) => void;
   onAddChannel: (pluginId: string, customName?: string) => void;
   onOpenPluginEditor: (channelId: number) => void;
@@ -54,13 +58,6 @@ interface ChannelRackProps {
   onAuditionChannel: (channelId: number) => void;
   onSetHint: (text: string) => void;
 }
-
-const firstFreeTrack = (channels: Channel[]): number | null => {
-  for (let t = 1; t <= MIXER_INSERTS; t++) {
-    if (!channels.some((c) => c.mixer_track === t)) return t;
-  }
-  return null;
-};
 
 const clampTrack = (t: number) => Math.max(1, Math.min(MIXER_INSERTS, Math.round(t)));
 
@@ -211,6 +208,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
   onPreviewPianoRoll,
   onToggleStep,
   onSetChannelMix,
+  mixer,
   onSetChannelRoute,
   onAddChannel,
   onOpenPluginEditor,
@@ -739,6 +737,9 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                   <button onClick={ctxRun(() => onOpenPluginEditor(id))}>Open plugin window</button>
                 )}
                 <button onClick={ctxRun(() => onOpenPianoRoll(id))}>Piano roll</button>
+                {ch?.plugin_id === SAMPLER_ID && ch.sample_path && (
+                  <button onClick={ctxRun(() => void openDialog("sample", { args: { channelId: id } }))}>Edit sample…</button>
+                )}
                 {onReplaceChannelPlugin && (replaceable.length > 0 || onGetPlugins) && (
                   <div className="ctx-sub">
                     <button className="ctx-sub-trigger">
@@ -777,15 +778,15 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                 <div className="menu-sep" />
                 <button onClick={ctxRun(() => copyChannels(group))}>
                   <span>{many ? `Copy ${plural(group.length)}` : "Copy"}</span>
-                  <span className="menu-meta">Ctrl+C</span>
+                  <span className="menu-meta">{formatShortcut("Mod+C")}</span>
                 </button>
                 <button disabled={clipboardRef.current.length === 0} onClick={ctxRun(() => duplicate(clipboardRef.current))}>
                   <span>Paste</span>
-                  <span className="menu-meta">Ctrl+V</span>
+                  <span className="menu-meta">{formatShortcut("Mod+V")}</span>
                 </button>
                 <button onClick={ctxRun(() => duplicate(group))}>
                   <span>{many ? `Duplicate ${plural(group.length)}` : "Duplicate"}</span>
-                  <span className="menu-meta">Ctrl+D</span>
+                  <span className="menu-meta">{formatShortcut("Mod+D")}</span>
                 </button>
                 <div className="menu-sep" />
                 <button onClick={ctxRun(() => onFillSteps(id, 2))}>Fill every 2 steps</button>
@@ -795,7 +796,7 @@ export const ChannelRack: React.FC<ChannelRackProps> = ({
                 <div className="menu-sep" />
                 <button
                   onClick={ctxRun(() => {
-                    const free = firstFreeTrack(channels);
+                    const free = freeTrack(channels, mixer);
                     if (free != null) onSetChannelRoute(id, free);
                     else onSetHint("All mixer tracks are in use");
                   })}

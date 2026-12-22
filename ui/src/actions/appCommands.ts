@@ -1,0 +1,113 @@
+import type { DockPanelId } from "../components/DockWorkspace";
+import type { PluginDescriptor } from "../types";
+import { openDialog } from "../dialogs/dialogStore";
+import { getSetting, setSetting, SETTINGS } from "../settings/settings";
+import type { AppCommand } from "./commandStore";
+
+/** What the commands act on. `App` provides it. */
+export interface AppCommandContext {
+  shown: Record<DockPanelId, boolean>;
+  toggle: Record<DockPanelId, () => void>;
+  /** Opens a panel; one that is open stays open. */
+  show: (id: DockPanelId) => void;
+  songMode: boolean;
+  metronome: boolean;
+  qwerty: boolean;
+  plugins: PluginDescriptor[];
+  undo: () => void;
+  redo: () => void;
+  play: () => void;
+  stop: () => void;
+  record: () => void;
+  setSongMode: (song: boolean) => void;
+  toggleMetronome: () => void;
+  showEditor: (mode: "playlist" | "roll") => void;
+  /** From the playlist to the piano roll and back. */
+  switchEditor: () => void;
+  toggleRackView: () => void;
+  resetLayout: () => void;
+  newProject: () => void;
+  loadStarter: () => void;
+  importMidi: () => void;
+  exportMidi: (patternOnly: boolean) => void;
+  clonePattern: () => void;
+  clearPattern: () => void;
+  addChannel: (pluginId: string) => void;
+  rescanPlugins: () => void;
+  /** Project files; the browser demo has none. */
+  files?: { create: () => void; open: () => void; save: () => void; saveAs: () => void; importFolder: () => void };
+}
+
+const PANELS: { id: DockPanelId; title: string; shortcut?: string; keywords: string }[] = [
+  { id: "browser", title: "Browser", shortcut: "Mod+B Alt+F8", keywords: "samples sounds plugins браузер сэмплы звуки" },
+  { id: "rack", title: "Channel rack", keywords: "steps sequencer drums каналы шаги" },
+  { id: "editor", title: "Playlist / Piano roll window", keywords: "composition плейлист окно" },
+  { id: "mixer", title: "Mixer", shortcut: "F9 Mod+J", keywords: "volume effects faders микшер громкость эффекты" },
+  { id: "device", title: "Synth controls", keywords: "device rack knobs синтезатор ручки" },
+  { id: "edits", title: "Edit history", keywords: "undo steps changes история изменений откат отмена" },
+  { id: "git", title: "Versions", shortcut: "Mod+Shift+G", keywords: "source control branch history версии ветки" },
+  { id: "meters", title: "Meters", keywords: "loudness lufs spectrum громкость спектр" },
+];
+
+const zoomBy = (steps: number) => {
+  const { min, max, step } = SETTINGS["appearance.zoom"];
+  setSetting("appearance.zoom", Math.max(min, Math.min(max, getSetting("appearance.zoom") + steps * step)));
+};
+
+/** For guides and other callers that need a panel to be there, whatever its state is now. */
+const SHOW: { id: string; panel: DockPanelId }[] = [
+  { id: "view.showBrowser", panel: "browser" },
+  { id: "view.showRack", panel: "rack" },
+  { id: "view.showMixer", panel: "mixer" },
+  { id: "view.showMeters", panel: "meters" },
+  { id: "view.showHistory", panel: "git" },
+  { id: "view.showEdits", panel: "edits" },
+];
+
+export function appCommands(c: AppCommandContext): AppCommand[] {
+  const files: AppCommand[] = c.files
+    ? [
+        { id: "file.create", title: "New project…", group: "File", keywords: "create gnote новый проект", run: c.files.create },
+        { id: "file.open", title: "Open project…", group: "File", keywords: "gnote load открыть проект", shortcut: "Mod+O", run: c.files.open },
+        { id: "file.save", title: "Save", group: "File", keywords: "gnote сохранить", shortcut: "Mod+S", whileTyping: true, run: c.files.save },
+        { id: "file.saveAs", title: "Save as…", group: "File", keywords: "copy сохранить как", shortcut: "Mod+Shift+S", run: c.files.saveAs },
+        { id: "file.importFolder", title: "Import project folder…", group: "File", keywords: "old импорт папки", run: c.files.importFolder },
+      ]
+    : [];
+  return [
+    // The windows themselves are in the search already, as dialogs.
+    { id: "app.search", title: "Search commands, windows and settings", group: "App", hidden: true, shortcut: "Mod+K Mod+Shift+P F1", whileTyping: true, run: () => void openDialog("search") },
+    { id: "app.settings", title: "Settings", group: "App", hidden: true, shortcut: "Mod+,", whileTyping: true, run: () => void openDialog("settings") },
+    { id: "app.shortcuts", title: "Keyboard shortcuts", group: "App", hidden: true, shortcut: "Mod+Alt+K", whileTyping: true, run: () => void openDialog("shortcuts") },
+    ...files,
+    { id: "file.newUnsaved", title: "New unsaved project", group: "File", keywords: "empty blank новый пустой", run: c.newProject },
+    { id: "file.starter", title: "Load starter beat", group: "File", keywords: "example пример бит", run: c.loadStarter },
+    { id: "file.importMidi", title: "Import MIDI…", group: "File", keywords: "mid импорт миди", run: c.importMidi },
+    { id: "file.exportMidi", title: "Export song as MIDI…", group: "File", keywords: "mid экспорт миди", run: () => c.exportMidi(false) },
+    { id: "file.exportPatternMidi", title: "Export pattern as MIDI…", group: "File", keywords: "mid экспорт паттерн", run: () => c.exportMidi(true) },
+    { id: "edit.undo", title: "Undo", group: "Edit", keywords: "back отменить откатить", shortcut: "Mod+Z", repeats: true, run: c.undo },
+    { id: "edit.redo", title: "Redo", group: "Edit", keywords: "forward повторить вернуть", shortcut: "Mod+Shift+Z Mod+Y", repeats: true, run: c.redo },
+    { id: "edit.clonePattern", title: "Clone pattern", group: "Edit", keywords: "duplicate копировать паттерн", run: c.clonePattern },
+    { id: "edit.clearPattern", title: "Clear pattern", group: "Edit", keywords: "empty очистить паттерн", run: c.clearPattern },
+    { id: "transport.play", title: "Play / pause", group: "Transport", keywords: "start играть пауза", shortcut: "Space", run: c.play },
+    { id: "transport.stop", title: "Stop", group: "Transport", keywords: "стоп", run: c.stop },
+    { id: "transport.record", title: "Record", group: "Transport", keywords: "microphone take запись микрофон", shortcut: "Shift+R", run: c.record },
+    { id: "transport.songMode", title: "Play the whole song", group: "Transport", keywords: "pattern mode режим песни", shortcut: "L", checked: c.songMode, run: () => c.setSongMode(!c.songMode) },
+    { id: "transport.metronome", title: "Metronome", group: "Transport", keywords: "click метроном", checked: c.metronome, run: c.toggleMetronome },
+    { id: "view.playlist", title: "Show playlist", group: "View", keywords: "arrangement composition плейлист", shortcut: "F5", run: () => c.showEditor("playlist") },
+    { id: "view.roll", title: "Show piano roll", group: "View", keywords: "notes melody ноты мелодия", run: () => c.showEditor("roll") },
+    { id: "view.switchEditor", title: "Switch between playlist and piano roll", group: "View", keywords: "toggle плейлист ноты переключить", shortcut: "F7", run: c.switchEditor },
+    { id: "view.rackOnly", title: "Channel rack full screen", group: "View", keywords: "steps каналы на весь экран", shortcut: "F6", run: c.toggleRackView },
+    ...PANELS.map((p) => ({ id: `view.${p.id}`, title: p.title, group: "View", keywords: p.keywords, shortcut: p.shortcut, checked: c.shown[p.id], run: c.toggle[p.id] })),
+    ...SHOW.map(({ id, panel }) => ({ id, title: `Show ${PANELS.find((p) => p.id === panel)!.title.toLowerCase()}`, group: "View", hidden: true, run: () => c.show(panel) })),
+    { id: "view.showPlaylist", title: "Show playlist", group: "View", hidden: true, run: () => c.showEditor("playlist") },
+    { id: "view.showPianoRoll", title: "Show piano roll", group: "View", hidden: true, run: () => c.showEditor("roll") },
+    { id: "view.zoomIn", title: "Zoom in", group: "View", keywords: "bigger scale крупнее масштаб", shortcut: "Mod+= Mod+Shift+=", whileTyping: true, repeats: true, run: () => zoomBy(1) },
+    { id: "view.zoomOut", title: "Zoom out", group: "View", keywords: "smaller scale мельче масштаб", shortcut: "Mod+-", whileTyping: true, repeats: true, run: () => zoomBy(-1) },
+    { id: "view.zoomReset", title: "Reset zoom", group: "View", keywords: "scale 100 масштаб сбросить", shortcut: "Mod+0", whileTyping: true, run: () => setSetting("appearance.zoom", SETTINGS["appearance.zoom"].default) },
+    { id: "view.browserSide", title: "Move the browser to the other side", group: "View", keywords: "sidebar left right position боковая панель", run: () => setSetting("layout.browserSide", getSetting("layout.browserSide") === "left" ? "right" : "left") },
+    { id: "view.resetLayout", title: "Reset window layout", group: "View", keywords: "default windows сбросить окна", run: c.resetLayout },
+    { id: "plugins.rescan", title: "Rescan plugins", group: "Plugins", keywords: "vst search найти плагины", run: c.rescanPlugins },
+    ...c.plugins.map((p) => ({ id: `add.${p.id}`, title: `Add ${p.name}`, group: "Add", keywords: "instrument channel добавить инструмент", run: () => c.addChannel(p.id) })),
+  ];
+}

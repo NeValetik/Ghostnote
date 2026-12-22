@@ -1,0 +1,173 @@
+/* Guides: the running guide, its list and the welcome window. */
+
+/* Below dialogs (400), so one opened during a guide is on top. Lets every click through. */
+.guide-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 390;
+  pointer-events: none;
+}
+
+.guide-spot {
+  position: absolute;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.45);
+}
+
+.guide-card {
+  position: absolute;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 14px 14px;
+  border: 1px solid var(--line-hi);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
+  pointer-events: auto;
+}
+
+.guide-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-sub);
+  font-size: 11px;
+}
+
+.guide-card h3 {
+  margin: 4px 0 6px;
+  color: var(--text-hi);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.guide-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.guide-card .guide-note {
+  margin-top: 8px;
+  color: var(--text-sub);
+  font-size: 12px;
+}
+
+.guide-card .guide-reached {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent-hi);
+}
+
+.guide-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.guide-skip {
+  margin-right: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-sub);
+}
+
+.guide-skip:hover {
+  color: var(--text-hi);
+}
+
+.guide-group + .guide-group {
+  margin-top: 18px;
+}
+
+.guide-group h3 {
+  margin: 0 0 6px;
+  color: var(--text-sub);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.guide-row,
+.guide-choice {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  color: var(--text);
+  text-align: left;
+}
+
+.guide-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px 9px 12px;
+}
+
+.guide-row + .guide-row {
+  margin-top: 5px;
+}
+
+.guide-row:hover,
+.guide-choice:hover {
+  border-color: var(--line-hi);
+  background: var(--bg-3);
+}
+
+.guide-row-text {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.guide-row strong,
+.guide-choice strong {
+  color: var(--text-hi);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.guide-row-text span,
+.guide-choice span {
+  color: var(--text-sub);
+  font-size: 11.5px;
+}
+
+.guide-row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-sub);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.guide-lead {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.guide-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 13px 14px;
+}
+
+.guide-choice.primary {
+  border-color: var(--accent);
+}

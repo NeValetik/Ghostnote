@@ -1,0 +1,97 @@
+/* The sample editor. */
+.smp section {
+  margin-top: 14px;
+}
+
+.smp h3 {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-sub);
+}
+
+.smp-wave {
+  position: relative;
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  overflow: hidden;
+  touch-action: none;
+}
+
+.smp-wave canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.smp-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  margin-left: -7px;
+  cursor: ew-resize;
+  outline: none;
+}
+
+.smp-handle::before {
+  content: "";
+  position: absolute;
+  inset: 0 6px;
+  background: var(--accent);
+}
+
+.smp-handle:hover::before,
+.smp-handle:focus-visible::before {
+  inset: 0 5px;
+  background: var(--accent-hi);
+}
+
+.smp-cut {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--text-hi);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.smp-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+}
+
+.smp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  border-radius: var(--radius-sm);
+}
+
+.smp-label {
+  flex: 0 0 auto;
+  min-width: 84px;
+  color: var(--text);
+}
+
+.smp-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.smp-value {
+  width: 56px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-sub);
+}
+
+.smp-note {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--text-sub);
+}

@@ -131,7 +131,7 @@ export const PluginFoldersDialog: React.FC<Props> = ({ onScanned, onClose }) => 
           <button className="gitreq-btn" onClick={onClose} disabled={busy}>
             Close
           </button>
-          <button className="gitreq-btn default" onClick={() => void apply(dawBridge.addPluginFolder())} disabled={busy} autoFocus>
+          <button data-field="add" className="gitreq-btn default" onClick={() => void apply(dawBridge.addPluginFolder())} disabled={busy} autoFocus>
             <FolderPlus size={12} />
             Add folder…
           </button>
