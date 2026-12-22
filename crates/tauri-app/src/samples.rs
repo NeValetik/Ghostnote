@@ -5,11 +5,12 @@
 //! nor the audio waits.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use engine::{Channel, EngineCommand, Project, SampleStretch};
+use engine::{Channel, EngineCommand, Project, SampleStretch, StretchMode};
 use plugins_builtin::{SAMPLER_ID, SampleData, Sound, SoundSlot, stretch};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -18,18 +19,42 @@ use super::{AppState, DawState, update_channel_ids};
 
 /// While the tempo is being dragged, wait for it to rest this long.
 const REST: Duration = Duration::from_millis(180);
-/// Stretched versions kept, so going back to a tempo is instant.
-const KEPT: usize = 24;
+/// Stretched versions kept, so going back to a tempo is instant. One song's fit in, unless it has
+/// many samples and many tempos.
+const KEPT: usize = 48;
 /// One octave of drum pads is common; this is as many as fit above the root note.
 const MAX_SLICES: usize = 64;
 
 type Version = (String, u64);
 
+/// Which versions of its file a sampler plays: the tempo each is for, and how much longer than the
+/// file it is. The first is for notes that ask for none.
+#[derive(Clone, PartialEq)]
+struct Wanted {
+    path: String,
+    ratios: Vec<(f32, f64)>,
+    slices: Vec<f32>,
+}
+
+impl Wanted {
+    /// `tempos` are those of the song, the first one first.
+    fn new(ch: &Channel, tempos: &[f32]) -> Option<Self> {
+        let path = ch.sample_path.clone().filter(|_| ch.plugin_id == SAMPLER_ID)?;
+        let follows = ch.stretch.is_some_and(|s| s.mode == StretchMode::FollowTempo);
+        let count = if follows { tempos.len() } else { 1 };
+        let ratios = tempos.iter().take(count).map(|bpm| (*bpm, ch.stretch_ratio(*bpm))).collect();
+        Some(Self { path, ratios, slices: ch.slices.clone() })
+    }
+
+    fn version(&self, ratio: f64) -> Version {
+        (self.path.clone(), ratio.to_bits())
+    }
+}
+
 /// What a live sampler was last given.
 struct Live {
     slot: SoundSlot,
-    version: Version,
-    slices: Vec<f32>,
+    plays: Wanted,
 }
 
 pub struct Samples {
@@ -53,6 +78,10 @@ impl Samples {
         self.stretched.clear();
     }
 
+    fn ready(&self, version: &Version, original: &SampleData) -> Option<SampleData> {
+        if version.1 == 1.0f64.to_bits() { Some(original.clone()) } else { self.stretched.get(version).cloned() }
+    }
+
     fn keep(&mut self, version: Version, audio: SampleData) {
         if self.stretched.len() >= KEPT {
             self.stretched.clear();
@@ -61,56 +90,50 @@ impl Samples {
     }
 }
 
-fn version(ch: &Channel, bpm: f32) -> Option<(Version, f64)> {
-    let path = ch.sample_path.clone().filter(|_| ch.plugin_id == SAMPLER_ID)?;
-    let ratio = ch.stretch_ratio(bpm);
-    Some(((path, ratio.to_bits()), ratio))
-}
-
 struct Job {
     channel: u32,
-    version: Version,
-    ratio: f64,
-    slices: Vec<f32>,
-    /// The original, and the stretched audio if there is some already.
+    wanted: Wanted,
+    /// The original, and the stretched audio there is already.
     original: SampleData,
-    ready: Option<SampleData>,
+    ready: Vec<Option<SampleData>>,
 }
 
 impl DawState {
     /// The sound of a sampler that starts to play now, and the way to replace it. If it still has
     /// to be stretched, it plays as it is until the worker is done.
     pub(crate) fn live_sound(&mut self, ch: &Channel) -> Result<(Sound, SoundSlot), String> {
-        let ((path, bits), ratio) = version(ch, self.project.bpm).ok_or("Sampler channel has no sample")?;
-        let original = self.load_sample(&path)?;
-        let ready = if ratio == 1.0 { Some(original.clone()) } else { self.samples.stretched.get(&(path.clone(), bits)).cloned() };
-        let (audio, ratio) = match ready {
-            Some(audio) => (audio, ratio),
+        let mut plays = Wanted::new(ch, &self.project.tempo_map().tempos()).ok_or("Sampler channel has no sample")?;
+        let original = self.load_sample(&plays.path)?;
+        let ready: Option<Vec<_>> =
+            plays.ratios.iter().map(|&(bpm, ratio)| Some((bpm, self.samples.ready(&plays.version(ratio), &original)?, ratio))).collect();
+        let sound = match ready {
+            Some(versions) => Sound::with_tempos(versions, &ch.slices),
             None => {
                 self.refresh_samples();
-                (original, 1.0)
+                plays.ratios = vec![(plays.ratios[0].0, 1.0)];
+                Sound::new(original, 1.0, &ch.slices)
             }
         };
         let slot = SoundSlot::default();
-        let live = Live { slot: slot.clone(), version: (path, ratio.to_bits()), slices: ch.slices.clone() };
-        self.samples.live.insert(ch.id, live);
-        Ok((Sound::new(audio, ratio, &ch.slices), slot))
+        self.samples.live.insert(ch.id, Live { slot: slot.clone(), plays });
+        Ok((sound, slot))
     }
 
-    /// The sound for an export, stretched here and now.
-    pub(crate) fn render_sound(&mut self, ch: &Channel, bpm: f32) -> Result<Sound, String> {
-        let (version, ratio) = version(ch, bpm).ok_or("Sampler channel has no sample")?;
-        let original = self.load_sample(&version.0)?;
-        let audio = match self.samples.stretched.get(&version) {
-            Some(audio) => audio.clone(),
-            None if ratio == 1.0 => original,
-            None => {
+    /// The sound for an export, stretched here and now to every one of `tempos`.
+    pub(crate) fn render_sound(&mut self, ch: &Channel, tempos: &[f32]) -> Result<Sound, String> {
+        let wanted = Wanted::new(ch, tempos).ok_or("Sampler channel has no sample")?;
+        let original = self.load_sample(&wanted.path)?;
+        let mut versions = Vec::new();
+        for &(bpm, ratio) in &wanted.ratios {
+            let version = wanted.version(ratio);
+            let audio = self.samples.ready(&version, &original).unwrap_or_else(|| {
                 let audio = stretch::stretch(&original, ratio);
                 self.samples.keep(version, audio.clone());
                 audio
-            }
-        };
-        Ok(Sound::new(audio, ratio, &ch.slices))
+            });
+            versions.push((bpm, audio, ratio));
+        }
+        Ok(Sound::with_tempos(versions, &ch.slices))
     }
 
     /// Call when the tempo, a stretch or slices changed: live samplers get their new sound soon.
@@ -120,20 +143,19 @@ impl DawState {
 
     /// Live samplers that don't play what the project says.
     fn stale_samples(&mut self) -> Vec<Job> {
-        let bpm = self.project.bpm;
+        let tempos = self.project.tempo_map().tempos();
         let channels = self.project.channels.clone();
         let ids: HashSet<u32> = channels.iter().map(|c| c.id).collect();
         self.samples.live.retain(|id, _| ids.contains(id));
         let mut jobs = Vec::new();
         for ch in channels {
-            let Some((version, ratio)) = version(&ch, bpm) else { continue };
-            let Some(live) = self.samples.live.get(&ch.id) else { continue };
-            if live.version == version && live.slices == ch.slices {
+            let Some(wanted) = Wanted::new(&ch, &tempos) else { continue };
+            if self.samples.live.get(&ch.id).is_none_or(|live| live.plays == wanted) {
                 continue;
             }
-            let Ok(original) = self.load_sample(&version.0) else { continue };
-            let ready = if ratio == 1.0 { Some(original.clone()) } else { self.samples.stretched.get(&version).cloned() };
-            jobs.push(Job { channel: ch.id, version, ratio, slices: ch.slices, original, ready });
+            let Ok(original) = self.load_sample(&wanted.path) else { continue };
+            let ready = wanted.ratios.iter().map(|r| self.samples.ready(&wanted.version(r.1), &original)).collect();
+            jobs.push(Job { channel: ch.id, wanted, original, ready });
         }
         jobs
     }
@@ -147,18 +169,23 @@ pub fn start(app: AppHandle) {
             while rx.recv_timeout(REST).is_ok() {}
             let state = app.state::<AppState>();
             let Ok(jobs) = state.daw.lock().map(|mut daw| daw.stale_samples()) else { return };
-            for job in jobs {
-                let audio = job.ready.unwrap_or_else(|| stretch::stretch(&job.original, job.ratio));
-                let sound = Sound::new(audio.clone(), job.ratio, &job.slices);
+            for Job { channel, wanted, original, ready } in jobs {
+                let mut versions: Vec<(f32, SampleData, f64)> = Vec::new();
+                for (&(bpm, ratio), ready) in wanted.ratios.iter().zip(ready) {
+                    versions.push((bpm, ready.unwrap_or_else(|| stretch::stretch(&original, ratio)), ratio));
+                }
+                let sound = Sound::with_tempos(versions.clone(), &wanted.slices);
                 let Ok(mut daw) = state.daw.lock() else { return };
-                if job.ratio != 1.0 {
-                    daw.samples.keep(job.version.clone(), audio);
+                for (_, audio, ratio) in versions {
+                    // The original is kept elsewhere.
+                    if !Arc::ptr_eq(&audio.left, &original.left) {
+                        daw.samples.keep(wanted.version(ratio), audio);
+                    }
                 }
                 // A newer change may have come meanwhile; it has woken us again, so this is only
                 // a step on the way. A sampler with another file must not get this one, though.
-                let Some(live) = daw.samples.live.get_mut(&job.channel).filter(|l| l.version.0 == job.version.0) else { continue };
-                live.version = job.version;
-                live.slices = job.slices;
+                let Some(live) = daw.samples.live.get_mut(&channel).filter(|l| l.plays.path == wanted.path) else { continue };
+                live.plays = wanted;
                 let slot = live.slot.clone();
                 drop(daw);
                 slot.swap(sound);

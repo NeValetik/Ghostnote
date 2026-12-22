@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 
 use crate::model::{MAX_PATTERNS, ArrangementClip, Channel, ChannelPattern, Pattern, PianoNote, Project};
-use crate::render::SongSchedule;
+use crate::render::{STEPS_PER_BAR, SongSchedule};
+use crate::tempo::{Signature, TimeChange, clean_changes};
 
 /// Ticks per quarter note on export. One 16th-note step is `PPQ / 4` ticks.
 pub const PPQ: u16 = 480;
@@ -40,6 +41,14 @@ pub struct MidiFile {
     /// The first tempo in the file, in beats per minute.
     pub bpm: Option<f32>,
     pub tracks: Vec<MidiTrack>,
+    /// Every tempo and time signature, with its tick, in order.
+    pub changes: Vec<(u64, Change)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Change {
+    Tempo(f32),
+    Signature(Signature),
 }
 
 struct Reader<'a> {
@@ -108,7 +117,7 @@ pub fn parse(bytes: &[u8]) -> Result<MidiFile, String> {
         return Err("The MIDI file has no time division".into());
     }
 
-    let mut bpm = None;
+    let mut changes = Vec::new();
     let mut tracks = Vec::new();
     for _ in 0..track_count {
         if r.pos >= bytes.len() {
@@ -120,19 +129,16 @@ pub fn parse(bytes: &[u8]) -> Result<MidiFile, String> {
         if tag != b"MTrk" {
             continue; // unknown chunk: skipped
         }
-        let (track, tempo) = parse_track(body)?;
-        if bpm.is_none() {
-            bpm = tempo;
-        }
-        tracks.push(track);
+        tracks.push(parse_track(body, &mut changes)?);
     }
-    Ok(MidiFile { ppq: division, bpm, tracks })
+    changes.sort_by_key(|c| c.0);
+    let bpm = changes.iter().find_map(|(_, c)| if let Change::Tempo(bpm) = c { Some(*bpm) } else { None });
+    Ok(MidiFile { ppq: division, bpm, tracks, changes })
 }
 
-fn parse_track(body: &[u8]) -> Result<(MidiTrack, Option<f32>), String> {
+fn parse_track(body: &[u8], changes: &mut Vec<(u64, Change)>) -> Result<MidiTrack, String> {
     let mut r = Reader { data: body, pos: 0 };
     let mut track = MidiTrack::default();
-    let mut tempo = None;
     let mut tick = 0u64;
     let mut running = 0u8;
     // Notes that have started and not ended, per (channel, pitch), oldest first.
@@ -156,10 +162,16 @@ fn parse_track(body: &[u8]) -> Result<(MidiTrack, Option<f32>), String> {
                 let data = r.take(len)?;
                 match kind {
                     0x03 if track.name.is_empty() => track.name = String::from_utf8_lossy(data).trim().to_string(),
-                    0x51 if data.len() == 3 && tempo.is_none() => {
+                    0x51 if data.len() == 3 => {
                         let micros = u32::from_be_bytes([0, data[0], data[1], data[2]]);
                         if micros > 0 {
-                            tempo = Some(60_000_000.0 / micros as f32);
+                            changes.push((tick, Change::Tempo(60_000_000.0 / micros as f32)));
+                        }
+                    }
+                    0x58 if data.len() >= 2 && data[1] < 8 => {
+                        let signature = Signature { beats: data[0], unit: 1 << data[1] };
+                        if signature.is_valid() {
+                            changes.push((tick, Change::Signature(signature)));
                         }
                     }
                     0x2F => break,
@@ -211,7 +223,7 @@ fn parse_track(body: &[u8]) -> Result<(MidiTrack, Option<f32>), String> {
         }
     }
     track.notes.sort_by_key(|n| (n.start_tick, n.pitch, n.channel));
-    Ok((track, tempo))
+    Ok(track)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -269,11 +281,26 @@ pub fn write_song(project: &Project) -> Result<Vec<u8>, String> {
     // Track 0: name, tempo, time signature.
     let mut conductor = Vec::new();
     meta(&mut conductor, 0, 0x03, project.name.as_bytes());
-    let micros = (60_000_000.0 / project.bpm.clamp(40.0, 260.0) as f64).round() as u32;
-    meta(&mut conductor, 0, 0x51, &micros.to_be_bytes()[1..]);
-    meta(&mut conductor, 0, 0x58, &[4, 2, 24, 8]);
+    let mut changes = project.time_changes.clone();
+    clean_changes(&mut changes);
+    changes.retain(|c| c.bar * (STEPS_PER_BAR as f64) < song.length_steps);
+    let start = TimeChange { id: 0, bar: 0.0, bpm: Some(project.bpm), signature: Some(song.beats.signature_at(0.0)) };
+    let mut last = 0u64;
+    for c in std::iter::once(&start).chain(changes.iter().filter(|c| c.bar > 0.0)) {
+        let tick = (c.bar * bar_ticks as f64).round() as u64;
+        if let Some(bpm) = c.bpm {
+            let micros = (60_000_000.0 / bpm.clamp(40.0, 260.0) as f64).round() as u32;
+            meta(&mut conductor, tick - last, 0x51, &micros.to_be_bytes()[1..]);
+            last = tick;
+        }
+        if let Some(s) = c.signature {
+            // With the metronome clicking every beat, and quarters written the usual way.
+            meta(&mut conductor, tick - last, 0x58, &[s.beats, s.unit.trailing_zeros() as u8, 96 / s.unit, 8]);
+            last = tick;
+        }
+    }
     let song_ticks = (song.length_steps * ticks_per_step).round() as u64;
-    meta(&mut conductor, song_ticks.div_ceil(bar_ticks) * bar_ticks, 0x2F, &[]);
+    meta(&mut conductor, song_ticks.div_ceil(bar_ticks) * bar_ticks - last, 0x2F, &[]);
     tracks.push(conductor);
 
     let mut melodic = 0u8;
@@ -379,6 +406,8 @@ pub struct ImportPlan {
     pub name: String,
     /// Tempo from the file, if it had one.
     pub bpm: Option<f32>,
+    /// Where the tempo or the time signature changes in it.
+    pub changes: Vec<TimeChange>,
     /// Length in bars, rounded up.
     pub bars: u32,
     pub channels: Vec<PlannedChannel>,
@@ -562,10 +591,37 @@ pub fn plan_import(file: &MidiFile, name: &str) -> ImportPlan {
     ImportPlan {
         name: name.to_string(),
         bpm: file.bpm,
+        changes: plan_changes(file),
         bars: ((end_step / 16.0).ceil() as u32).max(1),
         channels,
         warnings,
     }
+}
+
+/// The changes as the project keeps them, on the nearest sixteenth. The first tempo is that of the
+/// whole song, and a signature only counts where it is a new one.
+fn plan_changes(file: &MidiFile) -> Vec<TimeChange> {
+    let mut out: Vec<TimeChange> = Vec::new();
+    let mut tempo = file.bpm;
+    let mut signature = Signature::default();
+    for (tick, change) in &file.changes {
+        let bar = (*tick as f64 / file.ppq as f64 * 4.0).round() / STEPS_PER_BAR as f64;
+        let mut c = TimeChange { id: out.len() as u32 + 1, bar, bpm: None, signature: None };
+        match change {
+            Change::Tempo(bpm) if Some(*bpm) != tempo => {
+                tempo = Some(*bpm);
+                c.bpm = tempo;
+            }
+            Change::Signature(s) if *s != signature => {
+                signature = *s;
+                c.signature = Some(*s);
+            }
+            _ => continue,
+        }
+        out.push(c);
+    }
+    clean_changes(&mut out);
+    out
 }
 
 /// Adds the imported notes to the project as a new pattern, placed after everything already on
@@ -603,9 +659,9 @@ pub fn apply_import(project: &mut Project, plan: &ImportPlan, channel_ids: &[u32
     let start = project.arrangement.iter().map(|c| c.bar + c.length_bars).fold(0.0, f64::max);
     let clip_id = project.arrangement.iter().map(|c| c.id).max().unwrap_or(0) + 1;
     project.arrangement.push(ArrangementClip { id: clip_id, track: 0, bar: start, pattern: index, length_bars: bars, muted: false, offset_bars: 0.0, fade_in_bars: 0.0, fade_out_bars: 0.0 });
-    if let Some(bpm) = plan.bpm {
-        project.bpm = bpm.clamp(40.0, 260.0);
-    }
+    // The file's changes belong to its own bars, so they only fit a song that starts with it.
+    let changes = if start == 0.0 && project.time_changes.is_empty() { plan.changes.clone() } else { project.time_changes.clone() };
+    project.set_tempo(plan.bpm.unwrap_or(project.bpm), changes);
     Ok(index)
 }
 
@@ -659,6 +715,37 @@ mod tests {
         assert_eq!(first_kick.notes[0].start_tick, 0);
         assert!(first_kick.notes.iter().all(|n| n.channel == 9), "drums go on MIDI channel 10");
         assert!(first_kick.notes.iter().all(|n| (1..=127).contains(&n.velocity) && n.length_ticks > 0));
+    }
+
+    #[test]
+    fn tempo_and_signature_changes_survive_export_and_import() {
+        let mut p = song();
+        p.arrangement[0].length_bars = 6.0;
+        let change = |id, bar, bpm, signature: Option<(u8, u8)>| TimeChange { id, bar, bpm, signature: signature.map(|(beats, unit)| Signature { beats, unit }) };
+        p.time_changes = vec![
+            change(1, 0.0, None, Some((3, 4))),
+            change(2, 1.5, Some(90.0), None),
+            change(3, 3.0, Some(150.0), Some((7, 8))),
+            change(4, 50.0, Some(60.0), None),
+        ];
+        let file = parse(&write_song(&p).unwrap()).unwrap();
+        assert!((file.bpm.unwrap() - 128.0).abs() < 0.01);
+        let plan = plan_import(&file, "again");
+        let near = |a: Option<f32>, b: Option<f32>| a.zip(b).map_or(a == b, |(a, b)| (a - b).abs() < 0.01);
+        assert_eq!(plan.changes.len(), 3, "the one after the end stays out");
+        for (got, want) in plan.changes.iter().zip(&p.time_changes) {
+            assert!(got.bar == want.bar && near(got.bpm, want.bpm) && got.signature == want.signature, "{got:?}");
+        }
+
+        // They come along into an empty song, and leave one with music in it alone.
+        let plan = ImportPlan { channels: vec![], ..plan };
+        let mut empty = Project::blank();
+        empty.arrangement.clear();
+        apply_import(&mut empty, &plan, &[]).unwrap();
+        assert_eq!(empty.time_changes.len(), 3);
+        let mut full = song();
+        apply_import(&mut full, &plan, &[]).unwrap();
+        assert!(full.time_changes.is_empty());
     }
 
     #[test]
@@ -748,6 +835,7 @@ mod tests {
                 },
                 MidiTrack { name: "Drums".into(), notes: drums },
             ],
+            changes: Vec::new(),
         };
         let plan = plan_import(&file, "groove");
         let names: Vec<_> = plan.channels.iter().map(|c| c.name.as_str()).collect();
@@ -782,7 +870,7 @@ mod tests {
     fn a_drum_kit_comes_back_as_the_same_drums() {
         let known: Vec<u8> = GM_DRUMS.iter().map(|d| d.gm).collect();
         let notes = known.iter().enumerate().map(|(i, pitch)| MidiNote { start_tick: i as u64 * 480, length_ticks: 60, pitch: *pitch, velocity: 100, channel: 9 }).collect();
-        let plan = plan_import(&MidiFile { ppq: 480, bpm: None, tracks: vec![MidiTrack { name: "Kit".into(), notes }] }, "kit");
+        let plan = plan_import(&MidiFile { ppq: 480, bpm: None, tracks: vec![MidiTrack { name: "Kit".into(), notes }], changes: Vec::new() }, "kit");
         assert!(plan.warnings.iter().all(|w| !w.contains("skipped")), "{:?}", plan.warnings);
         let template = Project::starter().channels.remove(0);
         for d in GM_DRUMS {
@@ -805,6 +893,7 @@ mod tests {
         let plan = ImportPlan {
             name: "groove".into(),
             bpm: Some(90.0),
+            changes: vec![],
             bars: 2,
             channels: vec![PlannedChannel {
                 name: "Lead".into(),

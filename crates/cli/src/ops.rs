@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use dspf_host::{PluginInstance, PluginRegistry};
 use engine::{
     Channel, EffectSlot, ExportFormat, MIXER_INSERTS, Project, RenderChannel, RenderFxSlot, RenderedAudio,
-    SongSchedule,
+    SongSchedule, StretchMode,
 };
 use ghostnote_project as gp;
 use plugins_builtin::{SAMPLER_ID, SampleData, SamplerInstance, Sound, stretch::stretch};
@@ -143,13 +143,18 @@ impl Headless {
         Ok(d)
     }
 
-    fn instrument(&mut self, ch: &Channel, bpm: f32, sr: f32) -> Result<Box<dyn PluginInstance>> {
+    fn instrument(&mut self, ch: &Channel, tempos: &[f32], sr: f32) -> Result<Box<dyn PluginInstance>> {
         let mut inst: Box<dyn PluginInstance> = if ch.plugin_id.starts_with("ext.") {
             self.load_vst(&ch.plugin_id, ch.plugin_path.as_deref(), sr)?.plugin
         } else if ch.plugin_id == SAMPLER_ID {
             let path = ch.sample_path.as_deref().ok_or("the sampler has no sample")?;
-            let ratio = ch.stretch_ratio(bpm);
-            Box::new(SamplerInstance::new(Sound::new(stretch(&self.sample(path)?, ratio), ratio, &ch.slices), sr))
+            let original = self.sample(path)?;
+            let follows = ch.stretch.is_some_and(|s| s.mode == StretchMode::FollowTempo);
+            let versions = tempos.iter().take(if follows { tempos.len() } else { 1 }).map(|&bpm| {
+                let ratio = ch.stretch_ratio(bpm);
+                (bpm, stretch(&original, ratio), ratio)
+            });
+            Box::new(SamplerInstance::new(Sound::with_tempos(versions.collect(), &ch.slices), sr))
         } else {
             self.registry.instantiate(&ch.plugin_id, sr).map_err(|e| e.to_string())?
         };
@@ -174,11 +179,12 @@ impl Headless {
     /// Fresh instances for one offline render. Anything that cannot load is left out and reported.
     pub fn graph(&mut self, project: &Project, sr: f32, only: Option<&[u32]>, fx: Fx) -> Graph {
         let mut g = Graph { channels: Vec::new(), insert_fx: Vec::new(), master_fx: Vec::new(), warnings: Vec::new() };
+        let tempos = project.tempo_map().tempos();
         for ch in &project.channels {
             if only.is_some_and(|ids| !ids.contains(&ch.id)) {
                 continue;
             }
-            match self.instrument(ch, project.bpm, sr) {
+            match self.instrument(ch, &tempos, sr) {
                 Ok(plugin) => g.channels.push(RenderChannel { channel_id: ch.id, plugin }),
                 Err(e) => g.warnings.push(format!("{} ({}): left out: {e}", ch.name, ch.plugin_id)),
             }
@@ -271,7 +277,6 @@ pub struct Info {
 pub fn info(l: &Loaded) -> Info {
     let p = &l.project;
     let steps = engine::render::song_length_steps(p);
-    let bpm = p.bpm.clamp(40.0, 260.0) as f64;
     Info {
         name: p.name.clone(),
         folder: match &l.document {
@@ -309,7 +314,7 @@ pub fn info(l: &Loaded) -> Info {
         clips: p.arrangement.len(),
         automation_clips: p.automation.len(),
         bars: steps / 16.0,
-        seconds: steps / ((bpm / 60.0) * 4.0),
+        seconds: p.tempo_map().secs(steps),
         warnings: l.warnings.clone(),
     }
 }
@@ -724,9 +729,10 @@ mod tests {
             let (audio, warnings) = render_audio(&l, &mut h, SR, &mut |_| {}).unwrap();
             assert!(warnings.is_empty(), "{warnings:?}");
             let found = hits(&audio);
+            let map = p.tempo_map();
             assert_eq!(found.len(), 4 - first, "{} BPM: {found:?}", p.bpm);
             for (i, at) in found.iter().enumerate() {
-                let want = i as f32 * 60.0 / p.bpm;
+                let want = map.secs(i as f64 * 4.0) as f32;
                 assert!((at - want).abs() < 0.015, "{} BPM: a hit at {at} instead of {want}", p.bpm);
             }
         };
@@ -745,6 +751,14 @@ mod tests {
         assert_eq!(p.write_slices(id, vec![0.0, 1.0, 2.0, 3.0], 4.0), Some(id));
         check(&p, 0);
         p.bpm = 100.0;
+        check(&p, 0);
+
+        // The tempo changes in the middle of the sound.
+        let at = |bar, bpm| engine::TimeChange { id: 1, bar, bpm: Some(bpm), signature: None };
+        p.time_changes = vec![at(0.25, 60.0), at(0.625, 140.0)];
+        check(&p, 0);
+        p.channels[0].slices.clear();
+        p.patterns[0].ensure_track(id).notes = vec![engine::PianoNote { id: 1, pitch: 60, start_step: 0.0, duration_steps: 16.0, velocity: 1.0 }];
         check(&p, 0);
     }
 }

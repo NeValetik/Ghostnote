@@ -620,11 +620,12 @@ impl DawState {
         fx: FxScope,
     ) -> RenderGraph {
         let mut channels = Vec::new();
+        let tempos = project.tempo_map().tempos();
         for ch in &project.channels {
             if only.is_some_and(|ids| !ids.contains(&ch.id)) || project.is_frozen(ch) {
                 continue;
             }
-            match self.render_instance(ch, project.bpm, sample_rate) {
+            match self.render_instance(ch, &tempos, sample_rate) {
                 Ok(plugin) => channels.push(RenderChannel { channel_id: ch.id, plugin }),
                 Err(err) => log::warn!("Export: skipping {}: {err}", ch.name),
             }
@@ -738,9 +739,9 @@ impl DawState {
     /// A second instance of a channel's plugin for offline rendering, set up like the live one:
     /// for VSTs a copy of the live plugin's full state (including edits made in its window),
     /// otherwise the channel's parameter values.
-    fn render_instance(&mut self, ch: &Channel, bpm: f32, sample_rate: f32) -> Result<Box<dyn PluginInstance>, String> {
+    fn render_instance(&mut self, ch: &Channel, tempos: &[f32], sample_rate: f32) -> Result<Box<dyn PluginInstance>, String> {
         if ch.plugin_id == SAMPLER_ID {
-            let sound = self.render_sound(ch, bpm)?;
+            let sound = self.render_sound(ch, tempos)?;
             let mut inst: Box<dyn PluginInstance> = Box::new(SamplerInstance::new(sound, sample_rate));
             for &(pid, val) in &ch.param_values {
                 inst.set_param(pid, val);
@@ -1039,17 +1040,29 @@ fn stop_playback(state: State<AppState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Sets the tempo at the start of the song and the changes of tempo and time signature in it.
+/// Returns the project if more than that had to change: see `Project::set_tempo`.
 #[tauri::command]
-fn set_bpm(state: State<AppState>, bpm: f32) -> Result<f32, String> {
+fn set_tempo(state: State<AppState>, bpm: f32, changes: Vec<engine::TimeChange>) -> Result<Option<Project>, String> {
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
     if state.telemetry.record_phase() != RecordPhase::Off {
         return Err("The tempo can't change while recording".into());
     }
-    let clamped = bpm.clamp(40.0, 260.0);
-    daw.project.bpm = clamped;
-    daw.engine.send(EngineCommand::SetBpm(clamped));
+    if !bpm.is_finite() {
+        return Err("The tempo must be a number".into());
+    }
+    let mut project = daw.project.clone();
+    if project.set_tempo(bpm, changes) {
+        daw.apply_project(project);
+        update_channel_ids(&state, &daw.project);
+        return Ok(Some(daw.project.clone()));
+    }
+    daw.project = project;
+    let bpm = daw.project.bpm;
+    daw.engine.send(EngineCommand::SetBpm(bpm));
+    daw.sync_song();
     daw.refresh_samples();
-    Ok(clamped)
+    Ok(None)
 }
 
 #[tauri::command]
@@ -2124,13 +2137,13 @@ fn set_automation(state: State<AppState>, automation: Vec<AutomationClip>) -> Re
     Ok(())
 }
 
-/// Stores the named parts of the song. They change nothing in the sound.
 #[tauri::command]
 fn set_midi_controls(state: State<AppState>, controls: Vec<engine::MidiControl>) -> Result<(), String> {
     state.daw.lock().map_err(|e| e.to_string())?.project.midi_controls = controls;
     Ok(())
 }
 
+/// Stores the named parts of the song. They change nothing in the sound.
 #[tauri::command]
 fn set_markers(state: State<AppState>, markers: Vec<engine::SongMarker>) -> Result<(), String> {
     state.daw.lock().map_err(|e| e.to_string())?.project.markers = markers;
@@ -2496,7 +2509,7 @@ fn import_midi(state: State<AppState>) -> Result<Option<MidiImportDto>, String> 
     let mut daw = state.daw.lock().map_err(|e| e.to_string())?;
     let index = engine::midi::apply_import(&mut daw.project, &plan, &ids)?;
     daw.project.active_pattern = index;
-    if plan.bpm.is_some() {
+    if plan.bpm.is_some() || !plan.changes.is_empty() {
         let bpm = daw.project.bpm;
         daw.engine.send(EngineCommand::SetBpm(bpm));
         daw.refresh_samples();
@@ -3276,7 +3289,7 @@ fn main() {
             reset_loudness,
             set_playing,
             stop_playback,
-            set_bpm,
+            set_tempo,
             set_project_name,
             set_swing,
             set_master_volume,

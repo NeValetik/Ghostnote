@@ -106,7 +106,9 @@ pub fn save(project: &mut Project, dir: &Path) -> Result<SaveReport> {
     automation.sort_by(|a, b| a.track.cmp(&b.track).then(a.bar.total_cmp(&b.bar)).then(a.id.cmp(&b.id)));
     let mut markers = project.markers.clone();
     markers.sort_by(|a, b| a.bar.total_cmp(&b.bar).then(a.id.cmp(&b.id)));
-    out.insert(ARRANGEMENT.into(), to_json(&ArrangementFile { clips, muted_tracks, automation, markers, midi_controls: project.midi_controls.clone() }));
+    let mut time_changes = project.time_changes.clone();
+    engine::tempo::clean_changes(&mut time_changes);
+    out.insert(ARRANGEMENT.into(), to_json(&ArrangementFile { clips, muted_tracks, automation, markers, time_changes, midi_controls: project.midi_controls.clone() }));
 
     // Mixer.
     let mixer = MixerFile {
@@ -503,6 +505,7 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
     let mut muted_tracks = Vec::new();
     let mut automation = Vec::new();
     let mut markers = Vec::new();
+    let mut time_changes = Vec::new();
     let mut midi_controls = Vec::new();
     if let Some(file) = read_optional_json::<ArrangementFile>(&dir.join(ARRANGEMENT))? {
         for c in file.clips {
@@ -523,6 +526,7 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
         muted_tracks = file.muted_tracks;
         automation = file.automation;
         markers = file.markers;
+        time_changes = file.time_changes;
         midi_controls = file.midi_controls;
     }
 
@@ -573,6 +577,7 @@ pub fn load(dir: &Path) -> Result<(Project, LoadReport)> {
         muted_tracks,
         automation,
         markers,
+        time_changes,
         midi_controls,
     };
     if project.mixer.len() > MIXER_INSERTS {

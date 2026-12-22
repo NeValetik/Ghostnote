@@ -116,7 +116,7 @@ impl DawState {
             return Err(format!("{} plays nothing on the playlist, so there is nothing to freeze", ch.name));
         }
         let sample_rate = self.engine.sample_rate();
-        let plugin = self.render_instance(ch, song.bpm, sample_rate)?;
+        let plugin = self.render_instance(ch, &song.tempo_map().tempos(), sample_rate)?;
         self.exporting = true;
         self.export_cancel.store(false, Ordering::Relaxed);
         Ok((then, sample_rate, vec![RenderChannel { channel_id, plugin }]))

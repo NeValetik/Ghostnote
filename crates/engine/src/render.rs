@@ -15,6 +15,8 @@ use crate::bus::{Block, Buses, Effect, Strip, chain_latency, inserts_latency};
 use crate::delay::DelayLine;
 use crate::model::{AutomationClip, AutomationShape, AutomationTarget, MIXER_INSERTS, Project};
 use crate::routing::Routing;
+use crate::stretch::StretchMode;
+use crate::tempo::{BeatGrid, TempoMap, nearest};
 
 /// Steps (16th notes) per bar on the playlist.
 pub const STEPS_PER_BAR: u32 = 16;
@@ -109,6 +111,9 @@ pub struct RenderedAudio {
 pub struct NoteEvent {
     /// For a sound on the playlist: the part of the file this note plays.
     pub region: Option<Region>,
+    /// For a sample that follows the tempo in a song where it changes: the tempo it is stretched
+    /// to here.
+    pub tempo: Option<f32>,
     /// Song position in steps.
     pub step: f64,
     pub on: bool,
@@ -133,33 +138,46 @@ pub struct ClipFade {
     pub after: f64,
 }
 
-impl ClipFade {
-    /// What the sampler is told just before the note.
-    pub(crate) fn params(&self, secs_per_step: f64) -> [(u32, f32); 4] {
-        [
-            (dspf_host::PARAM_FADE_IN, self.fade_in),
-            (dspf_host::PARAM_FADE_OUT, self.fade_out),
-            (dspf_host::PARAM_CLIP_BEFORE, self.before),
-            (dspf_host::PARAM_CLIP_AFTER, self.after),
-        ]
-        .map(|(id, steps)| (id, (steps * secs_per_step) as f32))
-    }
-}
 
 impl NoteEvent {
+    /// The part of the file this note plays: where it starts and how long it is, in seconds.
+    pub(crate) fn region_secs(&self, map: &TempoMap) -> Option<(f64, f64)> {
+        let r = self.region?;
+        let from = match self.tempo {
+            Some(bpm) => r.from * 15.0 / bpm as f64,
+            // It sounds as it was recorded: at whatever tempos the song had since its start.
+            None => map.between(self.step - r.from, self.step),
+        };
+        Some((from, map.between(self.step, self.step + r.len)))
+    }
+
+    /// What a sampler is told just before the note, besides its region.
+    pub(crate) fn note_params(&self, map: &TempoMap) -> impl Iterator<Item = (u32, f32)> + use<> {
+        let fades = self.region.and_then(|r| r.fade.map(|f| (f, r.len))).map(|(f, len)| {
+            let (start, stop) = (self.step - f.before, self.step + len + f.after);
+            [
+                (dspf_host::PARAM_FADE_IN, map.between(start, start + f.fade_in)),
+                (dspf_host::PARAM_FADE_OUT, map.between(stop - f.fade_out, stop)),
+                (dspf_host::PARAM_CLIP_BEFORE, map.between(start, self.step)),
+                (dspf_host::PARAM_CLIP_AFTER, map.between(self.step + len, stop)),
+            ]
+            .map(|(id, secs)| (id, secs as f32))
+        });
+        fades.into_iter().flatten().chain(self.tempo.map(|bpm| (dspf_host::PARAM_SOUND_TEMPO, bpm)))
+    }
+
     /// Queues this event for a plugin. A cropped note-on is preceded by its region.
-    pub(crate) fn push_to(&self, out: &mut Vec<DspfEvent>, offset: u32, bpm: f64) {
+    pub(crate) fn push_to(&self, out: &mut Vec<DspfEvent>, offset: u32, map: &TempoMap) {
         if !self.on {
             out.push(DspfEvent::note_off(offset, self.note));
             return;
         }
-        if let Some(r) = self.region {
-            let secs_per_step = 15.0 / bpm;
-            out.push(DspfEvent::param_change(offset, dspf_host::PARAM_REGION_START, (r.from * secs_per_step) as f32));
-            out.push(DspfEvent::param_change(offset, dspf_host::PARAM_REGION_LEN, (r.len * secs_per_step) as f32));
-            for (id, value) in r.fade.iter().flat_map(|f| f.params(secs_per_step)) {
-                out.push(DspfEvent::param_change(offset, id, value));
-            }
+        if let Some((from, len)) = self.region_secs(map) {
+            out.push(DspfEvent::param_change(offset, dspf_host::PARAM_REGION_START, from as f32));
+            out.push(DspfEvent::param_change(offset, dspf_host::PARAM_REGION_LEN, len as f32));
+        }
+        for (id, value) in self.note_params(map) {
+            out.push(DspfEvent::param_change(offset, id, value));
         }
         out.push(DspfEvent::note_on(offset, self.note, self.velocity));
     }
@@ -189,6 +207,8 @@ pub struct SongSchedule {
     pub length_steps: f64,
     /// Automation curves, one lane per target.
     pub lanes: Vec<AutoLane>,
+    pub tempo: TempoMap,
+    pub beats: BeatGrid,
 }
 
 /// All automation clips that drive one target, in song order.
@@ -275,6 +295,8 @@ impl SongSchedule {
             events: schedule(project),
             length_steps: song_length_steps(project),
             lanes: build_lanes(&project.automation),
+            tempo: project.tempo_map(),
+            beats: BeatGrid::new(project),
         }
     }
 
@@ -309,6 +331,14 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
     let mut sounding: HashMap<u32, Vec<(f64, f64)>> = HashMap::new();
 
     // Their recordings play instead.
+    let map = project.tempo_map();
+    let tempos = map.tempos();
+    // The tempo a sample that follows the song is stretched to at a step.
+    let follow = |channel: u32, step: f64| -> Option<f32> {
+        let ch = project.channels.iter().find(|c| c.id == channel).filter(|_| !map.is_constant())?;
+        ch.stretch.filter(|s| s.mode == StretchMode::FollowTempo)?;
+        nearest(&tempos, map.bpm_at(step))
+    };
     let frozen: Vec<u32> = project.channels.iter().filter(|c| project.is_frozen(c)).map(|c| c.id).collect();
 
     for clip in audible_clips(project) {
@@ -332,10 +362,15 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
                 let off = (base + len).min(end);
                 if off - on > 1e-6 {
                     let fade = (fade_in > 0.0 || fade_out > 0.0).then(|| ClipFade { fade_in, fade_out, before: on - start, after: end - off });
-                    let region = Some(Region { from: on - base, len: off - on, fade });
                     spans.push((on, off));
-                    events.push(NoteEvent { step: on, on: true, note, velocity, region });
-                    events.push(NoteEvent { step: off, on: false, note, velocity: 0.0, region: None });
+                    // What is stretched to the song has another length at every tempo.
+                    let parts = if follow(track.channel_id, on).is_some() { map.split(on, off) } else { vec![(on, off)] };
+                    for (from, to) in parts {
+                        let fade = fade.map(|f| ClipFade { before: from - start, after: end - to, ..f });
+                        let region = Some(Region { from: from - base, len: to - from, fade });
+                        events.push(NoteEvent { step: from, on: true, note, velocity, region, tempo: follow(track.channel_id, from) });
+                    }
+                    events.push(NoteEvent { step: off, on: false, note, velocity: 0.0, region: None, tempo: None });
                 }
                 base += len;
             }
@@ -350,8 +385,8 @@ fn schedule(project: &Project) -> HashMap<u32, Vec<NoteEvent>> {
                     if on >= end {
                         return;
                     }
-                    events.push(NoteEvent { step: on, on: true, note, velocity, region: None });
-                    events.push(NoteEvent { step: off.min(end), on: false, note, velocity: 0.0, region: None });
+                    events.push(NoteEvent { step: on, on: true, note, velocity, region: None, tempo: follow(track.channel_id, on) });
+                    events.push(NoteEvent { step: off.min(end), on: false, note, velocity: 0.0, region: None, tempo: None });
                 };
 
                 for (idx, cell) in track.steps.iter().enumerate() {
@@ -412,9 +447,9 @@ pub fn render_song_with_fx(
         return Err("The arrangement is empty: place some patterns on the playlist first".into());
     }
 
-    let bpm = project.bpm.clamp(40.0, 260.0) as f64;
-    let steps_per_sample = (bpm / 60.0) * 4.0 / sample_rate as f64;
-    let song_samples = (song_steps / steps_per_sample).ceil() as usize;
+    let map = song.tempo;
+    let rate = sample_rate as f64;
+    let song_samples = (map.secs(song_steps) * rate - 1e-6).ceil() as usize;
     let max_samples = song_samples + (MAX_TAIL_SECONDS * sample_rate) as usize;
     let routing = Routing::new(project);
     let mut buses = Buses::new(BLOCK, false);
@@ -438,11 +473,6 @@ pub fn render_song_with_fx(
         fx.plugin.reset(sample_rate);
     }
 
-    let host = DspfHostInfo {
-        sample_rate,
-        bpm: bpm as f32,
-        is_playing: true,
-    };
 
     // Effects that look ahead make everything come out late. The file starts when the song does.
     let skip = inserts_latency(&routing, insert_fx) + chain_latency(master_fx);
@@ -467,8 +497,9 @@ pub fn render_song_with_fx(
 
     while pos < max_samples + skip {
         let frames = BLOCK.min(max_samples + skip - pos);
-        let block_start = pos as f64 * steps_per_sample;
-        let block_end = (pos + frames) as f64 * steps_per_sample;
+        let block_start = map.step(pos as f64 / rate);
+        let block_end = map.step((pos + frames) as f64 / rate);
+        let host = DspfHostInfo { sample_rate, bpm: map.bpm_at(block_start), is_playing: true };
 
         for lane in &lanes {
             let Some(v) = lane.value_at(block_start) else { continue };
@@ -518,9 +549,10 @@ pub fn render_song_with_fx(
                 let cursor = cursors.entry(ch.channel_id).or_insert(0);
                 while *cursor < list.len() && list[*cursor].step < block_end {
                     let ev = list[*cursor];
-                    let offset = ((ev.step - block_start).max(0.0) / steps_per_sample).floor() as usize;
+                    // A hair more, so that rounding doesn't put it a sample early.
+                    let offset = (map.secs(ev.step) * rate + 1e-6 - pos as f64).max(0.0) as usize;
                     let offset = offset.min(frames - 1) as u32;
-                    ev.push_to(&mut events, offset, bpm);
+                    ev.push_to(&mut events, offset, &map);
                     *cursor += 1;
                 }
             }

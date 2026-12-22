@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use engine::render::song_length_steps;
-use engine::{ArrangementClip, AutomationTarget, Channel, FX_SLOTS, Pattern, PianoNote, Project, SongMarker};
+use engine::{ArrangementClip, AutomationTarget, Channel, FX_SLOTS, Pattern, PianoNote, Project, Signature, SongMarker, TimeChange};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -51,6 +51,8 @@ pub enum Op {
     PlaceClip { pattern: String, bar: f64, bars: Option<f64>, track: Option<u32> },
     RemoveClip { id: u32 },
     ClearArrangement {},
+    /// Changes the tempo or the time signature on the way, replacing the changes there were.
+    SetTempoChanges { changes: Vec<TempoChangeSpec> },
     /// Names the parts of the song, replacing the markers there were.
     SetMarkers { markers: Vec<MarkerSpec> },
     /// On a channel's mixer track, or on the master when no channel is given.
@@ -64,6 +66,22 @@ pub enum Op {
     },
     /// `slot` counts from 1, as in the mixer.
     RemoveEffect { channel: Option<String>, slot: usize },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TempoChangeSpec {
+    bar: f64,
+    bpm: Option<f32>,
+    /// Like "3/4".
+    signature: Option<String>,
+}
+
+fn signature(text: &str) -> Result<Signature> {
+    text.split_once('/')
+        .and_then(|(beats, unit)| Some(Signature { beats: beats.trim().parse().ok()?, unit: unit.trim().parse().ok()? }))
+        .filter(|s| s.is_valid())
+        .ok_or_else(|| format!("`{text}` is not a time signature: give 1 to 32 beats of a 2, 4, 8 or 16, like \"3/4\""))
 }
 
 #[derive(Debug, Deserialize)]
@@ -171,7 +189,7 @@ impl Ctx<'_> {
                     if !(40.0..=260.0).contains(&bpm) {
                         return Err("`bpm` must be 40 to 260".into());
                     }
-                    p.bpm = bpm;
+                    p.set_tempo(bpm, p.time_changes.clone());
                 }
                 if let Some(n) = name {
                     p.name = n;
@@ -323,6 +341,24 @@ impl Ctx<'_> {
                 p.arrangement.clear();
                 Ok("cleared the playlist".into())
             }
+            Op::SetTempoChanges { changes } => {
+                let mut list = Vec::new();
+                for (id, c) in (1..).zip(changes) {
+                    if !(c.bar >= 0.0 && c.bar.is_finite()) || (c.bpm.is_none() && c.signature.is_none()) {
+                        return Err("each change needs a `bar` of 0 or more, and a `bpm`, a `signature` or both".into());
+                    }
+                    if c.bpm.is_some_and(|b| !(40.0..=260.0).contains(&b)) {
+                        return Err("`bpm` must be 40 to 260".into());
+                    }
+                    if c.bpm.is_some() && c.bar == 0.0 {
+                        return Err("the tempo at bar 0 is the song's own: use set_song".into());
+                    }
+                    let signature = c.signature.as_deref().map(signature).transpose()?;
+                    list.push(TimeChange { id, bar: c.bar, bpm: c.bpm, signature });
+                }
+                p.set_tempo(p.bpm, list);
+                Ok(format!("set {} changes of tempo or time signature", p.time_changes.len()))
+            }
             Op::SetMarkers { markers } => {
                 if markers.iter().any(|m| !(m.bar >= 0.0 && m.bar.is_finite()) || m.name.trim().is_empty()) {
                     return Err("each marker needs a `name` and a `bar` of 0 or more".into());
@@ -448,6 +484,7 @@ pub fn describe(p: &Project, only: Option<&str>) -> Result<Value> {
         "name": p.name, "bpm": round(p.bpm), "swing": round(p.swing), "master_volume": round(p.master_volume),
         "song_bars": song_length_steps(p) / 16.0, "pattern_on_screen": p.active_pattern().name,
         "channels": channels, "patterns": patterns, "playlist": clips, "master_effects": effects(&p.master_effects),
+        "tempo_changes": p.time_changes.iter().map(|c| json!({ "bar": c.bar, "bpm": c.bpm, "signature": c.signature.map(|s| format!("{}/{}", s.beats, s.unit)) })).collect::<Vec<_>>(),
         "markers": p.markers.iter().map(|m| json!({ "bar": m.bar, "name": m.name })).collect::<Vec<_>>(),
         "automation_clips": p.automation.len(),
     }))
@@ -475,8 +512,13 @@ mod tests {
         ])).unwrap();
         run(&mut p, json!([{ "op": "set_markers", "markers": [{ "bar": 4, "name": "Verse" }, { "bar": 0, "name": "Intro" }] }])).unwrap();
         assert!(run(&mut p, json!([{ "op": "set_markers", "markers": [{ "bar": -1, "name": "x" }] }])).is_err());
+        run(&mut p, json!([{ "op": "set_tempo_changes", "changes": [{ "bar": 4, "bpm": 70 }, { "bar": 0, "signature": "3/4" }] }])).unwrap();
+        for wrong in [json!({ "bar": 2 }), json!({ "bar": 0, "bpm": 90 }), json!({ "bar": 2, "bpm": 900 }), json!({ "bar": 2, "signature": "3/5" })] {
+            assert!(run(&mut p, json!([{ "op": "set_tempo_changes", "changes": [wrong] }])).is_err());
+        }
         let d = describe(&p, None).unwrap();
         assert_eq!(d["markers"][0]["name"], "Intro");
+        assert_eq!((&d["tempo_changes"][0]["signature"], &d["tempo_changes"][1]["bpm"]), (&json!("3/4"), &json!(70.0)));
         assert_eq!(d["bpm"], 92.0);
         assert_eq!(d["patterns"][0]["hits"]["Kick"], "x...x...x...x...");
         assert_eq!(d["patterns"][0]["notes"][1]["pitch"], "E4");

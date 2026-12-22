@@ -14,6 +14,7 @@ pub mod routing;
 pub mod stems;
 pub mod stretch;
 pub mod takes;
+pub mod tempo;
 
 pub use audio::{
     AudioChannelInit, AudioEngine, AudioTelemetry, EngineCommand, PluginGarbage, RecordPhase, RecordRequest,
@@ -30,6 +31,7 @@ pub use render::{
 pub use stems::{StemGroup, conform_length, stem_file_stem, stem_groups, stem_needs, StemNeeds, stem_length_samples, stem_project};
 pub use stretch::{SampleStretch, StretchMode};
 pub use routing::{Routing, check as check_routing, takes_sidechain};
+pub use tempo::{BeatGrid, Signature, TempoMap, TimeChange};
 pub use takes::{RECORDING_PREFIX, is_recording, place_passes, recording_insert};
 pub use model::{
     ArrangementClip, AutomationClip, AutomationPoint, AutomationShape, AutomationTarget, Channel, ChannelPattern, EffectSlot, InsertSend, MAX_PATTERNS, MidiControl, MixerInsert, Pattern, PianoNote, Project, SongMarker,

@@ -66,6 +66,9 @@ pub const PARAM_FADE_OUT: u32 = 0xFFFF_0004;
 /// ...and how much of the clip comes before and after the region, when it repeats its sound.
 pub const PARAM_CLIP_BEFORE: u32 = 0xFFFF_0005;
 pub const PARAM_CLIP_AFTER: u32 = 0xFFFF_0006;
+/// Before a note of a sampler that has its sound stretched to several tempos: which of them the
+/// note plays, in beats per minute. Without it, a note plays the first one.
+pub const PARAM_SOUND_TEMPO: u32 = 0xFFFF_0007;
 
 /// Unified runtime interface over both built-in Rust plugins and external C-ABI plugins.
 /// Controller numbers past the 128 of MIDI, the same as in VST3.

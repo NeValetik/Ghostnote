@@ -346,6 +346,8 @@ pub struct RecordStart {
     /// Song position in steps; `None` carries on from wherever the song is playing.
     from: Option<f64>,
     count_in_beats: u32,
+    beat_secs: f64,
+    beats_per_bar: u32,
     /// Go back to the start after this many steps, again and again.
     loop_steps: Option<f64>,
     marks: Producer<Mark>,
@@ -355,6 +357,9 @@ struct RecordRun {
     /// Frames since the start of the count-in.
     frame: u64,
     count_in: u64,
+    /// Frames in a beat of the count-in.
+    beat: f64,
+    beats_per_bar: u64,
     start: f64,
     loop_frames: Option<f64>,
     rounds: u64,
@@ -832,8 +837,9 @@ impl AudioState {
         }
     }
 
-    fn frames_per_beat(&self) -> f64 {
-        60.0 / self.bpm as f64 * self.sample_rate as f64
+    /// The tempo at the playhead.
+    fn bpm_now(&self) -> f32 {
+        if self.song_mode { self.song.tempo.bpm_at(self.playhead_step) } else { self.bpm }
     }
 
     fn start_recording(&mut self, start: RecordStart) {
@@ -847,12 +853,16 @@ impl AudioState {
             self.resume_notes = true;
             self.release_all();
         }
-        let steps_per_frame = 4.0 / self.frames_per_beat();
+        let rate = self.sample_rate as f64;
+        let from = self.playhead_step;
+        let beat = start.beat_secs * rate;
         self.record = Some(RecordRun {
             frame: 0,
-            count_in: (start.count_in_beats as f64 * self.frames_per_beat()).round() as u64,
-            start: self.playhead_step,
-            loop_frames: start.loop_steps.filter(|l| *l >= 1.0).map(|l| l / steps_per_frame),
+            count_in: (start.count_in_beats as f64 * beat).round() as u64,
+            beat,
+            beats_per_bar: start.beats_per_bar.max(1) as u64,
+            start: from,
+            loop_frames: start.loop_steps.filter(|l| *l >= 1.0).map(|l| self.song.tempo.between(from, from + l) * rate),
             rounds: 0,
             marks: start.marks,
         });
@@ -897,7 +907,7 @@ impl AudioState {
             let time = heard_at + latency as f64 / self.sample_rate as f64;
             let _ = run.marks.push(Mark { frame: run.frame, time });
         }
-        let rate = self.bpm as f64 / 60.0 * 4.0;
+        let rate = self.bpm_now() as f64 / 60.0 * 4.0;
         let first_heard = heard_at + latency as f64 / self.sample_rate as f64;
         let origin = self.playhead_step - first_heard * rate;
         self.telemetry.heard_origin_bits.store(origin.to_bits(), Ordering::Relaxed);
@@ -916,8 +926,8 @@ impl AudioState {
     /// Moves the recording on by up to `most` frames, and returns how many can be rendered in one
     /// go: the song starts, and a loop goes back, on the exact sample.
     fn advance_recording(&mut self, most: usize) -> usize {
-        let beat = self.frames_per_beat();
         let Some(run) = &mut self.record else { return most };
+        let beat = run.beat;
         if run.frame < run.count_in {
             let n = most.min((run.count_in - run.frame) as usize);
             // Clicks on the beats, counted back from where the song starts.
@@ -925,7 +935,7 @@ impl AudioState {
             let next = (left + 0.5 / beat).floor();
             let offset = ((left - next) * beat).round().max(0.0) as u64;
             if next >= 1.0 && offset < n as u64 {
-                let accent = next as u64 % 4 == 0;
+                let accent = next as u64 % run.beats_per_bar == 0;
                 let wait = offset as u32;
                 self.click(wait, accent);
             }
@@ -975,7 +985,7 @@ impl AudioState {
     /// user clicked into the middle of. Their note-ons are behind the song cursor.
     fn resume_held_notes(&mut self) {
         let at = self.playhead_step;
-        let secs_per_step = 15.0 / self.bpm as f64;
+        let map = &self.song.tempo;
         for ch in &mut self.channels {
             let Some(list) = self.song.events.get(&ch.channel_id) else { continue };
             let mut held: [Option<crate::render::NoteEvent>; 128] = [None; 128];
@@ -984,11 +994,11 @@ impl AudioState {
             }
             for (note, started) in held.iter().enumerate() {
                 let Some(ev) = *started else { continue };
-                let region = ev.region.map(|r| (r.from * secs_per_step, r.len * secs_per_step));
-                for (id, value) in ev.region.and_then(|r| r.fade).iter().flat_map(|f| f.params(secs_per_step)) {
+                let region = ev.region_secs(map);
+                for (id, value) in ev.note_params(map) {
                     ch.plugin.set_param(id, value);
                 }
-                if ch.plugin.resume_note(note as u8, ev.velocity, (at - ev.step) * secs_per_step, region) {
+                if ch.plugin.resume_note(note as u8, ev.velocity, map.between(ev.step, at), region) {
                     // The plugin released its old voices itself; this would cut the new one.
                     ch.events.retain(|e| !(e.sample_offset == 0 && matches!(e.kind, DspfEventKind::AllNotesOff)));
                 }
@@ -1048,22 +1058,27 @@ impl AudioState {
     }
 
     /// Queues this block's notes from the arrangement, looping at the end of the song.
-    fn schedule_song(&mut self, frames: usize, steps_per_sample: f64) {
+    fn schedule_song(&mut self, frames: usize) {
         // Singing past the end of the song is fine.
         let song_len = if self.record.is_some() { f64::INFINITY } else { self.song.length_steps };
         if song_len <= 0.0 || frames == 0 {
             return;
         }
         let block_start = self.playhead_step.min(song_len);
-        let block_end = block_start + steps_per_sample * frames as f64;
+        let map = &self.song.tempo;
+        let rate = self.sample_rate as f64;
+        let start_secs = map.secs(block_start);
+        let block_end = map.step(start_secs + frames as f64 / rate);
         let wraps = block_end >= song_len;
+        // The first pass goes to the end of the song, the second one on from its start.
+        let to_wrap = if wraps { map.secs(song_len) - start_secs } else { 0.0 };
+        let past_wrap = if wraps { map.step(frames as f64 / rate - to_wrap).min(song_len) } else { 0.0 };
         let first_end = block_end.min(song_len);
-        let wrap_frame = (((song_len - block_start) / steps_per_sample) as usize).min(frames - 1);
+        let wrap_frame = ((to_wrap * rate) as usize).min(frames - 1);
         let last = frames - 1;
-        let bpm = self.bpm as f64;
         // Adding up blocks leaves the playhead a hair off. Whatever is less than half a sample
         // away from the end belongs to the next block, so nothing plays early or twice.
-        let hair = steps_per_sample * 0.5;
+        let hair = 0.5 / rate;
 
         let queue = |list: &[crate::render::NoteEvent],
                      cursor: &mut usize,
@@ -1071,14 +1086,19 @@ impl AudioState {
                      to: f64,
                      base_frame: usize,
                      out: &mut Vec<DspfEvent>| {
-            while *cursor < list.len() && list[*cursor].step < to - hair {
+            let (from, to) = (map.secs(from), map.secs(to));
+            while *cursor < list.len() {
                 let ev = list[*cursor];
+                let at = map.secs(ev.step);
+                if at >= to - hair {
+                    break;
+                }
                 *cursor += 1;
-                if ev.step < from - hair {
+                if at < from - hair {
                     continue;
                 }
-                let offset = (base_frame + ((ev.step - from) / steps_per_sample).round() as usize).min(last) as u32;
-                ev.push_to(out, offset, bpm);
+                let offset = (base_frame + ((at - from) * rate).round() as usize).min(last) as u32;
+                ev.push_to(out, offset, map);
             }
         };
 
@@ -1088,7 +1108,7 @@ impl AudioState {
                 if wraps {
                     ch.events.push(DspfEvent::all_notes_off(wrap_frame as u32));
                     ch.song_cursor = 0;
-                    queue(list, &mut ch.song_cursor, 0.0, block_end - song_len, wrap_frame, &mut ch.events);
+                    queue(list, &mut ch.song_cursor, 0.0, past_wrap, wrap_frame, &mut ch.events);
                 }
             } else if wraps {
                 ch.events.push(DspfEvent::all_notes_off(wrap_frame as u32));
@@ -1097,14 +1117,16 @@ impl AudioState {
         }
 
         if self.metronome_enabled {
-            let first_beat = ((block_start - hair) / 4.0).ceil() * 4.0;
-            if first_beat < first_end - hair {
-                let offset = ((first_beat - block_start) / steps_per_sample).round() as usize;
-                self.click(offset.min(last) as u32, (first_beat as u64) % 16 == 0);
+            // Blocks are far shorter than a beat.
+            let (beat, bar) = self.song.beats.next_beat(map.step(start_secs - hair).max(0.0));
+            let at = map.secs(beat);
+            if at < map.secs(first_end) - hair {
+                let offset = ((at - start_secs) * rate).round().max(0.0) as usize;
+                self.click(offset.min(last) as u32, bar);
             }
         }
 
-        self.playhead_step = if wraps { (block_end - song_len).min(song_len) } else { block_end };
+        self.playhead_step = if wraps { past_wrap } else { block_end };
         self.telemetry
             .playhead_step_bits
             .store((self.playhead_step as f32).to_bits(), Ordering::Relaxed);
@@ -1137,7 +1159,7 @@ impl AudioState {
                 self.resume_held_notes();
             }
             self.apply_automation();
-            self.schedule_song(frames, steps_per_sample);
+            self.schedule_song(frames);
         } else if self.is_playing {
             let block_start = self.playhead_step;
             let block_len = steps_per_sample * frames as f64;
@@ -1222,7 +1244,7 @@ impl AudioState {
         self.buses.begin(frames);
         let host_info = DspfHostInfo {
             sample_rate: self.sample_rate,
-            bpm: self.bpm,
+            bpm: self.bpm_now(),
             is_playing: self.is_playing,
         };
 
@@ -1560,7 +1582,7 @@ struct ActiveTake {
     count_in_beats: u32,
     loop_steps: Option<f64>,
     offset_ms: f64,
-    bpm: f64,
+    beat_secs: f64,
     output_rate: f64,
     /// Times the transport was found standing still.
     stalled: u32,
@@ -1578,7 +1600,9 @@ pub struct RecordRequest {
     pub loop_steps: Option<f64>,
     /// Moves the take earlier by this much, for a delay the system doesn't know about.
     pub offset_ms: f64,
-    pub bpm: f64,
+    /// The beats that are counted in: how long one is, and how many there are in a bar.
+    pub beat_secs: f64,
+    pub beats_per_bar: u32,
 }
 
 /// Name of the system's default output device.
@@ -1858,13 +1882,15 @@ impl AudioEngine {
             count_in_beats: request.count_in_beats,
             loop_steps: request.loop_steps,
             offset_ms: request.offset_ms,
-            bpm: request.bpm,
+            beat_secs: request.beat_secs,
             output_rate: self.sample_rate as f64,
             stalled: 0,
         });
         self.send(EngineCommand::StartRecording(RecordStart {
             from: request.from,
             count_in_beats: request.count_in_beats,
+            beat_secs: request.beat_secs,
+            beats_per_bar: request.beats_per_bar,
             loop_steps: request.loop_steps,
             marks,
         }));
@@ -1880,7 +1906,7 @@ impl AudioEngine {
         self.send(EngineCommand::StopRecording);
         let written = written?;
         let at = line_up(&written.input_marks, &written.output_marks, rate as f64, take.output_rate).unwrap_or(0.0);
-        let count_in = take.count_in_beats as f64 * 60.0 / take.bpm;
+        let count_in = take.count_in_beats as f64 * take.beat_secs;
         Ok(Take {
             path: take.path,
             sample_rate: rate,
@@ -2097,7 +2123,7 @@ mod resume_tests {
         let (tx, rx) = RingBuffer::new(64);
         let (garbage, _) = RingBuffer::new(8);
         let log = Arc::new(Mutex::new(Log::default()));
-        let ev = |step, on| NoteEvent { step, on, note: 60, velocity: 0.9, region: None };
+        let ev = |step, on| NoteEvent { step, on, note: 60, velocity: 0.9, region: None, tempo: None };
         let mut song = SongSchedule { length_steps: 128.0, ..Default::default() };
         song.events.insert(1, vec![ev(16.0, true), ev(80.0, false)]);
         let state = AudioState {
@@ -2271,7 +2297,7 @@ mod record_tests {
         let mut engine = AudioEngine::start_silent(Pattern::new("p", 16, &[1, 2]), 120.0, 1.0, SR as u32);
         let list: Vec<NoteEvent> = (0..bars)
             .flat_map(|b| {
-                let at = |step, on| NoteEvent { step, on, note: 60, velocity: 1.0, region: None };
+                let at = |step, on| NoteEvent { step, on, note: 60, velocity: 1.0, region: None, tempo: None };
                 [at(b as f64 * 16.0, true), at(b as f64 * 16.0 + 4.0, false)]
             })
             .collect();
@@ -2311,7 +2337,63 @@ mod record_tests {
 
     fn start(from: Option<f64>, count_in_beats: u32, loop_steps: Option<f64>) -> (EngineCommand, Consumer<Mark>) {
         let (marks, rx) = RingBuffer::new(4_096);
-        (EngineCommand::StartRecording(RecordStart { from, count_in_beats, loop_steps, marks }), rx)
+        (EngineCommand::StartRecording(RecordStart { from, count_in_beats, beat_secs: 0.5, beats_per_bar: 4, loop_steps, marks }), rx)
+    }
+
+    /// Bars at 120, 60 and 240 BPM, which take 96 000, 192 000 and 48 000 samples.
+    fn three_tempos() -> crate::model::Project {
+        let at = |bar, bpm| crate::tempo::TimeChange { id: 1, bar, bpm: Some(bpm), signature: None };
+        let mut p = crate::model::Project::blank();
+        p.bpm = 120.0;
+        p.time_changes = vec![at(1.0, 60.0), at(2.0, 240.0)];
+        p
+    }
+
+    fn change_song(engine: &mut AudioEngine, state: &std::sync::Mutex<AudioState>, p: &crate::model::Project) {
+        state.lock().unwrap().drain_commands();
+        let mut song = (*state.lock().unwrap().song).clone();
+        (song.tempo, song.beats) = (p.tempo_map(), crate::tempo::BeatGrid::new(p));
+        engine.send(EngineCommand::UpdateSong(Arc::new(song)));
+    }
+
+    #[test]
+    fn the_song_plays_at_every_tempo_it_has_and_starts_over() {
+        let (mut engine, state) = engine(3);
+        change_song(&mut engine, &state, &three_tempos());
+        engine.send(EngineCommand::SetPlaying(true));
+        let out = play(&state, 440_000);
+        let found = peaks(&out, 0.4);
+        // Steps are added up in blocks, so a note may be a sample off.
+        let want = [0usize, 96_000, 288_000, 336_000, 432_000];
+        assert_eq!(found.len(), want.len(), "{found:?}");
+        assert!(found.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1), "{found:?}");
+        // From the middle of a slow bar.
+        engine.send(EngineCommand::SetPosition(24.0));
+        assert!(peaks(&play(&state, 100_000), 0.4)[0].abs_diff(96_000) <= 1);
+    }
+
+    #[test]
+    fn clicks_and_loops_follow_tempo_and_signature() {
+        let (mut engine, state) = engine(0);
+        let mut p = three_tempos();
+        // 6/8: clicks on eighths, 12 000 samples each at 120 BPM.
+        p.time_changes.push(crate::tempo::TimeChange { id: 9, bar: 0.0, bpm: None, signature: Some(crate::tempo::Signature { beats: 6, unit: 8 }) });
+        change_song(&mut engine, &state, &p);
+        engine.send(EngineCommand::SetMetronome(true));
+        engine.send(start(Some(0.0), 0, None).0);
+        let out = play(&state, 60_000);
+        for beat in 0..5 {
+            let at = beat * 12_000;
+            assert!(!peaks(&out[at..at + 200], 0.01).is_empty(), "no click on beat {beat}");
+            assert!(peaks(&out[at + 6_000..at + 11_990], 0.01).is_empty(), "a click after beat {beat}");
+        }
+        engine.send(EngineCommand::StopRecording);
+        // A round over bars two and three is 240 000 samples long.
+        engine.send(EngineCommand::SetMetronome(false));
+        engine.send(start(Some(16.0), 0, Some(32.0)).0);
+        play(&state, 240_000 + 480);
+        let step = engine.telemetry().playhead_step();
+        assert!((step - 16.04).abs() < 0.01, "at {step}");
     }
 
     #[test]
@@ -2494,7 +2576,8 @@ mod record_tests {
                     count_in_beats: CLICKS + 4,
                     loop_steps: None,
                     offset_ms: 0.0,
-                    bpm: BPM,
+                    beat_secs: 60.0 / BPM,
+                    beats_per_bar: 4,
                 })
                 .unwrap();
             std::thread::sleep(std::time::Duration::from_secs_f64((CLICKS as f64 + 0.7) * 60.0 / BPM));

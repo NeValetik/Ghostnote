@@ -153,6 +153,7 @@ Channels and patterns are given by name, or by number as \"#2\". Time in a patte
 {op:\"set_notes\",pattern,hits?:{\"Kick\":\"x...x...x...x...\"},notes?:[{channel,pitch:\"C4\" or a list,start,length?,velocity?,strum?}],clear?:[channels],add?} \
 replaces what the channels it names had in that pattern, unless add is true; \
 {op:\"place_clip\",pattern,bar,bars?,track?}; {op:\"remove_clip\",id}; {op:\"clear_arrangement\"}; \
+{op:\"set_tempo_changes\",changes:[{bar,bpm?,signature? like \"3/4\"}]} changes the tempo or time signature on the way and replaces the old changes (a bar on the playlist is always 16 sixteenths, so a 3/4 bar is 0.75 of one); \
 {op:\"set_markers\",markers:[{bar,name}]} names the parts of the song (Intro, Verse...) and replaces the old names; \
 {op:\"add_effect\",channel? (none = master),plugin,mix?,params?}; {op:\"remove_effect\",channel?,slot}. Volumes: 1 is unchanged, pan -1 to 1.";
 

@@ -103,7 +103,8 @@ impl Pattern {
     }
 
     /// Effective playback length in 16th-note steps: at least `num_steps`,
-    /// extended to full bars (multiples of 16) when piano-roll notes reach further.
+    /// extended to full bars (multiples of 16) when piano-roll notes reach further. A pattern of
+    /// another length, such as one in 3/4, is repeated whole instead.
     pub fn effective_len_steps(&self) -> usize {
         let base = self.num_steps.max(1);
         let mut max_end = base as f32;
@@ -116,7 +117,8 @@ impl Pattern {
             }
         }
         if max_end > base as f32 {
-            ((max_end / 16.0).ceil() as usize * 16).max(base)
+            let unit = if base % 16 == 0 { 16 } else { base };
+            (max_end / unit as f32).ceil() as usize * unit
         } else {
             base
         }
@@ -401,6 +403,9 @@ pub struct Project {
     /// Named parts of the song, shown above the playlist. They change nothing in the sound.
     #[serde(default)]
     pub markers: Vec<SongMarker>,
+    /// Where the tempo or the time signature changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_changes: Vec<crate::tempo::TimeChange>,
     /// What the knobs and faders of a MIDI controller move.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi_controls: Vec<MidiControl>,
@@ -453,6 +458,7 @@ impl Project {
             muted_tracks: Vec::new(),
             automation: Vec::new(),
             markers: Vec::new(),
+            time_changes: Vec::new(),
             midi_controls: Vec::new(),
         };
         project.normalize();
@@ -680,6 +686,7 @@ impl Project {
             muted_tracks: Vec::new(),
             automation: Vec::new(),
             markers: Vec::new(),
+            time_changes: Vec::new(),
             midi_controls: Vec::new(),
         };
         project.normalize();
@@ -711,6 +718,7 @@ impl Project {
         });
         self.markers.retain(|m| m.bar.is_finite() && m.bar >= 0.0);
         self.markers.sort_by(|a, b| a.bar.total_cmp(&b.bar));
+        crate::tempo::clean_changes(&mut self.time_changes);
         crate::routing::sanitize(&mut self.mixer, &mut self.master_effects);
         for ch in &mut self.channels {
             if let Some(t) = ch.mixer_track {

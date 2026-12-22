@@ -35,8 +35,8 @@ pub fn finish_frozen(audio: &mut RenderedAudio, project: &Project) -> f32 {
     let over = peak.max(1.0);
     let gain = real / over;
     audio.left.iter_mut().chain(audio.right.iter_mut()).for_each(|s| *s *= gain);
-    let seconds = song_length_steps(project) * 15.0 / project.bpm.clamp(40.0, 260.0) as f64;
-    crate::stems::conform_length(audio, (seconds * audio.sample_rate as f64).ceil() as usize);
+    let seconds = project.tempo_map().secs(song_length_steps(project));
+    crate::stems::conform_length(audio, (seconds * audio.sample_rate as f64 - 1e-6).ceil() as usize);
     20.0 * over.log10()
 }
 
@@ -59,7 +59,7 @@ pub fn same_performance(then: &Project, now: &Project, channel: u32) -> bool {
         let ch = p.channels.iter().find(|c| c.id == channel)?;
         let source = (ch.plugin_id.clone(), ch.sample_path.clone(), ch.slices.clone(), ch.param_values.clone(), ch.stretch);
         let knobs: Vec<_> = p.automation.iter().filter(|a| matches!(a.target, AutomationTarget::ChannelParam { channel: c, .. } if c == channel)).cloned().collect();
-        Some((song.events.get(&channel).cloned(), song.length_steps, p.bpm, source, knobs))
+        Some((song.events.get(&channel).cloned(), song.length_steps, song.tempo, source, knobs))
     };
     of(then).is_some() && of(then) == of(now)
 }
@@ -102,6 +102,7 @@ impl Project {
         if self.is_frozen(&self.channels[at]) || steps <= 0.0 {
             return None;
         }
+        let one_tempo = self.tempo_map().is_constant();
         let id = self.alloc_channel_id();
         let source = &mut self.channels[at];
         source.frozen = Some(id);
@@ -112,8 +113,9 @@ impl Project {
             plugin_id: "org.depeche.sampler".into(),
             param_values: params,
             sample_path: Some(path),
-            // Another tempo later doesn't put it out of time.
-            stretch: Some(SampleStretch { mode: StretchMode::FollowTempo, source_bpm: self.bpm, ratio: 1.0 }),
+            // Another tempo later doesn't put it out of time. If it has several in it already, it
+            // can only be played as it is: see `Project::set_tempo`.
+            stretch: one_tempo.then_some(SampleStretch { mode: StretchMode::FollowTempo, source_bpm: self.bpm, ratio: 1.0 }),
             slices: Vec::new(),
             frozen: None,
             plugin_path: None,
@@ -238,6 +240,33 @@ mod tests {
         assert!(a.left[..end].iter().any(|s| s.abs() > 0.1));
         assert!(far < 1.0e-3, "off by {far}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_frozen_song_with_several_tempos_sounds_the_same_until_they_change() {
+        let dir = std::env::temp_dir().join(format!("ghostnote-freeze-tempo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = song();
+        let at = |bar, bpm| crate::tempo::TimeChange { id: 1, bar, bpm: Some(bpm), signature: None };
+        p.time_changes = vec![at(0.5, 90.0), at(1.25, 170.0)];
+        let id = p.channels[0].id;
+        let (mut f, by) = frozen(&p, id, &dir);
+        let (a, b) = (render(&p), render(&f));
+        let end = (p.tempo_map().secs(32.0) * SR as f64) as usize - 1_000;
+        let far = (0..end).map(|i| (a.left[i] - b.left[i]).abs().max((a.right[i] - b.right[i]).abs())).fold(0.0, f32::max);
+        assert!(far < 1.0e-3, "off by {far}");
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let changes = f.time_changes.clone();
+        assert!(!f.set_tempo(f.bpm, changes.clone()), "nothing is different");
+        assert!(f.set_tempo(f.bpm + 5.0, changes), "it can't be stretched to this");
+        assert!(!f.channels.iter().any(|c| c.id == by || c.frozen.is_some()));
+
+        // Made at one tempo, it follows any others.
+        let mut q = song();
+        q.freeze(id, "x.wav".into(), vec![]).unwrap();
+        assert!(!q.set_tempo(90.0, vec![at(1.0, 60.0)]));
+        assert!(q.is_frozen(&q.channels[0]));
     }
 
     #[test]
