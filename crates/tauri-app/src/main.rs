@@ -815,7 +815,7 @@ fn update_channel_ids(state: &AppState, project: &Project) {
 #[tauri::command]
 fn open_link(link: String) -> Result<(), String> {
     const ALLOWED: [&str; 3] = [
-        "https://timurcravtov.github.io/Ghostnote/",
+        "https://ghostnotedaw.com/",
         "https://github.com/TimurCravtov/Ghostnote",
         "https://github.com/sponsors/TimurCravtov",
     ];

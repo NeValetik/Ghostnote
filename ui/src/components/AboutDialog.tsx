@@ -30,7 +30,7 @@ const OPEN_SOURCE_PLUGINS: RegistryEntry[] = (() => {
   });
 })();
 
-const LINKS = ["https://timurcravtov.github.io/Ghostnote/", "https://github.com/TimurCravtov/Ghostnote"];
+const LINKS = ["https://ghostnotedaw.com/", "https://github.com/TimurCravtov/Ghostnote"];
 const SPONSOR = "https://github.com/sponsors/TimurCravtov";
 
 export const ExternalLink: React.FC<{ href: string; label?: React.ReactNode }> = ({ href, label }) => {
