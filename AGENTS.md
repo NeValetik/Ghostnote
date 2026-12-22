@@ -59,6 +59,26 @@ cargo check -p depeche-tauri        # Tauri crate; also validates tauri.conf.jso
 cargo test -p ghostnote-project     # .gnote project files + built-in version history
 ```
 
+## Search (required for every change)
+
+Everything the user can do or open must be found by the command search (Ctrl/Cmd+K). Guides and agents
+(`ghostnote_app_actions`) use the same list, so what is missing there is missing for them too.
+
+- **Keep it up to date.** When you add, rename, move or remove a feature, window, panel or setting, update its search
+  entry in the same change: title, group, keywords, field ids, and any guide or `openDialog` call that uses the id.
+- **Fill gaps.** If code you touch should be searchable and isn't, build that as part of the task, not as a TODO:
+  - an action: a command in `ui/src/actions/appCommands.ts`. The menu or button runs the same handler;
+  - a window: `defineDialog` with an `id`, listed in `dialogs` in `App.tsx`. Never render a dialog on its own;
+  - a field inside a window: an entry in the dialog's `fields`, and `data-field` with the same id on its element;
+  - a setting: an entry in `SETTINGS` or `SETTING_LINKS` (`ui/src/settings/settings.ts`). `SETTINGS` entries reach the
+    search by themselves; a link is found through the window it opens;
+  - a dock panel: an entry in `PANELS`, and in `SHOW`, in `appCommands.ts`.
+- **Keywords** are in English and Russian: the words a user would type, not the names in the code.
+- **What to leave out:** `hidden: true` for duplicates and steps that only make sense at one moment. Continuous
+  gestures (dragging a note, turning a knob) need no entry of their own, but the window they are in does.
+- Mark a command `userOnly: true` if it records or drops work that undo can't bring back, so agents can't run it.
+- **Before you finish,** open the search and find what you changed by its English and its Russian name, and run it.
+
 ## Notes
 
 - A project is a single `.gnote` file (SQLite) with built-in version history, no Git involved
