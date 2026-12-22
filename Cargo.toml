@@ -49,3 +49,14 @@ engine = { path = "crates/engine" }
 vst-host = { path = "crates/vst-host" }
 ghostnote-project = { path = "crates/project" }
 ghostnote-cli = { path = "crates/cli" }
+
+# Sound is worked out in real time, which unoptimized code is too slow for: a big song stutters
+# and hearing yourself while recording crackles. Everything else stays quick to compile.
+[profile.dev.package.dspf-api]
+opt-level = 2
+[profile.dev.package.dspf-host]
+opt-level = 2
+[profile.dev.package.engine]
+opt-level = 2
+[profile.dev.package.plugins-builtin]
+opt-level = 2
