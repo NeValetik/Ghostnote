@@ -242,6 +242,17 @@ Downloads the open-source plugins listed in
 [`plugins/default-plugins.json`](plugins/default-plugins.json), verified against pinned SHA-256
 hashes, into `plugins/vst3` and `plugins/vst2`. They are gitignored and never committed.
 
+Ghostnote's own plugins come from [GhostnotePlugins](https://github.com/TimurCravtov/GhostnotePlugins/releases):
+
+```bash
+npm run official-plugins                       # install or update them
+npm run official-plugins -- choose             # pick for each: newest, a version, keep, remove
+npm run official-plugins -- use guitar 1.0.0   # stay on one version
+```
+
+What you choose is kept in [`plugins/official-plugins.json`](plugins/official-plugins.json). A plugin you built
+yourself is only replaced when you name it, as in `update guitar`. Restart the app afterwards.
+
 ## Keyboard shortcuts
 
 On a Mac, `Ctrl` is `Cmd`. All but the note keys and `Esc` can be changed in Help > Keyboard shortcuts.

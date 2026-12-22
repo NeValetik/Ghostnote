@@ -93,6 +93,9 @@ Everything the user can do or open must be found by the command search (Ctrl/Cmd
 - VST2/VST3 plugins are hosted by `crates/vst-host` and scanned from `plugins/vst3`, `plugins/vst2` and the system VST folders.
   `npm run fetch-plugins` (from `ui/`) downloads the open-source synths listed in `plugins/default-plugins.json`
   (checked against pinned sha256) into those folders. They're gitignored; don't commit plugin binaries.
+- `npm run official-plugins` (from `ui/`) does the same for our own released plugins (TimurCravtov/GhostnotePlugins), at the
+  versions chosen in `plugins/official-plugins.json`. `-- choose`, `-- update guitar`, `-- use guitar 1.0.0` and `-- keep guitar`
+  change the choice. Your own builds are only replaced when you name the plugin.
 - Ghostnote Guitar (`crates/guitar-vst`) is our own VST3. `npm run build-guitar` (from `ui/`) builds it into `plugins/vst3`; restart the app to load a new build.
   Its parameter ids and class id are saved in projects, so never change or reorder them.
   With it built, `cargo test -p ghostnote-cli -- --ignored` checks VST rendering through the MCP server.
