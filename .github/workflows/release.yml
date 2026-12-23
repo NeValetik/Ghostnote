@@ -122,7 +122,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
-            librsvg2-dev libxdo-dev libssl-dev libasound2-dev patchelf
+            librsvg2-dev libxdo-dev libssl-dev libasound2-dev patchelf zsync
 
       - uses: actions/setup-node@v4
         with:
@@ -154,10 +154,43 @@ jobs:
         working-directory: ui
         run: npm ci
 
+      # Tauri runs linuxdeploy, whose AppImage plugin reads these: where updates are found goes into
+      # the AppImage's .upd_info section, the version into its desktop entry (X-AppImage-Version).
+      # "latest" is GitHub's latest release, so nobody is updated to a pre-release.
+      - name: Describe the AppImage's updates (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          version="$(node scripts/bump-version.mjs --current)"
+          echo "LDAI_VERSION=${version}" >> "$GITHUB_ENV"
+          echo "LDAI_UPDATE_INFORMATION=gh-releases-zsync|${GITHUB_REPOSITORY/\//|}|latest|Ghostnote_*_amd64.AppImage.zsync" >> "$GITHUB_ENV"
+
       - name: Build the installers
         working-directory: ui
         shell: bash
         run: npm run tauri:build -- ${{ matrix.args }}
+
+      # The .zsync lets AppImage managers download only what changed. It names the AppImage by its
+      # file name, next to it in the release, and must be made after the last change to it.
+      - name: Check the AppImage and make its .zsync (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          name="Ghostnote_${LDAI_VERSION}_amd64.AppImage"
+          appimage="$PWD/target/release/bundle/appimage/$name"
+          info="$("$appimage" --appimage-updateinformation | tr -d '\0')"
+          if [ "$info" != "$LDAI_UPDATE_INFORMATION" ]; then
+            echo "::error::The AppImage has the wrong update information: '${info}'"
+            exit 1
+          fi
+          cd "$(mktemp -d)"
+          # All of it: the desktop entry at the top may be a link into usr/share.
+          "$appimage" --appimage-extract >/dev/null
+          if ! grep -Fxq "X-AppImage-Version=${LDAI_VERSION}" squashfs-root/*.desktop; then
+            echo "::error::The AppImage's desktop entry does not say version ${LDAI_VERSION}"
+            exit 1
+          fi
+          zsyncmake -u "$name" -o "$appimage.zsync" "$appimage"
 
       - name: Attach the installers to the release
         shell: bash
@@ -168,8 +201,8 @@ jobs:
           files=()
           while IFS= read -r f; do files+=("$f"); done < <(
             find target -path '*/release/bundle/*' -type f ! -name 'linuxdeploy*' \
-              \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.dmg' \
-                 -o -name '*.msi' -o -name '*-setup.exe' \) | sort
+              \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.AppImage.zsync' \
+                 -o -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \) | sort
           )
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::error::No installers were produced"
